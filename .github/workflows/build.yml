@@ -49,6 +49,15 @@ jobs:
             /tmp/core_build/games/*.cpp tests/test_games_core.cpp \
             -o /tmp/test_games_core
           /tmp/test_games_core
+          g++ $CXXFLAGS -I/tmp/core_build/inkcards -I/tmp/core_build/games -Itools/sim \
+            /tmp/core_build/inkcards/*.cpp /tmp/core_build/games/*.cpp tools/sim/*.cpp \
+            -o /tmp/x4c_sim
+          /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
+          for f in 01_home.bmp 02_inkcards_front.bmp 03_inkcards_back.bmp 04_sudoku.bmp 05_2048.bmp 06_minesweeper.bmp; do
+            sz=$(wc -c < "/tmp/sim_out/$f")
+            echo "$f: $sz bytes"
+            test "$sz" -eq 1152054
+          done
 
   build:
     needs: host-tests
