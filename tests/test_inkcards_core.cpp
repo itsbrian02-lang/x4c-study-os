@@ -248,8 +248,8 @@ void testSessionAndBackwardClock() {
   sess.restore(snap);
   assert(st.streakDays == 0 && st.lastReviewDay == 0 && st.newIntroduced == 0);
 
-  // Real day 200 + day 201 streak advance.
-  sess.grade(inkcards::GRADE_GOOD, 200);
+  // Real day 200 (Hard -> dueDay 201 under differentiated day-1 SM-2 intervals) + day 201 streak advance.
+  sess.grade(inkcards::GRADE_HARD, 200);
   assert(st.streakDays == 1 && st.lastReviewDay == 200 && st.newIntroduced == 1);
   assert(sess.build(201));
   assert(sess.stats().dueReviews == 1 && sess.stats().newCards == 2);
