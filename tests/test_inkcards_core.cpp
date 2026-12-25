@@ -125,14 +125,34 @@ void testMalformedDecksAndVarints() {
     inkcards::DeckReader dr(r);
     assert(!dr.open());
   }
-  // offsetTablePos + cardCount * 4u uint32 overflow.
+  // Re-opening a malformed deck immediately after a valid deck must clear header_.
   {
-    auto bytes = makeDeckBytes("Overflow", 0x40000001u, {});
-    inkcards::MemoryReader r(bytes);
-    inkcards::DeckReader dr(r);
+    auto valid = makeDeckBytes("ValidFirst", 1, {{"Q", "A"}});
+    inkcards::MemoryReader rv(valid);
+    inkcards::DeckReader dr(rv);
+    assert(dr.open());
+    assert(dr.isOpen());
+    assert(dr.header().name == "ValidFirst");
+    assert(dr.cardCount() == 1);
+
+    auto overflow = makeDeckBytes("Overflow", 0x40000001u, {});
+    inkcards::MemoryReader ro(overflow);
+    inkcards::DeckReader dr2(ro);
+    assert(!dr2.open());
+    assert(!dr2.isOpen());
+    assert(dr2.header().name.empty());
+    assert(dr2.cardCount() == 0);
+
+    // Mutate the backing buffer of the already-open `dr` to overflow cardCount
+    // and re-open the exact same DeckReader instance.
+    valid[8] = 0x01;
+    valid[9] = 0x00;
+    valid[10] = 0x00;
+    valid[11] = 0x40;
     assert(!dr.open());
     assert(!dr.isOpen());
     assert(dr.header().name.empty());
+    assert(dr.cardCount() == 0);
   }
   // Valid 0-card deck opens with cardCount() == 0.
   {
@@ -161,13 +181,21 @@ void testMalformedDecksAndVarints() {
 }
 
 void testSm2AndReviewState() {
+  // New cards must have strictly differentiated initial intervals: Hard < Good < Easy.
+  inkcards::CardSchedule fresh;
+  auto hard = inkcards::sm2Apply(fresh, inkcards::GRADE_HARD, 100);
+  auto good = inkcards::sm2Apply(fresh, inkcards::GRADE_GOOD, 100);
+  auto easy = inkcards::sm2Apply(fresh, inkcards::GRADE_EASY, 100);
+  assert(hard.intervalDays == 1 && good.intervalDays == 2 && easy.intervalDays == 4);
+  assert(hard.intervalDays < good.intervalDays && good.intervalDays < easy.intervalDays);
+
   inkcards::CardSchedule s;
   s = inkcards::sm2Apply(s, inkcards::GRADE_GOOD, 100);
-  assert(s.reps == 1 && s.intervalDays == 1 && s.dueDay == 101);
-  s = inkcards::sm2Apply(s, inkcards::GRADE_GOOD, 101);
-  assert(s.reps == 2 && s.intervalDays == 6 && s.dueDay == 107);
-  s = inkcards::sm2Apply(s, inkcards::GRADE_AGAIN, 107);
-  assert(s.reps == 0 && s.lapses == 1 && s.intervalDays == 1 && s.dueDay == 108);
+  assert(s.reps == 1 && s.intervalDays == 2 && s.dueDay == 102);
+  s = inkcards::sm2Apply(s, inkcards::GRADE_GOOD, 102);
+  assert(s.reps == 2 && s.intervalDays == 6 && s.dueDay == 108);
+  s = inkcards::sm2Apply(s, inkcards::GRADE_AGAIN, 108);
+  assert(s.reps == 0 && s.lapses == 1 && s.intervalDays == 1 && s.dueDay == 109);
   assert(s.easinessMilli >= inkcards::kMinEasinessMilli);
 
   // Round-trip + binary search order.
@@ -194,8 +222,8 @@ void testSm2AndReviewState() {
   assert(loaded.records()[0].cardId == 5);
   assert(loaded.records()[1].cardId == 10);
   assert(loaded.records()[2].cardId == 20);
-  assert(loaded.dueCount(108) == 3);
-  assert(loaded.dueCount(107) == 0);
+  assert(loaded.dueCount(109) == 3);
+  assert(loaded.dueCount(108) == 0);
 }
 
 void testSessionAndBackwardClock() {
@@ -239,6 +267,47 @@ void testSessionAndBackwardClock() {
   assert(st.streakDays == 2);
   assert(st.lastReviewDay == 201);
   assert(st.newIntroduced == 2);
+
+  // Intraday re-queueing on GRADE_AGAIN + Undo via Snapshot.
+  {
+    auto qbytes = makeDeckBytes("RequeueTest", 3, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}});
+    inkcards::MemoryReader qr(qbytes);
+    inkcards::DeckReader qd(qr);
+    assert(qd.open());
+    inkcards::ReviewStore qs;
+    inkcards::SessionConfig qcfg;
+    qcfg.newCardsPerDay = 10;
+    inkcards::Session qsess(qd, qs, qcfg);
+    assert(qsess.build(300));
+    assert(qsess.stats().remaining == 3);
+    assert(qsess.currentIndex() == 0);
+
+    const auto undoSnap = qsess.snapshot();
+    qsess.grade(inkcards::GRADE_AGAIN, 300);
+    // Card 0 was re-queued within the same session (queue size grew 3 -> 4, remaining still 3).
+    assert(qsess.queueSize() == 4);
+    assert(qsess.stats().remaining == 3);
+    assert(qsess.currentIndex() == 1);
+    assert(qs.newIntroduced == 1);
+
+    // Undo restores exact queue, position, and store (no duplicate re-queued card).
+    qsess.restore(undoSnap);
+    assert(qsess.queueSize() == 3);
+    assert(qsess.stats().remaining == 3);
+    assert(qsess.currentIndex() == 0);
+    assert(qs.recordCount() == 0 && qs.newIntroduced == 0);
+
+    // Re-apply Again and confirm card 0 returns after remaining items.
+    qsess.grade(inkcards::GRADE_AGAIN, 300);
+    qsess.grade(inkcards::GRADE_GOOD, 300);  // card 1
+    qsess.grade(inkcards::GRADE_GOOD, 300);  // card 2
+    assert(qsess.hasCurrent());
+    assert(qsess.currentIndex() == 0);
+    assert(!qsess.currentIsNew());
+    qsess.grade(inkcards::GRADE_GOOD, 300);  // re-queued card 0
+    assert(!qsess.hasCurrent());
+    assert(qs.newIntroduced == 3);
+  }
 
   // FNV sanity + TimeUtil sanity.
   assert(inkcards::deckIdHex("Trivia").size() == 8);
