@@ -1,3 +1,671 @@
+diff --git a/lib/games_core/Game2048Core.cpp b/lib/games_core/Game2048Core.cpp
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/games_core/Game2048Core.cpp
+@@ -0,0 +1,153 @@
++#include "Game2048Core.h"
++
++#include "GamesPrng.h"
++
++namespace games {
++
++namespace {
++
++constexpr uint8_t kMagic[4] = {'G', '2', '0', '4'};
++constexpr size_t kPayloadSize = 4u + 32u + 12u;  // magic + 16*u16 + score + best + rng
++constexpr size_t kTotalSize = kPayloadSize + 4u;  // + CRC32
++
++bool slideLineLeft(uint16_t line[4], uint32_t& scoreAdd) {
++  uint16_t compact[4] = {0, 0, 0, 0};
++  size_t w = 0;
++  for (size_t i = 0; i < 4u; ++i) {
++    if (line[i] != 0u) compact[w++] = line[i];
++  }
++  uint16_t out[4] = {0, 0, 0, 0};
++  size_t ow = 0;
++  size_t i = 0;
++  while (i < w) {
++    if (i + 1u < w && compact[i] == compact[i + 1u]) {
++      const uint16_t merged = static_cast<uint16_t>(compact[i] * 2u);
++      out[ow++] = merged;
++      scoreAdd += merged;
++      i += 2u;  // Prevent double-merge in a single move.
++    } else {
++      out[ow++] = compact[i];
++      i += 1u;
++    }
++  }
++  bool changed = false;
++  for (size_t j = 0; j < 4u; ++j) {
++    if (line[j] != out[j]) changed = true;
++    line[j] = out[j];
++  }
++  return changed;
++}
++
++}  // namespace
++
++void Game2048Core::newGame(uint32_t seed) {
++  board_.fill(0u);
++  score_ = 0;
++  moves_ = 0;
++  rngState_ = seed != 0u ? seed : 0x9E3779B9u;
++  spawnRandom();
++  spawnRandom();
++}
++
++void Game2048Core::spawnRandom() {
++  size_t empty[16];
++  size_t count = 0;
++  for (size_t i = 0; i < 16u; ++i) {
++    if (board_[i] == 0u) empty[count++] = i;
++  }
++  if (count == 0u) return;
++  Prng rng(rngState_);
++  const size_t pick = empty[rng.next() % count];
++  const uint16_t val = (rng.next() % 10u == 0u) ? 4u : 2u;
++  rngState_ = rng.state();
++  board_[pick] = val;
++}
++
++bool Game2048Core::move(Dir2048 dir, bool spawnTile) {
++  bool anyChanged = false;
++  uint32_t scoreAdd = 0;
++  for (size_t i = 0; i < 4u; ++i) {
++    uint16_t line[4];
++    for (size_t j = 0; j < 4u; ++j) {
++      switch (dir) {
++        case Dir2048::Left: line[j] = board_[i * 4u + j]; break;
++        case Dir2048::Right: line[j] = board_[i * 4u + (3u - j)]; break;
++        case Dir2048::Up: line[j] = board_[j * 4u + i]; break;
++        case Dir2048::Down: line[j] = board_[(3u - j) * 4u + i]; break;
++      }
++    }
++    if (slideLineLeft(line, scoreAdd)) anyChanged = true;
++    for (size_t j = 0; j < 4u; ++j) {
++      switch (dir) {
++        case Dir2048::Left: board_[i * 4u + j] = line[j]; break;
++        case Dir2048::Right: board_[i * 4u + (3u - j)] = line[j]; break;
++        case Dir2048::Up: board_[j * 4u + i] = line[j]; break;
++        case Dir2048::Down: board_[(3u - j) * 4u + i] = line[j]; break;
++      }
++    }
++  }
++  if (!anyChanged) return false;
++  score_ += scoreAdd;
++  if (score_ > bestScore_) bestScore_ = score_;
++  ++moves_;
++  if (spawnTile) spawnRandom();
++  return true;
++}
++
++bool Game2048Core::canMove() const {
++  for (size_t r = 0; r < 4u; ++r) {
++    for (size_t c = 0; c < 4u; ++c) {
++      const uint16_t v = board_[r * 4u + c];
++      if (v == 0u) return true;
++      if (c + 1u < 4u && board_[r * 4u + c + 1u] == v) return true;
++      if (r + 1u < 4u && board_[(r + 1u) * 4u + c] == v) return true;
++    }
++  }
++  return false;
++}
++
++bool Game2048Core::hasWon() const {
++  for (uint16_t v : board_) {
++    if (v >= 2048u) return true;
++  }
++  return false;
++}
++
++void Game2048Core::serialize(std::vector<uint8_t>& out) const {
++  out.assign(kTotalSize, 0u);
++  for (size_t i = 0; i < 4u; ++i) out[i] = kMagic[i];
++  for (size_t i = 0; i < 16u; ++i) {
++    out[4u + i * 2u] = static_cast<uint8_t>(board_[i] & 0xFFu);
++    out[5u + i * 2u] = static_cast<uint8_t>((board_[i] >> 8) & 0xFFu);
++  }
++  appendU32Le(&out[36], score_);
++  appendU32Le(&out[40], bestScore_);
++  appendU32Le(&out[44], rngState_);
++  appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
++}
++
++bool Game2048Core::deserialize(const uint8_t* data, size_t len) {
++  if (data == nullptr || len != kTotalSize) return false;
++  for (size_t i = 0; i < 4u; ++i) {
++    if (data[i] != kMagic[i]) return false;
++  }
++  if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
++  for (size_t i = 0; i < 16u; ++i) {
++    board_[i] = static_cast<uint16_t>(static_cast<uint32_t>(data[4u + i * 2u]) |
++                                      (static_cast<uint32_t>(data[5u + i * 2u]) << 8));
++  }
++  score_ = readU32Le(&data[36]);
++  bestScore_ = readU32Le(&data[40]);
++  rngState_ = readU32Le(&data[44]);
++  moves_ = 0;
++  return true;
++}
++
++void Game2048Core::loadBoardForTest(const std::array<uint16_t, 16>& tiles, uint32_t scoreVal, uint32_t bestVal) {
++  board_ = tiles;
++  score_ = scoreVal;
++  bestScore_ = bestVal;
++  moves_ = 0;
++}
++
++}  // namespace games
+diff --git a/lib/games_core/Game2048Core.h b/lib/games_core/Game2048Core.h
+new file mode 100644
+index 0000000..0000002
+--- /dev/null
++++ b/lib/games_core/Game2048Core.h
+@@ -0,0 +1,42 @@
++// Pure C++17 2048 engine (zero Arduino/display/storage dependencies).
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace games {
++
++enum class Dir2048 : uint8_t { Left, Right, Up, Down };
++
++class Game2048Core {
++ public:
++  void newGame(uint32_t seed);
++  bool move(Dir2048 dir, bool spawnTile = true);
++
++  uint16_t tile(size_t row, size_t col) const { return board_[row * 4u + col]; }
++  uint32_t score() const { return score_; }
++  uint32_t bestScore() const { return bestScore_; }
++  uint32_t moveCount() const { return moves_; }
++
++  bool canMove() const;
++  bool isGameOver() const { return !canMove(); }
++  bool hasWon() const;
++
++  void serialize(std::vector<uint8_t>& out) const;
++  bool deserialize(const uint8_t* data, size_t len);
++
++  void loadBoardForTest(const std::array<uint16_t, 16>& tiles, uint32_t scoreVal, uint32_t bestVal);
++
++ private:
++  std::array<uint16_t, 16> board_{};
++  uint32_t score_ = 0;
++  uint32_t bestScore_ = 0;
++  uint32_t rngState_ = 0x9E3779B9u;
++  uint32_t moves_ = 0;
++
++  void spawnRandom();
++};
++
++}  // namespace games
+diff --git a/lib/games_core/GamesPrng.h b/lib/games_core/GamesPrng.h
+new file mode 100644
+index 0000000..0000003
+--- /dev/null
++++ b/lib/games_core/GamesPrng.h
+@@ -0,0 +1,50 @@
++// Deterministic XorShift32 PRNG and IEEE CRC32 helper for pure C++17 games core.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace games {
++
++class Prng {
++ public:
++  explicit Prng(uint32_t seed = 0x9E3779B9u) : state_(seed != 0u ? seed : 0x9E3779B9u) {}
++  void seed(uint32_t s) { state_ = s != 0u ? s : 0x9E3779B9u; }
++  uint32_t state() const { return state_; }
++  uint32_t next() {
++    uint32_t x = state_;
++    x ^= x << 13;
++    x ^= x >> 17;
++    x ^= x << 5;
++    state_ = x;
++    return x;
++  }
++
++ private:
++  uint32_t state_;
++};
++
++inline uint32_t crc32Bytes(const uint8_t* data, size_t len) {
++  uint32_t crc = 0xFFFFFFFFu;
++  for (size_t i = 0; i < len; ++i) {
++    crc ^= static_cast<uint32_t>(data[i]);
++    for (int bit = 0; bit < 8; ++bit) {
++      crc = (crc & 1u) != 0u ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
++    }
++  }
++  return crc ^ 0xFFFFFFFFu;
++}
++
++inline void appendU32Le(uint8_t* dst, uint32_t v) {
++  dst[0] = static_cast<uint8_t>(v & 0xFFu);
++  dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
++  dst[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
++  dst[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
++}
++
++inline uint32_t readU32Le(const uint8_t* src) {
++  return static_cast<uint32_t>(src[0]) | (static_cast<uint32_t>(src[1]) << 8) |
++         (static_cast<uint32_t>(src[2]) << 16) | (static_cast<uint32_t>(src[3]) << 24);
++}
++
++}  // namespace games
+diff --git a/lib/games_core/MinesweeperCore.cpp b/lib/games_core/MinesweeperCore.cpp
+new file mode 100644
+index 0000000..0000004
+--- /dev/null
++++ b/lib/games_core/MinesweeperCore.cpp
+@@ -0,0 +1,123 @@
++#include "MinesweeperCore.h"
++
++#include "GamesPrng.h"
++
++namespace games {
++
++void MinesweeperCore::newGame(uint32_t seed) {
++  mines_.fill(0u);
++  adj_.fill(0u);
++  revealed_.fill(0u);
++  flagged_.fill(0u);
++  placed_ = false;
++  lost_ = false;
++  won_ = false;
++  curRow_ = 4;
++  curCol_ = 4;
++  seed_ = seed != 0u ? seed : 1u;
++  revealedCount_ = 0;
++  moves_ = 0;
++}
++
++void MinesweeperCore::placeMines(size_t safeRow, size_t safeCol) {
++  Prng rng(seed_);
++  uint32_t placed = 0;
++  while (placed < kMines) {
++    const size_t idx = rng.next() % kCells;
++    const size_t r = idx / kSize;
++    const size_t c = idx % kSize;
++    if (mines_[idx] != 0u) continue;
++    // Keep the first-clicked cell and all 8 neighbors mine-free.
++    const int dr = static_cast<int>(r) - static_cast<int>(safeRow);
++    const int dc = static_cast<int>(c) - static_cast<int>(safeCol);
++    if (dr >= -1 && dr <= 1 && dc >= -1 && dc <= 1) continue;
++    mines_[idx] = 1u;
++    ++placed;
++  }
++  for (size_t r = 0; r < kSize; ++r) {
++    for (size_t c = 0; c < kSize; ++c) {
++      uint8_t n = 0;
++      for (int dr = -1; dr <= 1; ++dr) {
++        for (int dc = -1; dc <= 1; ++dc) {
++          if (dr == 0 && dc == 0) continue;
++          const int nr = static_cast<int>(r) + dr;
++          const int nc = static_cast<int>(c) + dc;
++          if (nr >= 0 && nr < static_cast<int>(kSize) && nc >= 0 && nc < static_cast<int>(kSize)) {
++            if (mines_[static_cast<size_t>(nr) * kSize + static_cast<size_t>(nc)] != 0u) ++n;
++          }
++        }
++      }
++      adj_[r * kSize + c] = n;
++    }
++  }
++  placed_ = true;
++}
++
++void MinesweeperCore::moveCursor(int dr, int dc) {
++  int r = (static_cast<int>(curRow_) + dr) % static_cast<int>(kSize);
++  int c = (static_cast<int>(curCol_) + dc) % static_cast<int>(kSize);
++  if (r < 0) r += static_cast<int>(kSize);
++  if (c < 0) c += static_cast<int>(kSize);
++  curRow_ = static_cast<size_t>(r);
++  curCol_ = static_cast<size_t>(c);
++}
++
++void MinesweeperCore::setCursor(size_t row, size_t col) {
++  curRow_ = row % kSize;
++  curCol_ = col % kSize;
++}
++
++void MinesweeperCore::toggleFlag() {
++  if (lost_ || won_) return;
++  const size_t idx = curRow_ * kSize + curCol_;
++  if (revealed_[idx] != 0u) return;
++  flagged_[idx] = flagged_[idx] != 0u ? 0u : 1u;
++  ++moves_;
++}
++
++bool MinesweeperCore::reveal() {
++  if (lost_ || won_) return false;
++  const size_t startIdx = curRow_ * kSize + curCol_;
++  if (flagged_[startIdx] != 0u || revealed_[startIdx] != 0u) return false;
++  if (!placed_) placeMines(curRow_, curCol_);
++  ++moves_;
++  if (mines_[startIdx] != 0u) {
++    revealed_[startIdx] = 1u;
++    lost_ = true;
++    return true;
++  }
++
++  // Iterative flood-fill using fixed 81-byte stack + queued mask (each cell
++  // pushed at most once -> zero recursion, zero heap, guaranteed <= kCells).
++  std::array<uint8_t, kCells> stack{};
++  std::array<uint8_t, kCells> queued{};
++  size_t top = 0;
++  stack[top++] = static_cast<uint8_t>(startIdx);
++  queued[startIdx] = 1u;
++  while (top > 0u) {
++    const size_t idx = stack[--top];
++    if (revealed_[idx] != 0u || flagged_[idx] != 0u) continue;
++    revealed_[idx] = 1u;
++    ++revealedCount_;
++    if (adj_[idx] != 0u) continue;
++    const size_t r = idx / kSize;
++    const size_t c = idx % kSize;
++    for (int dr = -1; dr <= 1; ++dr) {
++      for (int dc = -1; dc <= 1; ++dc) {
++        if (dr == 0 && dc == 0) continue;
++        const int nr = static_cast<int>(r) + dr;
++        const int nc = static_cast<int>(c) + dc;
++        if (nr < 0 || nr >= static_cast<int>(kSize) || nc < 0 || nc >= static_cast<int>(kSize)) continue;
++        const size_t nidx = static_cast<size_t>(nr) * kSize + static_cast<size_t>(nc);
++        if (revealed_[nidx] == 0u && flagged_[nidx] == 0u && queued[nidx] == 0u && top < kCells) {
++          queued[nidx] = 1u;
++          stack[top++] = static_cast<uint8_t>(nidx);
++        }
++      }
++    }
++  }
++  if (revealedCount_ + kMines == kCells) won_ = true;
++  return true;
++}
++
++}  // namespace games
+diff --git a/lib/games_core/MinesweeperCore.h b/lib/games_core/MinesweeperCore.h
+new file mode 100644
+index 0000000..0000005
+--- /dev/null
++++ b/lib/games_core/MinesweeperCore.h
+@@ -0,0 +1,51 @@
++// Pure C++17 9x9 Minesweeper engine with first-click safety and iterative
++// flood-fill (zero recursion, zero heap allocation, zero Arduino dependencies).
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++
++namespace games {
++
++class MinesweeperCore {
++ public:
++  static constexpr size_t kSize = 9u;
++  static constexpr size_t kCells = kSize * kSize;
++  static constexpr uint32_t kMines = 10u;
++
++  void newGame(uint32_t seed);
++  void moveCursor(int dr, int dc);
++  void setCursor(size_t row, size_t col);
++  void toggleFlag();
++  bool reveal();
++
++  size_t cursorRow() const { return curRow_; }
++  size_t cursorCol() const { return curCol_; }
++  bool isRevealed(size_t r, size_t c) const { return revealed_[r * kSize + c] != 0u; }
++  bool isFlagged(size_t r, size_t c) const { return flagged_[r * kSize + c] != 0u; }
++  bool hasMine(size_t r, size_t c) const { return mines_[r * kSize + c] != 0u; }
++  uint8_t adjCount(size_t r, size_t c) const { return adj_[r * kSize + c]; }
++  bool isLost() const { return lost_; }
++  bool isWon() const { return won_; }
++  uint32_t revealedCount() const { return revealedCount_; }
++  uint32_t moveCount() const { return moves_; }
++
++ private:
++  std::array<uint8_t, kCells> mines_{};
++  std::array<uint8_t, kCells> adj_{};
++  std::array<uint8_t, kCells> revealed_{};
++  std::array<uint8_t, kCells> flagged_{};
++  bool placed_ = false;
++  bool lost_ = false;
++  bool won_ = false;
++  size_t curRow_ = 4;
++  size_t curCol_ = 4;
++  uint32_t seed_ = 1u;
++  uint32_t revealedCount_ = 0;
++  uint32_t moves_ = 0;
++
++  void placeMines(size_t safeRow, size_t safeCol);
++};
++
++}  // namespace games
+diff --git a/lib/games_core/SudokuCore.cpp b/lib/games_core/SudokuCore.cpp
+new file mode 100644
+index 0000000..0000006
+--- /dev/null
++++ b/lib/games_core/SudokuCore.cpp
+@@ -0,0 +1,162 @@
++#include "SudokuCore.h"
++
++#include <algorithm>
++
++#include "GamesPrng.h"
++
++namespace games {
++
++namespace {
++
++constexpr uint8_t kMagic[4] = {'G', 'S', 'D', '1'};
++constexpr size_t kPayloadSize = 4u + 81u + 81u + 4u;  // magic + board + fixed + meta
++constexpr size_t kTotalSize = kPayloadSize + 4u;      // + CRC32
++
++constexpr uint8_t kBaseSolved[81] = {
++    5, 3, 4, 6, 7, 8, 9, 1, 2, 6, 7, 2, 1, 9, 5, 3, 4, 8, 1, 9, 8, 3, 4, 2, 5, 6, 7,
++    8, 5, 9, 7, 6, 1, 4, 2, 3, 4, 2, 6, 8, 5, 3, 7, 9, 1, 7, 1, 3, 9, 2, 4, 8, 5, 6,
++    9, 6, 1, 5, 3, 7, 2, 8, 4, 2, 8, 7, 4, 1, 9, 6, 3, 5, 3, 4, 5, 2, 8, 6, 1, 7, 9};
++
++}  // namespace
++
++void SudokuCore::newGame(uint8_t diff, uint32_t seed) {
++  difficulty_ = diff > 1u ? 1u : diff;
++  moves_ = 0;
++  curRow_ = 0;
++  curCol_ = 0;
++  Prng rng(seed);
++
++  // Build seeded digit, row, and column permutations preserving Sudoku validity.
++  std::array<uint8_t, 10> digits = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
++  for (size_t i = 9; i > 1; --i) std::swap(digits[i], digits[1u + (rng.next() % i)]);
++
++  std::array<size_t, 9> rowMap = {0, 1, 2, 3, 4, 5, 6, 7, 8};
++  std::array<size_t, 9> colMap = {0, 1, 2, 3, 4, 5, 6, 7, 8};
++  for (size_t band = 0; band < 3; ++band) {
++    for (size_t i = 2; i > 0; --i) {
++      std::swap(rowMap[band * 3u + i], rowMap[band * 3u + (rng.next() % (i + 1u))]);
++      std::swap(colMap[band * 3u + i], colMap[band * 3u + (rng.next() % (i + 1u))]);
++    }
++  }
++
++  for (size_t r = 0; r < 9; ++r) {
++    for (size_t c = 0; c < 9; ++c) {
++      board_[r * 9u + c] = digits[kBaseSolved[rowMap[r] * 9u + colMap[c]]];
++      fixed_[r * 9u + c] = 1u;
++    }
++  }
++
++  // Remove cells deterministically (Easy: 41 clues / 40 removed; Medium: 31 clues / 50 removed).
++  const size_t targetRemove = (difficulty_ == 0u) ? 40u : 50u;
++  std::array<size_t, 81> order{};
++  for (size_t i = 0; i < 81u; ++i) order[i] = i;
++  for (size_t i = 80; i > 0; --i) std::swap(order[i], order[rng.next() % (i + 1u)]);
++  for (size_t i = 0; i < targetRemove; ++i) {
++    board_[order[i]] = 0u;
++    fixed_[order[i]] = 0u;
++  }
++}
++
++void SudokuCore::moveCursor(int dr, int dc) {
++  int r = (static_cast<int>(curRow_) + dr) % 9;
++  int c = (static_cast<int>(curCol_) + dc) % 9;
++  if (r < 0) r += 9;
++  if (c < 0) c += 9;
++  curRow_ = static_cast<size_t>(r);
++  curCol_ = static_cast<size_t>(c);
++  ++moves_;
++}
++
++void SudokuCore::setCursor(size_t row, size_t col) {
++  curRow_ = row % 9u;
++  curCol_ = col % 9u;
++}
++
++void SudokuCore::cycleDigit() {
++  const size_t idx = curRow_ * 9u + curCol_;
++  if (fixed_[idx] != 0u) return;
++  board_[idx] = static_cast<uint8_t>((board_[idx] + 1u) % 10u);
++  ++moves_;
++}
++
++void SudokuCore::setDigit(uint8_t digit) {
++  const size_t idx = curRow_ * 9u + curCol_;
++  if (fixed_[idx] != 0u || digit > 9u) return;
++  board_[idx] = digit;
++  ++moves_;
++}
++
++uint32_t SudokuCore::givenCount() const {
++  uint32_t n = 0;
++  for (uint8_t f : fixed_) {
++    if (f != 0u) ++n;
++  }
++  return n;
++}
++
++bool SudokuCore::hasConflict(size_t idx) const {
++  if (idx >= 81u || board_[idx] == 0u) return false;
++  const uint8_t val = board_[idx];
++  const size_t row = idx / 9u;
++  const size_t col = idx % 9u;
++  const size_t br = (row / 3u) * 3u;
++  const size_t bc = (col / 3u) * 3u;
++  for (size_t i = 0; i < 9u; ++i) {
++    const size_t ri = row * 9u + i;
++    if (ri != idx && board_[ri] == val) return true;
++    const size_t ci = i * 9u + col;
++    if (ci != idx && board_[ci] == val) return true;
++    const size_t bi = (br + i / 3u) * 9u + (bc + i % 3u);
++    if (bi != idx && board_[bi] == val) return true;
++  }
++  return false;
++}
++
++bool SudokuCore::isSolved() const {
++  for (size_t i = 0; i < 81u; ++i) {
++    if (board_[i] == 0u || hasConflict(i)) return false;
++  }
++  return true;
++}
++
++void SudokuCore::serialize(std::vector<uint8_t>& out) const {
++  out.assign(kTotalSize, 0u);
++  for (size_t i = 0; i < 4u; ++i) out[i] = kMagic[i];
++  for (size_t i = 0; i < 81u; ++i) out[4u + i] = board_[i];
++  for (size_t i = 0; i < 81u; ++i) out[85u + i] = fixed_[i];
++  out[166] = static_cast<uint8_t>(curRow_);
++  out[167] = static_cast<uint8_t>(curCol_);
++  out[168] = difficulty_;
++  out[169] = 0u;
++  appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
++}
++
++bool SudokuCore::deserialize(const uint8_t* data, size_t len) {
++  if (data == nullptr || len != kTotalSize) return false;
++  for (size_t i = 0; i < 4u; ++i) {
++    if (data[i] != kMagic[i]) return false;
++  }
++  if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
++  for (size_t i = 0; i < 81u; ++i) {
++    if (data[4u + i] > 9u) return false;
++  }
++  if (data[166] >= 9u || data[167] >= 9u || data[168] > 1u) return false;
++  for (size_t i = 0; i < 81u; ++i) {
++    board_[i] = data[4u + i];
++    fixed_[i] = data[85u + i] != 0u ? 1u : 0u;
++  }
++  curRow_ = data[166];
++  curCol_ = data[167];
++  difficulty_ = data[168];
++  moves_ = 0;
++  return true;
++}
++
++void SudokuCore::loadRawForTest(const uint8_t values[81]) {
++  for (size_t i = 0; i < 81u; ++i) {
++    board_[i] = values[i];
++    fixed_[i] = 0u;
++  }
++}
++
++}  // namespace games
+diff --git a/lib/games_core/SudokuCore.h b/lib/games_core/SudokuCore.h
+new file mode 100644
+index 0000000..0000007
+--- /dev/null
++++ b/lib/games_core/SudokuCore.h
+@@ -0,0 +1,45 @@
++// Pure C++17 9x9 Sudoku engine (zero Arduino/display/storage dependencies).
++#pragma once
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace games {
++
++class SudokuCore {
++ public:
++  void newGame(uint8_t difficulty, uint32_t seed);  // 0=Easy, 1=Medium
++  void moveCursor(int dr, int dc);
++  void setCursor(size_t row, size_t col);
++  void cycleDigit();
++  void setDigit(uint8_t digit);  // 0 clears cell (non-fixed only)
++
++  uint8_t cell(size_t idx) const { return idx < 81u ? board_[idx] : 0u; }
++  uint8_t cell(size_t row, size_t col) const { return cell(row * 9u + col); }
++  bool isFixed(size_t idx) const { return idx < 81u && fixed_[idx] != 0u; }
++  size_t cursorRow() const { return curRow_; }
++  size_t cursorCol() const { return curCol_; }
++  uint8_t difficulty() const { return difficulty_; }
++  uint32_t moveCount() const { return moves_; }
++  uint32_t givenCount() const;
++
++  bool hasConflict(size_t idx) const;
++  bool isSolved() const;
++
++  void serialize(std::vector<uint8_t>& out) const;
++  bool deserialize(const uint8_t* data, size_t len);
++
++  void loadRawForTest(const uint8_t values[81]);
++
++ private:
++  std::array<uint8_t, 81> board_{};
++  std::array<uint8_t, 81> fixed_{};
++  size_t curRow_ = 0;
++  size_t curCol_ = 0;
++  uint8_t difficulty_ = 0;
++  uint32_t moves_ = 0;
++};
++
++}  // namespace games
 diff --git a/lib/inkcards_core/ByteStream.h b/lib/inkcards_core/ByteStream.h
 new file mode 100644
 index 0000000..6831e1f
@@ -189,7 +857,7 @@ index 0000000..458ed37
 +
 +    if (slot) {
 +      if (!readString(reader_, *slot)) return false;
-+      out.present |= fieldMaskBit(static_cast<FieldType>(type));
++      out.present = static_cast<uint16_t>(out.present | fieldMaskBit(static_cast<FieldType>(type)));
 +    } else {
 +      if (!skipString(reader_)) return false;
 +    }
@@ -315,7 +983,7 @@ index 0000000..7bd82e7
 +  uint32_t h = fnv1a32(name);
 +  static const char* digits = "0123456789abcdef";
 +  std::string out(8, '0');
-+  for (int i = 7; i >= 0; --i) {
++  for (size_t i = 8; i-- > 0;) {
 +    out[i] = digits[h & 0xF];
 +    h >>= 4;
 +  }
@@ -328,13 +996,12 @@ new file mode 100644
 index 0000000..5336276
 --- /dev/null
 +++ b/lib/inkcards_core/InkCardsFormat.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,52 @@
 +// InkCards on-card format constants, shared by the firmware and mirrored by
-+// tools/csv2deck.py (INKD v1 / INKR v1).
++// tools/csv2deck.py (INKD v1 / INKR v2 with legacy v1 read support).
 +//
-+// This header is deliberately free of any Arduino or FreeInk SDK dependency so
-+// it compiles unchanged on the ESP32-S3 target (Xteink X4 Classic) and on a
-+// desktop host for unit testing.
++// Deliberately free of Arduino / FreeInk SDK dependencies so it compiles
++// unchanged on the ESP32-S3 target (Xteink X4 Classic) and on a desktop host.
 +#pragma once
 +
 +#include <cstdint>
@@ -347,7 +1014,11 @@ index 0000000..5336276
 +
 +// ".rev" magic: 'I','N','K','R'.
 +constexpr uint8_t kRevMagic[4] = {0x49, 0x4E, 0x4B, 0x52};
-+constexpr uint8_t kRevVersion = 1;
++constexpr uint8_t kRevVersionLegacy = 1;  // no CRC32 trailer, no record flags
++constexpr uint8_t kRevVersion = 2;        // IEEE CRC32 trailer + per-record flags
++
++// Per-record .rev flags (byte 15 of each 16-byte record in INKR v2).
++constexpr uint8_t kRevFlagFlagged = 1u << 0;
 +
 +// Deck header flag bits.
 +enum DeckFlag : uint8_t {
@@ -365,11 +1036,9 @@ index 0000000..5336276
 +  FIELD_TAGS = 6,
 +};
 +
-+// fieldMask bit for a given field type (header advertises which fields exist).
-+constexpr uint16_t fieldMaskBit(FieldType t) { return static_cast<uint16_t>(1u << t); }
++constexpr uint16_t fieldMaskBit(FieldType t) { return static_cast<uint16_t>(1u << static_cast<unsigned>(t)); }
 +
-+// Review grades, ordered from worst to best. The four bottom buttons map to
-+// these on the Xteink X4 Classic (Again / Hard / Good / Easy).
++// Review grades, ordered from worst to best.
 +enum Grade : uint8_t {
 +  GRADE_AGAIN = 0,
 +  GRADE_HARD = 1,
@@ -377,203 +1046,7 @@ index 0000000..5336276
 +  GRADE_EASY = 3,
 +};
 +
-+// Seconds in a day, used to convert a Unix time plus a timezone offset into the
-+// integer "day number" the scheduler works in.
 +constexpr uint32_t kSecondsPerDay = 86400u;
-+
-+}  // namespace inkcards
-diff --git a/lib/inkcards_core/ReviewState.cpp b/lib/inkcards_core/ReviewState.cpp
-new file mode 100644
-index 0000000..d884df9
---- /dev/null
-+++ b/lib/inkcards_core/ReviewState.cpp
-@@ -0,0 +1,125 @@
-+#include "ReviewState.h"
-+
-+#include "InkCardsFormat.h"
-+#include "InkCardsSerialization.h"
-+
-+namespace inkcards {
-+
-+void ReviewStore::reset() {
-+  newIntroduced = 0;
-+  lastReviewDay = 0;
-+  streakDays = 0;
-+  records_.clear();
-+}
-+
-+bool ReviewStore::load(ByteReader& r) {
-+  reset();
-+  if (!r.seek(0)) return false;
-+
-+  uint8_t magic[4];
-+  if (r.read(magic, 4) != 4) return false;
-+  for (int i = 0; i < 4; ++i) {
-+    if (magic[i] != kRevMagic[i]) return false;
-+  }
-+
-+  uint8_t version, reserved;
-+  if (!readU8(r, version)) return false;
-+  if (version != kRevVersion) return false;
-+  if (!readU8(r, reserved)) return false;
-+  if (!readU16(r, newIntroduced)) return false;
-+  if (!readU32(r, lastReviewDay)) return false;
-+  if (!readU32(r, streakDays)) return false;
-+
-+  uint32_t count;
-+  if (!readU32(r, count)) return false;
-+
-+  // Each serialized ReviewRecord is exactly 16 bytes; reject corrupt counts
-+  // before reserving memory so malformed files cannot trigger OOM on device.
-+  const uint32_t pos = r.position();
-+  const uint32_t sz = r.size();
-+  if (pos > sz || count > (sz - pos) / 16u) return false;
-+
-+  records_.reserve(count);
-+  uint32_t prevId = 0;
-+  for (uint32_t i = 0; i < count; ++i) {
-+    ReviewRecord rec;
-+    uint8_t reps, lapses, lastGrade, rsv;
-+    if (!readU32(r, rec.cardId)) return false;
-+    if (!readU32(r, rec.sched.dueDay)) return false;
-+    if (!readU16(r, rec.sched.intervalDays)) return false;
-+    if (!readU16(r, rec.sched.easinessMilli)) return false;
-+    if (!readU8(r, reps)) return false;
-+    if (!readU8(r, lapses)) return false;
-+    if (!readU8(r, lastGrade)) return false;
-+    if (!readU8(r, rsv)) return false;
-+    rec.sched.reps = reps;
-+    rec.sched.lapses = lapses;
-+    rec.sched.lastGrade = lastGrade;
-+    // Records must be strictly ascending by cardId; tolerate equal-or-less by
-+    // rejecting so a corrupt file does not silently break lookups.
-+    if (i > 0 && rec.cardId <= prevId) return false;
-+    prevId = rec.cardId;
-+    records_.push_back(rec);
-+  }
-+  return true;
-+}
-+
-+bool ReviewStore::save(ByteWriter& w) const {
-+  if (w.write(kRevMagic, 4) != 4) return false;
-+  if (!writeU8(w, kRevVersion)) return false;
-+  if (!writeU8(w, 0)) return false;  // reserved
-+  if (!writeU16(w, newIntroduced)) return false;
-+  if (!writeU32(w, lastReviewDay)) return false;
-+  if (!writeU32(w, streakDays)) return false;
-+  if (!writeU32(w, static_cast<uint32_t>(records_.size()))) return false;
-+
-+  for (const auto& rec : records_) {
-+    if (!writeU32(w, rec.cardId)) return false;
-+    if (!writeU32(w, rec.sched.dueDay)) return false;
-+    if (!writeU16(w, rec.sched.intervalDays)) return false;
-+    if (!writeU16(w, rec.sched.easinessMilli)) return false;
-+    if (!writeU8(w, rec.sched.reps)) return false;
-+    if (!writeU8(w, rec.sched.lapses)) return false;
-+    if (!writeU8(w, rec.sched.lastGrade)) return false;
-+    if (!writeU8(w, 0)) return false;  // reserved
-+  }
-+  return true;
-+}
-+
-+size_t ReviewStore::lowerBound(uint32_t cardId) const {
-+  size_t lo = 0, hi = records_.size();
-+  while (lo < hi) {
-+    size_t mid = lo + (hi - lo) / 2;
-+    if (records_[mid].cardId < cardId) {
-+      lo = mid + 1;
-+    } else {
-+      hi = mid;
-+    }
-+  }
-+  return lo;
-+}
-+
-+const CardSchedule* ReviewStore::find(uint32_t cardId) const {
-+  size_t i = lowerBound(cardId);
-+  if (i < records_.size() && records_[i].cardId == cardId) return &records_[i].sched;
-+  return nullptr;
-+}
-+
-+void ReviewStore::upsert(uint32_t cardId, const CardSchedule& sched) {
-+  size_t i = lowerBound(cardId);
-+  if (i < records_.size() && records_[i].cardId == cardId) {
-+    records_[i].sched = sched;
-+  } else {
-+    records_.insert(records_.begin() + i, ReviewRecord{cardId, sched});
-+  }
-+}
-+
-+uint32_t ReviewStore::dueCount(uint32_t todayDay) const {
-+  uint32_t n = 0;
-+  for (const auto& rec : records_) {
-+    if (isDue(rec.sched, todayDay)) ++n;
-+  }
-+  return n;
-+}
-+
-+}  // namespace inkcards
-diff --git a/lib/inkcards_core/ReviewState.h b/lib/inkcards_core/ReviewState.h
-new file mode 100644
-index 0000000..71be573
---- /dev/null
-+++ b/lib/inkcards_core/ReviewState.h
-@@ -0,0 +1,57 @@
-+// In-memory model of a deck's review state (.rev file), with load/save over the
-+// ByteReader/ByteWriter interfaces (INKR v1).
-+//
-+// The schedule records are small and fixed-size; a 1000-card deck's state is
-+// under 16 KB. Deck *content* is never held here, only per-card SM-2 state.
-+#pragma once
-+
-+#include <cstdint>
-+#include <vector>
-+
-+#include "ByteStream.h"
-+#include "Sm2.h"
-+
-+namespace inkcards {
-+
-+struct ReviewRecord {
-+  uint32_t cardId = 0;
-+  CardSchedule sched;
-+};
-+
-+class ReviewStore {
-+ public:
-+  // Per-day counters and streak, mirrored to the .rev header.
-+  uint16_t newIntroduced = 0;
-+  uint32_t lastReviewDay = 0;
-+  uint32_t streakDays = 0;
-+
-+  // Start from an empty state (deck never studied).
-+  void reset();
-+
-+  // Parse a .rev file. Returns false on bad magic/version or truncation.
-+  // Records are expected in ascending cardId order and kept that way.
-+  bool load(ByteReader& r);
-+
-+  // Serialise the whole state. Records are written in ascending cardId order.
-+  bool save(ByteWriter& w) const;
-+
-+  // Look up a card's schedule, or nullptr if the card has never been graded.
-+  const CardSchedule* find(uint32_t cardId) const;
-+
-+  // Insert or replace a card's schedule, keeping records sorted by cardId.
-+  void upsert(uint32_t cardId, const CardSchedule& sched);
-+
-+  size_t recordCount() const { return records_.size(); }
-+  const std::vector<ReviewRecord>& records() const { return records_; }
-+
-+  // Count records that are due on or before `todayDay`.
-+  uint32_t dueCount(uint32_t todayDay) const;
-+
-+ private:
-+  std::vector<ReviewRecord> records_;  // sorted ascending by cardId
-+
-+  // Index of cardId in records_, or records_.size() if absent (insertion point).
-+  size_t lowerBound(uint32_t cardId) const;
-+};
 +
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/InkCardsSerialization.h b/lib/inkcards_core/InkCardsSerialization.h
@@ -581,17 +1054,33 @@ new file mode 100644
 index 0000000..57f325e
 --- /dev/null
 +++ b/lib/inkcards_core/InkCardsSerialization.h
-@@ -0,0 +1,104 @@
-+// Little-endian integer, varint (unsigned LEB128) and length-prefixed string
-+// helpers over the ByteReader / ByteWriter interfaces.
+@@ -0,0 +1,120 @@
++// Little-endian integer, varint (unsigned LEB128), length-prefixed string, and
++// IEEE CRC32 helpers over the ByteReader / ByteWriter interfaces.
 +#pragma once
 +
++#include <cstddef>
 +#include <cstdint>
 +#include <string>
 +
 +#include "ByteStream.h"
 +
 +namespace inkcards {
++
++// --- IEEE 802.3 CRC32 (poly 0xEDB88320, bitwise for zero RAM overhead) -----
++
++inline uint32_t crc32Update(uint32_t crc, const void* data, size_t len) {
++  const auto* bytes = static_cast<const uint8_t*>(data);
++  for (size_t i = 0; i < len; ++i) {
++    crc ^= static_cast<uint32_t>(bytes[i]);
++    for (int bit = 0; bit < 8; ++bit) {
++      crc = (crc & 1u) != 0u ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
++    }
++  }
++  return crc;
++}
++
++inline uint32_t crc32Finalize(uint32_t crc) { return crc ^ 0xFFFFFFFFu; }
 +
 +// --- reading ---------------------------------------------------------------
 +
@@ -600,7 +1089,7 @@ index 0000000..57f325e
 +inline bool readU16(ByteReader& r, uint16_t& out) {
 +  uint8_t b[2];
 +  if (r.read(b, 2) != 2) return false;
-+  out = static_cast<uint16_t>(b[0] | (b[1] << 8));
++  out = static_cast<uint16_t>(static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8));
 +  return true;
 +}
 +
@@ -617,12 +1106,12 @@ index 0000000..57f325e
 +  uint32_t result = 0;
 +  int shift = 0;
 +  for (int i = 0; i < 5; ++i) {
-+    uint8_t byte;
++    uint8_t byte = 0;
 +    if (r.read(&byte, 1) != 1) return false;
 +    // Reject overflow bits in the 5th byte (only the low 4 bits fit in uint32_t).
-+    if (i == 4 && (byte & 0xF0) != 0) return false;
-+    result |= static_cast<uint32_t>(byte & 0x7F) << shift;
-+    if ((byte & 0x80) == 0) {
++    if (i == 4 && (byte & 0xF0u) != 0u) return false;
++    result |= static_cast<uint32_t>(byte & 0x7Fu) << shift;
++    if ((byte & 0x80u) == 0u) {
 +      out = result;
 +      return true;
 +    }
@@ -633,7 +1122,7 @@ index 0000000..57f325e
 +
 +// varint length prefix followed by that many UTF-8 bytes.
 +inline bool readString(ByteReader& r, std::string& out) {
-+  uint32_t len;
++  uint32_t len = 0;
 +  if (!readVarint(r, len)) return false;
 +  const uint32_t pos = r.position();
 +  const uint32_t sz = r.size();
@@ -645,7 +1134,7 @@ index 0000000..57f325e
 +
 +// Skip a length-prefixed string without materialising it.
 +inline bool skipString(ByteReader& r) {
-+  uint32_t len;
++  uint32_t len = 0;
 +  if (!readVarint(r, len)) return false;
 +  const uint32_t pos = r.position();
 +  const uint32_t sz = r.size();
@@ -658,24 +1147,24 @@ index 0000000..57f325e
 +inline bool writeU8(ByteWriter& w, uint8_t v) { return w.write(&v, 1) == 1; }
 +
 +inline bool writeU16(ByteWriter& w, uint16_t v) {
-+  uint8_t b[2] = {static_cast<uint8_t>(v & 0xFF), static_cast<uint8_t>((v >> 8) & 0xFF)};
++  uint8_t b[2] = {static_cast<uint8_t>(v & 0xFFu), static_cast<uint8_t>((v >> 8) & 0xFFu)};
 +  return w.write(b, 2) == 2;
 +}
 +
 +inline bool writeU32(ByteWriter& w, uint32_t v) {
-+  uint8_t b[4] = {static_cast<uint8_t>(v & 0xFF), static_cast<uint8_t>((v >> 8) & 0xFF),
-+                  static_cast<uint8_t>((v >> 16) & 0xFF), static_cast<uint8_t>((v >> 24) & 0xFF)};
++  uint8_t b[4] = {static_cast<uint8_t>(v & 0xFFu), static_cast<uint8_t>((v >> 8) & 0xFFu),
++                  static_cast<uint8_t>((v >> 16) & 0xFFu), static_cast<uint8_t>((v >> 24) & 0xFFu)};
 +  return w.write(b, 4) == 4;
 +}
 +
 +inline bool writeVarint(ByteWriter& w, uint32_t v) {
-+  uint8_t byte;
++  uint8_t byte = 0;
 +  do {
-+    byte = v & 0x7F;
++    byte = static_cast<uint8_t>(v & 0x7Fu);
 +    v >>= 7;
-+    if (v) byte |= 0x80;
++    if (v != 0u) byte = static_cast<uint8_t>(byte | 0x80u);
 +    if (w.write(&byte, 1) != 1) return false;
-+  } while (v);
++  } while (v != 0u);
 +  return true;
 +}
 +
@@ -684,6 +1173,333 @@ index 0000000..57f325e
 +  if (!s.empty() && w.write(s.data(), s.size()) != s.size()) return false;
 +  return true;
 +}
++
++}  // namespace inkcards
+diff --git a/lib/inkcards_core/ReviewState.cpp b/lib/inkcards_core/ReviewState.cpp
+new file mode 100644
+index 0000000..d884df9
+--- /dev/null
++++ b/lib/inkcards_core/ReviewState.cpp
+@@ -0,0 +1,251 @@
++#include "ReviewState.h"
++
++#include <cstddef>
++
++#include "InkCardsFormat.h"
++#include "InkCardsSerialization.h"
++
++namespace inkcards {
++
++namespace {
++
++class CrcWriter final : public ByteWriter {
++ public:
++  explicit CrcWriter(ByteWriter& inner) : inner_(inner) {}
++  size_t write(const void* src, size_t n) override {
++    const size_t done = inner_.write(src, n);
++    if (done > 0) crc_ = crc32Update(crc_, src, done);
++    return done;
++  }
++  uint32_t finalizedCrc() const { return crc32Finalize(crc_); }
++
++ private:
++  ByteWriter& inner_;
++  uint32_t crc_ = 0xFFFFFFFFu;
++};
++
++bool computeStreamCrc(ByteReader& r, uint32_t payloadLen, uint32_t& outCrc) {
++  if (!r.seek(0)) return false;
++  uint8_t buf[64];
++  uint32_t remaining = payloadLen;
++  uint32_t crc = 0xFFFFFFFFu;
++  while (remaining > 0) {
++    const size_t want = remaining < sizeof(buf) ? static_cast<size_t>(remaining) : sizeof(buf);
++    const size_t got = r.read(buf, want);
++    if (got == 0) return false;
++    crc = crc32Update(crc, buf, got);
++    remaining -= static_cast<uint32_t>(got);
++  }
++  outCrc = crc32Finalize(crc);
++  return true;
++}
++
++}  // namespace
++
++void ReviewStore::reset() {
++  newIntroduced = 0;
++  lastReviewDay = 0;
++  streakDays = 0;
++  records_.clear();
++}
++
++bool ReviewStore::verifyCrc(ByteReader& r) {
++  const uint32_t sz = r.size();
++  if (sz < 24u) return false;
++  if (!r.seek(0)) return false;
++
++  uint8_t magic[4];
++  if (r.read(magic, 4) != 4) return false;
++  for (int i = 0; i < 4; ++i) {
++    if (magic[i] != kRevMagic[i]) return false;
++  }
++  uint8_t version = 0;
++  if (!readU8(r, version) || version != kRevVersion) return false;
++
++  const uint32_t payloadLen = sz - 4u;
++  uint32_t actualCrc = 0;
++  if (!computeStreamCrc(r, payloadLen, actualCrc)) return false;
++
++  if (!r.seek(payloadLen)) return false;
++  uint32_t storedCrc = 0;
++  if (!readU32(r, storedCrc)) return false;
++  return actualCrc == storedCrc;
++}
++
++bool ReviewStore::load(ByteReader& r) {
++  reset();
++  const uint32_t sz = r.size();
++  if (sz < 20u || !r.seek(0)) return false;
++
++  uint8_t magic[4];
++  if (r.read(magic, 4) != 4) return false;
++  for (int i = 0; i < 4; ++i) {
++    if (magic[i] != kRevMagic[i]) return false;
++  }
++
++  uint8_t version = 0;
++  uint8_t reserved = 0;
++  if (!readU8(r, version)) return false;
++  if (version != kRevVersion && version != kRevVersionLegacy) return false;
++  const bool hasCrc = (version == kRevVersion);
++  if (hasCrc && sz < 24u) return false;
++
++  const uint32_t payloadEnd = hasCrc ? (sz - 4u) : sz;
++  if (hasCrc) {
++    uint32_t actualCrc = 0;
++    if (!computeStreamCrc(r, payloadEnd, actualCrc)) return false;
++    if (!r.seek(payloadEnd)) return false;
++    uint32_t storedCrc = 0;
++    if (!readU32(r, storedCrc) || actualCrc != storedCrc) return false;
++    if (!r.seek(5)) return false;
++  }
++
++  uint16_t parsedNew = 0;
++  uint32_t parsedLastDay = 0;
++  uint32_t parsedStreak = 0;
++  uint32_t count = 0;
++  if (!readU8(r, reserved)) return false;
++  if (!readU16(r, parsedNew)) return false;
++  if (!readU32(r, parsedLastDay)) return false;
++  if (!readU32(r, parsedStreak)) return false;
++  if (!readU32(r, count)) return false;
++
++  const uint32_t pos = r.position();
++  if (pos > payloadEnd || count > (payloadEnd - pos) / 16u) return false;
++  if (pos + count * 16u != payloadEnd) return false;
++
++  std::vector<ReviewRecord> parsedRecords;
++  parsedRecords.reserve(count);
++  uint32_t prevId = 0;
++  for (uint32_t i = 0; i < count; ++i) {
++    ReviewRecord rec;
++    uint8_t reps = 0;
++    uint8_t lapses = 0;
++    uint8_t lastGrade = 0;
++    uint8_t flags = 0;
++    if (!readU32(r, rec.cardId)) return false;
++    if (!readU32(r, rec.sched.dueDay)) return false;
++    if (!readU16(r, rec.sched.intervalDays)) return false;
++    if (!readU16(r, rec.sched.easinessMilli)) return false;
++    if (!readU8(r, reps)) return false;
++    if (!readU8(r, lapses)) return false;
++    if (!readU8(r, lastGrade)) return false;
++    if (!readU8(r, flags)) return false;
++    rec.sched.reps = reps;
++    rec.sched.lapses = lapses;
++    rec.sched.lastGrade = lastGrade;
++    rec.flags = hasCrc ? flags : 0u;
++    if (i > 0 && rec.cardId <= prevId) return false;
++    prevId = rec.cardId;
++    parsedRecords.push_back(rec);
++  }
++
++  newIntroduced = parsedNew;
++  lastReviewDay = parsedLastDay;
++  streakDays = parsedStreak;
++  records_ = std::move(parsedRecords);
++  return true;
++}
++
++bool ReviewStore::loadWithBackup(ByteReader& primary, ByteReader* backup, ReviewStore& out, bool& usedBackup) {
++  usedBackup = false;
++  if (out.load(primary)) return true;
++  if (backup != nullptr && out.load(*backup)) {
++    usedBackup = true;
++    return true;
++  }
++  out.reset();
++  return false;
++}
++
++bool ReviewStore::save(ByteWriter& w) const {
++  CrcWriter cw(w);
++  if (cw.write(kRevMagic, 4) != 4) return false;
++  if (!writeU8(cw, kRevVersion)) return false;
++  if (!writeU8(cw, 0)) return false;
++  if (!writeU16(cw, newIntroduced)) return false;
++  if (!writeU32(cw, lastReviewDay)) return false;
++  if (!writeU32(cw, streakDays)) return false;
++  if (!writeU32(cw, static_cast<uint32_t>(records_.size()))) return false;
++
++  for (const auto& rec : records_) {
++    if (!writeU32(cw, rec.cardId)) return false;
++    if (!writeU32(cw, rec.sched.dueDay)) return false;
++    if (!writeU16(cw, rec.sched.intervalDays)) return false;
++    if (!writeU16(cw, rec.sched.easinessMilli)) return false;
++    if (!writeU8(cw, rec.sched.reps)) return false;
++    if (!writeU8(cw, rec.sched.lapses)) return false;
++    if (!writeU8(cw, rec.sched.lastGrade)) return false;
++    if (!writeU8(cw, rec.flags)) return false;
++  }
++  return writeU32(w, cw.finalizedCrc());
++}
++
++size_t ReviewStore::lowerBound(uint32_t cardId) const {
++  size_t lo = 0;
++  size_t hi = records_.size();
++  while (lo < hi) {
++    const size_t mid = lo + (hi - lo) / 2;
++    if (records_[mid].cardId < cardId) {
++      lo = mid + 1;
++    } else {
++      hi = mid;
++    }
++  }
++  return lo;
++}
++
++const CardSchedule* ReviewStore::find(uint32_t cardId) const {
++  const size_t i = lowerBound(cardId);
++  if (i < records_.size() && records_[i].cardId == cardId) return &records_[i].sched;
++  return nullptr;
++}
++
++void ReviewStore::upsert(uint32_t cardId, const CardSchedule& sched) {
++  const size_t i = lowerBound(cardId);
++  if (i < records_.size() && records_[i].cardId == cardId) {
++    records_[i].sched = sched;
++  } else {
++    records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(i), ReviewRecord{cardId, sched, 0});
++  }
++}
++
++bool ReviewStore::isFlagged(uint32_t cardId) const {
++  const size_t i = lowerBound(cardId);
++  if (i < records_.size() && records_[i].cardId == cardId) {
++    return (records_[i].flags & kRevFlagFlagged) != 0u;
++  }
++  return false;
++}
++
++void ReviewStore::setFlagged(uint32_t cardId, bool flagged) {
++  const size_t i = lowerBound(cardId);
++  if (i < records_.size() && records_[i].cardId == cardId) {
++    if (flagged) {
++      records_[i].flags = static_cast<uint8_t>(records_[i].flags | kRevFlagFlagged);
++    } else {
++      records_[i].flags = static_cast<uint8_t>(records_[i].flags & static_cast<uint8_t>(~kRevFlagFlagged));
++    }
++  } else if (flagged) {
++    records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(i),
++                    ReviewRecord{cardId, CardSchedule{}, kRevFlagFlagged});
++  }
++}
++
++uint32_t ReviewStore::flaggedCount() const {
++  uint32_t n = 0;
++  for (const auto& rec : records_) {
++    if ((rec.flags & kRevFlagFlagged) != 0u) ++n;
++  }
++  return n;
++}
++
++uint32_t ReviewStore::dueCount(uint32_t todayDay) const {
++  uint32_t n = 0;
++  for (const auto& rec : records_) {
++    if (isDue(rec.sched, todayDay)) ++n;
++  }
++  return n;
++}
++
++}  // namespace inkcards
+diff --git a/lib/inkcards_core/ReviewState.h b/lib/inkcards_core/ReviewState.h
+new file mode 100644
+index 0000000..71be573
+--- /dev/null
++++ b/lib/inkcards_core/ReviewState.h
+@@ -0,0 +1,64 @@
++// In-memory model of a deck's review state (.rev file), with load/save over the
++// ByteReader/ByteWriter interfaces (INKR v2 with CRC32 trailer + legacy v1 read).
++//
++// Records are fixed 16-byte entries sorted ascending by cardId; byte 15 stores
++// per-card flags (bit 0 = flagged/starred for cram mode).
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "ByteStream.h"
++#include "Sm2.h"
++
++namespace inkcards {
++
++struct ReviewRecord {
++  uint32_t cardId = 0;
++  CardSchedule sched;
++  uint8_t flags = 0;  // kRevFlagFlagged etc.
++};
++
++class ReviewStore {
++ public:
++  uint16_t newIntroduced = 0;
++  uint32_t lastReviewDay = 0;
++  uint32_t streakDays = 0;
++
++  void reset();
++
++  // Exact serialized size in bytes for INKR v2 (header + 16*count + CRC32).
++  static size_t expectedSerializedSize(size_t count) { return 20u + count * 16u + 4u; }
++
++  // Verify magic, version, bounds, and IEEE CRC32 trailer of an INKR v2 stream.
++  static bool verifyCrc(ByteReader& r);
++
++  // Load INKR v2 (CRC32-checked) or legacy INKR v1. Leaves store empty on error.
++  bool load(ByteReader& r);
++
++  // Load primary; on failure, try backup (if non-null) and set usedBackup=true.
++  static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReviewStore& out, bool& usedBackup);
++
++  // Serialize INKR v2 payload followed by 4-byte little-endian IEEE CRC32.
++  bool save(ByteWriter& w) const;
++
++  const CardSchedule* find(uint32_t cardId) const;
++  void upsert(uint32_t cardId, const CardSchedule& sched);
++
++  bool isFlagged(uint32_t cardId) const;
++  void setFlagged(uint32_t cardId, bool flagged);
++  uint32_t flaggedCount() const;
++
++  size_t recordCount() const { return records_.size(); }
++  const std::vector<ReviewRecord>& records() const { return records_; }
++
++  uint32_t dueCount(uint32_t todayDay) const;
++
++ private:
++  std::vector<ReviewRecord> records_;  // sorted ascending by cardId
++
++  size_t lowerBound(uint32_t cardId) const;
++};
 +
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/Session.cpp b/lib/inkcards_core/Session.cpp
@@ -707,39 +1523,43 @@ index 0000000..277f1e6
 +  newCards_ = 0;
 +  if (!deck_.isOpen()) return false;
 +
-+  // Roll the per-day new-card counter when the day advances. reviewedToday
-+  // starts at zero each session; the streak/lastReviewDay in the store are only
-+  // moved forward when a card is actually graded (recordReviewDay).
-+  // Keep newIntroduced on the same day or if the device clock moved backwards.
-+  const bool keepIntroduced = (store_.lastReviewDay != 0 && todayDay <= store_.lastReviewDay);
-+  const uint16_t introducedToday = keepIntroduced ? store_.newIntroduced : 0;
++  const uint32_t total = deck_.cardCount();
++  if (config_.flaggedOnly) {
++    // Cram mode: queue all flagged cards regardless of dueDay or new-card budget.
++    for (uint32_t i = 0; i < total; ++i) {
++      uint32_t cardId = 0;
++      if (!deck_.readCardId(i, cardId)) continue;
++      if (store_.isFlagged(cardId)) {
++        queue_.push_back(QueueItem{i, cardId, false});
++        ++dueReviews_;
++      }
++    }
++    return true;
++  }
++
++  const bool keepIntroduced = (store_.lastReviewDay != 0u && todayDay <= store_.lastReviewDay);
++  const uint16_t introducedToday = keepIntroduced ? store_.newIntroduced : 0u;
 +  uint16_t newBudget = 0;
 +  if (config_.newCardsPerDay > introducedToday) {
 +    newBudget = static_cast<uint16_t>(config_.newCardsPerDay - introducedToday);
 +  }
 +
-+  // Single streaming pass over the deck. For each card read only its id (four
-+  // bytes), classify it as a due review or an as-yet-unseen new card, and queue
-+  // accordingly. Due reviews are queued ahead of new cards.
-+  const uint32_t total = deck_.cardCount();
 +  std::vector<QueueItem> newItems;
 +  for (uint32_t i = 0; i < total; ++i) {
-+    uint32_t cardId;
++    uint32_t cardId = 0;
 +    if (!deck_.readCardId(i, cardId)) continue;
 +
 +    const CardSchedule* sched = store_.find(cardId);
-+    if (sched) {
++    if (sched != nullptr) {
 +      if (isDue(*sched, todayDay)) {
-+        if (config_.maxReviews == 0 || dueReviews_ < config_.maxReviews) {
++        if (config_.maxReviews == 0u || dueReviews_ < config_.maxReviews) {
 +          queue_.push_back(QueueItem{i, cardId, false});
 +          ++dueReviews_;
 +        }
 +      }
-+    } else {
-+      if (newCards_ < newBudget) {
-+        newItems.push_back(QueueItem{i, cardId, true});
-+        ++newCards_;
-+      }
++    } else if (newCards_ < newBudget) {
++      newItems.push_back(QueueItem{i, cardId, true});
++      ++newCards_;
 +    }
 +  }
 +
@@ -748,45 +1568,41 @@ index 0000000..277f1e6
 +}
 +
 +void Session::recordReviewDay(uint32_t todayDay) {
-+  if (store_.lastReviewDay == 0) {
++  if (store_.lastReviewDay == 0u) {
 +    store_.streakDays = 1;
 +    store_.lastReviewDay = todayDay;
 +    store_.newIntroduced = 0;
 +    return;
 +  }
-+  // Same day or backward clock jump: preserve streakDays, lastReviewDay, and newIntroduced.
 +  if (todayDay <= store_.lastReviewDay) return;
 +
-+  if (store_.lastReviewDay + 1 == todayDay) {
-+    store_.streakDays += 1;  // consecutive day
++  if (store_.lastReviewDay + 1u == todayDay) {
++    store_.streakDays += 1u;
 +  } else {
-+    store_.streakDays = 1;  // streak broken
++    store_.streakDays = 1u;
 +  }
 +  store_.lastReviewDay = todayDay;
-+  store_.newIntroduced = 0;  // reset per-day new-card counter on the new day
++  store_.newIntroduced = 0;
 +}
 +
-+void Session::grade(Grade grade, uint32_t todayDay) {
++void Session::grade(Grade g, uint32_t todayDay) {
 +  if (!hasCurrent()) return;
 +
 +  recordReviewDay(todayDay);
 +
-+  // Copy before potential vector reallocation on intraday re-queue.
 +  const QueueItem item = queue_[pos_];
 +  const CardSchedule* prev = store_.find(item.cardId);
-+  CardSchedule base = prev ? *prev : CardSchedule{};
-+  CardSchedule updated = sm2Apply(base, grade, todayDay);
++  const CardSchedule base = prev != nullptr ? *prev : CardSchedule{};
++  const CardSchedule updated = sm2Apply(base, g, todayDay);
 +  store_.upsert(item.cardId, updated);
 +
-+  if (item.isNew && store_.newIntroduced < 0xFFFF) {
-+    store_.newIntroduced += 1;
++  if (item.isNew && store_.newIntroduced < 0xFFFFu) {
++    store_.newIntroduced = static_cast<uint16_t>(store_.newIntroduced + 1u);
 +  }
 +
-+  if (grade == GRADE_AGAIN) {
-+    // Re-queue 3 cards later (or at the tail) for intraday re-learning.
-+    // Mark isNew=false so newIntroduced is never double-counted.
-+    const size_t insertPos = std::min(pos_ + 3, queue_.size());
-+    queue_.insert(queue_.begin() + static_cast<ptrdiff_t>(insertPos),
++  if (g == GRADE_AGAIN) {
++    const size_t insertPos = std::min(pos_ + 3u, queue_.size());
++    queue_.insert(queue_.begin() + static_cast<std::ptrdiff_t>(insertPos),
 +                  QueueItem{item.deckIndex, item.cardId, false});
 +  }
 +
@@ -799,7 +1615,7 @@ index 0000000..277f1e6
 +  s.dueReviews = dueReviews_;
 +  s.newCards = newCards_;
 +  s.reviewedToday = reviewedToday_;
-+  s.remaining = (pos_ < queue_.size()) ? static_cast<uint32_t>(queue_.size() - pos_) : 0;
++  s.remaining = (pos_ < queue_.size()) ? static_cast<uint32_t>(queue_.size() - pos_) : 0u;
 +  s.streakDays = store_.streakDays;
 +  return s;
 +}
@@ -810,16 +1626,12 @@ new file mode 100644
 index 0000000..09fe969
 --- /dev/null
 +++ b/lib/inkcards_core/Session.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,102 @@
 +// A study session: turns a deck plus its review state into an ordered queue of
-+// cards to review today, and applies grades back to the review state. Pure
-+// logic over DeckReader + ReviewStore, so it is fully host-testable.
-+//
-+// Memory note: the queue holds one small entry (a card index plus a flag) per
-+// card scheduled for the session, never the card content. Card content is read
-+// one card at a time from the DeckReader on demand.
++// cards to review today (or flagged-only cram mode), and applies grades back.
 +#pragma once
 +
++#include <cstddef>
 +#include <cstdint>
 +#include <vector>
 +
@@ -830,17 +1642,17 @@ index 0000000..09fe969
 +namespace inkcards {
 +
 +struct SessionConfig {
-+  uint16_t newCardsPerDay = 20;  // cap on brand-new cards introduced per day
-+  uint16_t maxReviews = 0;       // cap on scheduled reviews (0 = unlimited)
++  uint16_t newCardsPerDay = 20;
++  uint16_t maxReviews = 0;
++  bool flaggedOnly = false;  // Cram mode: queue only flagged cards regardless of dueDay.
 +};
 +
-+// Snapshot of session progress for the session screen.
 +struct SessionStats {
-+  uint32_t dueReviews = 0;    // existing cards that came due today
-+  uint32_t newCards = 0;      // brand-new cards scheduled today
-+  uint32_t reviewedToday = 0; // cards graded so far (this day)
-+  uint32_t remaining = 0;     // cards still queued in this session
-+  uint32_t streakDays = 0;    // consecutive-day study streak
++  uint32_t dueReviews = 0;
++  uint32_t newCards = 0;
++  uint32_t reviewedToday = 0;
++  uint32_t remaining = 0;
++  uint32_t streakDays = 0;
 +};
 +
 +class Session {
@@ -848,29 +1660,18 @@ index 0000000..09fe969
 +  Session(DeckReader& deck, ReviewStore& store, const SessionConfig& config)
 +      : deck_(deck), store_(store), config_(config) {}
 +
-+  // Build today's queue. `todayDay` is the integer day number (see TimeUtil.h).
-+  // Rolls the per-day counters if the stored day has advanced. Returns false if
-+  // the deck reader is not open.
 +  bool build(uint32_t todayDay);
 +
-+  // True while there are cards left to review in this session.
 +  bool hasCurrent() const { return pos_ < queue_.size(); }
-+
-+  // Deck index of the card currently being reviewed. Only valid when
-+  // hasCurrent() is true.
 +  uint32_t currentIndex() const { return queue_[pos_].deckIndex; }
-+
-+  // Whether the current card is being seen for the first time.
++  uint32_t currentCardId() const { return queue_[pos_].cardId; }
 +  bool currentIsNew() const { return queue_[pos_].isNew; }
++  bool isFlaggedOnly() const { return config_.flaggedOnly; }
 +
-+  // Grade the current card, update its schedule and the review state, advance
-+  // to the next card, and update the day/streak bookkeeping. No-op if there is
-+  // no current card.
-+  void grade(Grade grade, uint32_t todayDay);
++  void grade(Grade g, uint32_t todayDay);
 +
 +  uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
 +
-+  // Full queue + store snapshot for Undo last grade and atomic save rollback.
 +  struct Snapshot {
 +    size_t pos = 0;
 +    uint32_t reviewedToday = 0;
@@ -901,7 +1702,7 @@ index 0000000..09fe969
 +    queue_.clear();
 +    queue_.reserve(s.cardIds.size());
 +    for (size_t i = 0; i < s.cardIds.size(); ++i) {
-+      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0});
++      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0u});
 +    }
 +  }
 +
@@ -924,7 +1725,6 @@ index 0000000..09fe969
 +  uint32_t dueReviews_ = 0;
 +  uint32_t newCards_ = 0;
 +
-+  // Advance the streak / day counters on the first grade of a new day.
 +  void recordReviewDay(uint32_t todayDay);
 +};
 +
@@ -934,18 +1734,13 @@ new file mode 100644
 index 0000000..b355d50
 --- /dev/null
 +++ b/lib/inkcards_core/Sm2.cpp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,61 @@
 +#include "Sm2.h"
 +
 +namespace inkcards {
 +
 +namespace {
 +
-+// Map the four review buttons onto SM-2 quality responses (0..5).
-+//   Again -> 1  (failed recall, forces a lapse)
-+//   Hard  -> 3  (recalled with serious difficulty; lowest "correct" grade)
-+//   Good  -> 4  (recalled after hesitation; easiness unchanged)
-+//   Easy  -> 5  (perfect recall; easiness rises)
 +int qualityFor(Grade grade) {
 +  switch (grade) {
 +    case GRADE_AGAIN: return 1;
@@ -956,7 +1751,6 @@ index 0000000..b355d50
 +  return 4;
 +}
 +
-+// Round a non-negative double to the nearest uint32_t.
 +uint32_t roundu(double x) { return static_cast<uint32_t>(x + 0.5); }
 +
 +}  // namespace
@@ -965,40 +1759,35 @@ index 0000000..b355d50
 +  CardSchedule next = prev;
 +  const int q = qualityFor(grade);
 +
-+  // Update the easiness factor. This happens on every review in SM-2,
-+  // including lapses. EF' = EF + (0.1 - (5-q) * (0.08 + (5-q) * 0.02)).
-+  double ef = prev.easinessMilli / 1000.0;
-+  const double diff = 5 - q;
++  double ef = static_cast<double>(prev.easinessMilli) / 1000.0;
++  const double diff = static_cast<double>(5 - q);
 +  ef = ef + (0.1 - diff * (0.08 + diff * 0.02));
 +  if (ef < 1.3) ef = 1.3;
 +  next.easinessMilli = static_cast<uint16_t>(roundu(ef * 1000.0));
 +
 +  if (q < 3) {
-+    // Lapse: relearn from scratch, due again tomorrow.
 +    next.reps = 0;
 +    next.intervalDays = 1;
-+    if (next.lapses < 255) next.lapses += 1;
++    if (next.lapses < 255u) next.lapses = static_cast<uint8_t>(next.lapses + 1u);
 +  } else {
-+    // Correct: advance the repetition count and grow the interval.
-+    uint16_t interval;
-+    if (prev.reps == 0) {
-+      // Differentiate day-1 intervals so Hard < Good < Easy feel distinct.
++    uint16_t interval = 1;
++    if (prev.reps == 0u) {
 +      switch (grade) {
 +        case GRADE_HARD: interval = 1; break;
 +        case GRADE_GOOD: interval = 2; break;
 +        case GRADE_EASY: interval = 4; break;
 +        default: interval = 1; break;
 +      }
-+    } else if (prev.reps == 1) {
++    } else if (prev.reps == 1u) {
 +      interval = 6;
 +    } else {
-+      uint32_t grown = roundu(prev.intervalDays * ef);
-+      if (grown < 1) grown = 1;
-+      if (grown > 0xFFFF) grown = 0xFFFF;
++      uint32_t grown = roundu(static_cast<double>(prev.intervalDays) * ef);
++      if (grown < 1u) grown = 1u;
++      if (grown > 0xFFFFu) grown = 0xFFFFu;
 +      interval = static_cast<uint16_t>(grown);
 +    }
 +    next.intervalDays = interval;
-+    if (next.reps < 255) next.reps += 1;
++    if (next.reps < 255u) next.reps = static_cast<uint8_t>(next.reps + 1u);
 +  }
 +
 +  next.dueDay = todayDay + next.intervalDays;
@@ -1054,7 +1843,7 @@ new file mode 100644
 index 0000000..2c582c5
 --- /dev/null
 +++ b/lib/inkcards_core/TimeUtil.h
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,18 @@
 +// Day-number helper. The scheduler works in whole local days rather than
 +// timestamps so "due today" is an integer comparison and roughly-set device
 +// clocks do not cause intraday churn.
@@ -1066,12 +1855,10 @@ index 0000000..2c582c5
 +
 +namespace inkcards {
 +
-+// Number of whole days since the Unix epoch in local time.
-+// tzOffsetSeconds is the local offset from UTC (e.g. +8h = 28800).
 +inline uint32_t dayNumber(uint64_t unixSeconds, int32_t tzOffsetSeconds) {
-+  int64_t local = static_cast<int64_t>(unixSeconds) + tzOffsetSeconds;
++  int64_t local = static_cast<int64_t>(unixSeconds) + static_cast<int64_t>(tzOffsetSeconds);
 +  if (local < 0) local = 0;
-+  return static_cast<uint32_t>(local / kSecondsPerDay);
++  return static_cast<uint32_t>(static_cast<uint64_t>(local) / static_cast<uint64_t>(kSecondsPerDay));
 +}
 +
 +}  // namespace inkcards
@@ -1079,17 +1866,22 @@ diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager
 index fbff79d..769de28 100644
 --- a/src/activities/ActivityManager.cpp
 +++ b/src/activities/ActivityManager.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
 +#include "inkcards/InkCardsActivity.h"
++#include "games/GamesActivity.h"
  #include "ActivityManager.h"
  
  #include <BlePageTurner.h>
-@@ -323,6 +324,10 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
+@@ -323,6 +325,14 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
    }
  }
  
 +void ActivityManager::goToInkCards() {
 +  replaceActivity(std::make_unique<InkCardsActivity>(renderer, mappedInput));
++}
++
++void ActivityManager::goToGames() {
++  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput));
 +}
 +
  void ActivityManager::goToFileTransfer() {
@@ -1104,15 +1896,16 @@ index 809dc64..3faddd8 100644
  class RenderLock;  // forward declaration
  
 -enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
-+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS };
++enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS, GAMES };
  
  /**
   * ActivityManager
-@@ -89,6 +89,7 @@ class ActivityManager {
+@@ -89,6 +89,8 @@ class ActivityManager {
  
    // goTo... functions are convenient wrapper for replaceActivity()
    void goToFileTransfer();
 +  void goToInkCards();
++  void goToGames();
    void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
    void goToUsbDrive();
    // openSection jumps straight into one group (End = the section list).
@@ -1124,26 +1917,31 @@ index 2d8d7d5..bbd7fba 100644
    if (slotItem() != HomeMenuItem::NONE) {
      count++;
    }
-+  if (!coverGridUi) count++;  // InkCards (list themes)
++  if (!coverGridUi) count += 2;  // InkCards + Games (list themes)
    return count;
  }
  
-@@ -381,6 +382,9 @@ void HomeActivity::loop() {
+@@ -381,6 +382,12 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
 +      case HomeMenuItem::INKCARDS:
 +        activityManager.goToInkCards();
 +        break;
++      case HomeMenuItem::GAMES:
++        activityManager.goToGames();
++        break;
        default:
          break;
      }
-@@ -593,6 +597,11 @@ void HomeActivity::render(RenderLock&&) {
+@@ -593,6 +600,13 @@ void HomeActivity::render(RenderLock&&) {
      menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
    }
  
 +  if (!coverGridUi) {
 +    menuItems.push_back("InkCards");
++    menuIcons.push_back(Book);
++    menuItems.push_back("Games");
 +    menuIcons.push_back(Book);
 +  }
 +
@@ -1154,30 +1952,413 @@ diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivi
 index a395d1a..6f500fc 100644
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
-@@ -59,6 +59,7 @@ class HomeActivity final : public Activity {
+@@ -59,6 +59,8 @@ class HomeActivity final : public Activity {
      if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
      ++i;
      if (item == HomeMenuItem::SETTINGS_MENU) return i;
 +    if (item == HomeMenuItem::INKCARDS) return i + 1;
++    if (item == HomeMenuItem::GAMES) return i + 2;
      return 0;
    }
  
-@@ -69,7 +70,8 @@ class HomeActivity final : public Activity {
+@@ -69,7 +71,9 @@ class HomeActivity final : public Activity {
      if (idx == i++) return HomeMenuItem::LIBRARY;
      if (slot != HomeMenuItem::NONE && idx == i++) return slot;
      if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
 -    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
 +    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
-+    if (idx == i) return HomeMenuItem::INKCARDS;
++    if (idx == i++) return HomeMenuItem::INKCARDS;
++    if (idx == i) return HomeMenuItem::GAMES;
      return HomeMenuItem::NONE;
    }
    void onRecentBookSelected(const std::string& path);
+diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
+new file mode 100644
+index 0000000..0000008
+--- /dev/null
++++ b/src/activities/games/GamesActivity.cpp
+@@ -0,0 +1,331 @@
++#include "GamesActivity.h"
++
++#include <HalStorage.h>
++#include <esp_random.h>
++
++#include <vector>
++
++#include "components/UITheme.h"
++#include "fontIds.h"
++
++namespace {
++constexpr char kGamesDir[] = "/games";
++constexpr char kSudokuSave[] = "/games/sudoku.sav";
++constexpr char k2048Save[] = "/games/2048.sav";
++constexpr int kFullRefreshEvery = 12;
++constexpr int kMargin = 20;
++
++bool writeAtomic(const char* path, const std::vector<uint8_t>& data) {
++  const std::string temp = std::string(path) + ".tmp";
++  HalFile f;
++  if (!Storage.openFileForWrite("GAM", temp, f)) return false;
++  const size_t wrote = data.empty() ? 0u : f.write(data.data(), data.size());
++  f.close();
++  if (wrote != data.size()) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  if (!Storage.replaceFile(temp.c_str(), path)) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  return true;
++}
++
++bool readFileAll(const char* path, std::vector<uint8_t>& out, size_t maxBytes) {
++  out.clear();
++  if (!Storage.exists(path)) return false;
++  HalFile f;
++  if (!Storage.openFileForRead("GAM", path, f)) return false;
++  const uint32_t sz = f.size();
++  if (sz == 0u || sz > maxBytes) {
++    f.close();
++    return false;
++  }
++  out.resize(sz);
++  const int got = f.read(out.data(), sz);
++  f.close();
++  if (got != static_cast<int>(sz)) {
++    out.clear();
++    return false;
++  }
++  return true;
++}
++}  // namespace
++
++void GamesActivity::onEnter() {
++  Activity::onEnter();
++  Storage.mkdir(kGamesDir);
++  movesSinceFullRefresh = 0;
++  seedCounter = esp_random() | 1u;
++  show(Screen::Hub);
++}
++
++void GamesActivity::onExit() {
++  if (screen == Screen::Sudoku) saveSudoku();
++  if (screen == Screen::Game2048) save2048();
++  Activity::onExit();
++}
++
++int GamesActivity::releasedSlot() const {
++  static constexpr MappedInputManager::Button kButtons[4] = {
++      MappedInputManager::Button::Back,
++      MappedInputManager::Button::Confirm,
++      MappedInputManager::Button::Left,
++      MappedInputManager::Button::Right,
++  };
++  const auto m = mappedInput.mapLabels("0", "1", "2", "3");
++  const char* at[4] = {m.btn1, m.btn2, m.btn3, m.btn4};
++  for (int i = 0; i < 4; ++i) {
++    if (!at[i] || at[i][0] < '0' || at[i][0] > '3' || at[i][1] != '\0') continue;
++    const int idx = at[i][0] - '0';
++    if (mappedInput.wasReleased(kButtons[idx])) return i;
++  }
++  return -1;
++}
++
++void GamesActivity::show(Screen s) {
++  screen = s;
++  requestUpdate();
++}
++
++void GamesActivity::loadSudoku() {
++  std::vector<uint8_t> data;
++  if (!readFileAll(kSudokuSave, data, 512u) || !sudoku.deserialize(data.data(), data.size())) {
++    sudoku.newGame(menuSel == 1 ? 1u : 0u, seedCounter++);
++  }
++}
++
++void GamesActivity::saveSudoku() {
++  std::vector<uint8_t> data;
++  sudoku.serialize(data);
++  (void)writeAtomic(kSudokuSave, data);
++}
++
++void GamesActivity::load2048() {
++  std::vector<uint8_t> data;
++  if (!readFileAll(k2048Save, data, 256u) || !g2048.deserialize(data.data(), data.size())) {
++    g2048.newGame(seedCounter++);
++  }
++}
++
++void GamesActivity::save2048() {
++  std::vector<uint8_t> data;
++  g2048.serialize(data);
++  (void)writeAtomic(k2048Save, data);
++}
++
++void GamesActivity::openSelected() {
++  movesSinceFullRefresh = 0;
++  if (menuSel == 0 || menuSel == 1) {
++    loadSudoku();
++    return show(Screen::Sudoku);
++  }
++  if (menuSel == 2) {
++    load2048();
++    return show(Screen::Game2048);
++  }
++  mines.newGame(seedCounter++);
++  show(Screen::Minesweeper);
++}
++
++void GamesActivity::drawCellBox(int x, int y, int w, int h, int thickness) {
++  renderer.fillRect(x, y, w, thickness);
++  renderer.fillRect(x, y + h - thickness, w, thickness);
++  renderer.fillRect(x, y, thickness, h);
++  renderer.fillRect(x + w - thickness, y, thickness, h);
++}
++
++void GamesActivity::loop() {
++  if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
++    if (screen == Screen::Hub) return onGoHome();
++    if (screen == Screen::Sudoku) saveSudoku();
++    if (screen == Screen::Game2048) save2048();
++    return show(Screen::Hub);
++  }
++  if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
++    if (screen == Screen::Sudoku) {
++      sudoku.newGame(menuSel == 1 ? 1u : 0u, seedCounter++);
++      saveSudoku();
++      movesSinceFullRefresh = kFullRefreshEvery;
++      return requestUpdate();
++    }
++    if (screen == Screen::Game2048) {
++      g2048.newGame(seedCounter++);
++      save2048();
++      movesSinceFullRefresh = kFullRefreshEvery;
++      return requestUpdate();
++    }
++    if (screen == Screen::Minesweeper) {
++      mines.newGame(seedCounter++);
++      movesSinceFullRefresh = kFullRefreshEvery;
++      return requestUpdate();
++    }
++  }
++
++  const int slot = releasedSlot();
++  if (slot < 0) return;
++
++  switch (screen) {
++    case Screen::Hub:
++      if (slot == 0) return onGoHome();
++      if (slot == 1) return openSelected();
++      menuSel = (menuSel + (slot == 2 ? 3 : 1)) % 4;
++      return requestUpdate();
++    case Screen::Sudoku:
++      if (slot == 0) sudoku.moveCursor(0, 1);
++      else if (slot == 1) sudoku.moveCursor(1, 0);
++      else if (slot == 2) sudoku.cycleDigit();
++      else sudoku.setDigit(0);
++      saveSudoku();
++      return requestUpdate();
++    case Screen::Game2048: {
++      games::Dir2048 dir = games::Dir2048::Left;
++      if (slot == 1) dir = games::Dir2048::Up;
++      else if (slot == 2) dir = games::Dir2048::Down;
++      else if (slot == 3) dir = games::Dir2048::Right;
++      g2048.move(dir, true);
++      save2048();
++      return requestUpdate();
++    }
++    case Screen::Minesweeper:
++      if (slot == 0) mines.moveCursor(0, 1);
++      else if (slot == 1) mines.moveCursor(1, 0);
++      else if (slot == 2) mines.reveal();
++      else mines.toggleFlag();
++      return requestUpdate();
++  }
++}
++
++void GamesActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  const int screenW = renderer.getScreenWidth();
++  const int screenH = renderer.getScreenHeight();
++  const int footerH = UITheme::getInstance().getMetrics().buttonHintsHeight;
++  const int usableH = screenH - footerH - 80;
++  const char* hint[4] = {"", "", "", ""};
++  auto set = [&hint](const char* a, const char* b, const char* c, const char* d) {
++    hint[0] = a, hint[1] = b, hint[2] = c, hint[3] = d;
++  };
++
++  switch (screen) {
++    case Screen::Hub: {
++      static const char* items[4] = {"Sudoku (Easy)", "Sudoku (Medium)", "2048", "Minesweeper"};
++      int y = screenH < 560 ? 32 : 48;
++      renderer.drawText(UI_12_FONT_ID, kMargin, y, "Games");
++      y += renderer.getLineHeight(UI_12_FONT_ID) + 20;
++      for (int i = 0; i < 4; ++i) {
++        const std::string line = std::string(i == menuSel ? "> " : "   ") + items[i];
++        renderer.drawText(UI_10_FONT_ID, kMargin, y, line.c_str());
++        y += renderer.getLineHeight(UI_10_FONT_ID) + 14;
++      }
++      y += 12;
++      renderer.drawText(UI_10_FONT_ID, kMargin, y, "Side Next: New game  |  Side Back: Save & exit");
++      set("Home", "Play", "Up", "Down");
++      break;
++    }
++    case Screen::Sudoku: {
++      const std::string title = sudoku.isSolved() ? "Sudoku - Solved!" : (sudoku.difficulty() == 0 ? "Sudoku (Easy)" : "Sudoku (Medium)");
++      renderer.drawText(UI_12_FONT_ID, kMargin, 20, title.c_str());
++      const int boardPx = (screenW - 2 * kMargin) < usableH ? (screenW - 2 * kMargin) : usableH;
++      const int cellPx = boardPx / 9;
++      const int bx = (screenW - cellPx * 9) / 2;
++      const int by = 60;
++      drawCellBox(bx, by, cellPx * 9, cellPx * 9, 3);
++      for (size_t i = 1; i < 9; ++i) {
++        const int t = (i % 3 == 0) ? 3 : 1;
++        renderer.fillRect(bx, by + static_cast<int>(i) * cellPx, cellPx * 9, t);
++        renderer.fillRect(bx + static_cast<int>(i) * cellPx, by, t, cellPx * 9);
++      }
++      for (size_t r = 0; r < 9; ++r) {
++        for (size_t c = 0; c < 9; ++c) {
++          const size_t idx = r * 9 + c;
++          const int cx = bx + static_cast<int>(c) * cellPx;
++          const int cy = by + static_cast<int>(r) * cellPx;
++          if (r == sudoku.cursorRow() && c == sudoku.cursorCol()) {
++            drawCellBox(cx + 2, cy + 2, cellPx - 4, cellPx - 4, 3);
++          }
++          const uint8_t v = sudoku.cell(idx);
++          if (v != 0) {
++            std::string label = std::to_string(v);
++            if (sudoku.hasConflict(idx)) label += "!";
++            else if (sudoku.isFixed(idx)) label += ".";
++            renderer.drawText(UI_10_FONT_ID, cx + cellPx / 4, cy + cellPx / 4, label.c_str());
++          }
++        }
++      }
++      set("Right", "Down", "Num+", "Clear");
++      break;
++    }
++    case Screen::Game2048: {
++      std::string hdr = "2048  Score: " + std::to_string(g2048.score()) + "  Best: " + std::to_string(g2048.bestScore());
++      if (g2048.isGameOver()) hdr += "  [OVER]";
++      else if (g2048.hasWon()) hdr += "  [2048!]";
++      renderer.drawText(UI_10_FONT_ID, kMargin, 24, hdr.c_str());
++      const int boardPx = (screenW - 2 * kMargin) < usableH ? (screenW - 2 * kMargin) : usableH;
++      const int cellPx = boardPx / 4;
++      const int bx = (screenW - cellPx * 4) / 2;
++      const int by = 64;
++      for (size_t r = 0; r < 4; ++r) {
++        for (size_t c = 0; c < 4; ++c) {
++          const int cx = bx + static_cast<int>(c) * cellPx;
++          const int cy = by + static_cast<int>(r) * cellPx;
++          const uint16_t v = g2048.tile(r, c);
++          drawCellBox(cx + 2, cy + 2, cellPx - 4, cellPx - 4, v >= 128 ? 4 : 2);
++          if (v != 0) {
++            const std::string label = std::to_string(v);
++            renderer.drawText(UI_12_FONT_ID, cx + cellPx / 5, cy + cellPx / 3, label.c_str());
++          }
++        }
++      }
++      set("Left", "Up", "Down", "Right");
++      break;
++    }
++    case Screen::Minesweeper: {
++      std::string hdr = "Minesweeper";
++      if (mines.isLost()) hdr += " - BOOM!";
++      else if (mines.isWon()) hdr += " - CLEARED!";
++      else hdr += "  (Side Next: New)";
++      renderer.drawText(UI_10_FONT_ID, kMargin, 24, hdr.c_str());
++      const int boardPx = (screenW - 2 * kMargin) < usableH ? (screenW - 2 * kMargin) : usableH;
++      const int cellPx = boardPx / 9;
++      const int bx = (screenW - cellPx * 9) / 2;
++      const int by = 60;
++      for (size_t r = 0; r < 9; ++r) {
++        for (size_t c = 0; c < 9; ++c) {
++          const int cx = bx + static_cast<int>(c) * cellPx;
++          const int cy = by + static_cast<int>(r) * cellPx;
++          const bool cur = (r == mines.cursorRow() && c == mines.cursorCol());
++          drawCellBox(cx + 1, cy + 1, cellPx - 2, cellPx - 2, cur ? 3 : 1);
++          const char* glyph = "";
++          std::string num;
++          if (mines.isRevealed(r, c)) {
++            if (mines.hasMine(r, c)) glyph = "*";
++            else if (mines.adjCount(r, c) > 0) {
++              num = std::to_string(mines.adjCount(r, c));
++              glyph = num.c_str();
++            }
++          } else if (mines.isLost() && mines.hasMine(r, c)) {
++            glyph = "X";
++          } else if (mines.isFlagged(r, c)) {
++            glyph = "F";
++          } else {
++            glyph = ".";
++          }
++          renderer.drawText(UI_10_FONT_ID, cx + cellPx / 3, cy + cellPx / 4, glyph);
++        }
++      }
++      set("Right", "Down", "Open", "Flag");
++      break;
++    }
++  }
++
++  GUI.drawButtonHints(renderer, hint[0], hint[1], hint[2], hint[3]);
++  if (movesSinceFullRefresh >= kFullRefreshEvery) {
++    movesSinceFullRefresh = 0;
++    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
++  } else {
++    ++movesSinceFullRefresh;
++    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++  }
++}
+diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
+new file mode 100644
+index 0000000..0000009
+--- /dev/null
++++ b/src/activities/games/GamesActivity.h
+@@ -0,0 +1,38 @@
++#pragma once
++#include <Game2048Core.h>
++#include <MinesweeperCore.h>
++#include <SudokuCore.h>
++
++#include <string>
++
++#include "activities/Activity.h"
++
++// Button-friendly Games Hub for the Xteink X4 Classic (Sudoku, 2048, Minesweeper).
++class GamesActivity final : public Activity {
++  enum class Screen { Hub, Sudoku, Game2048, Minesweeper };
++
++  Screen screen = Screen::Hub;
++  int menuSel = 0;
++  int movesSinceFullRefresh = 0;
++  uint32_t seedCounter = 1u;
++  games::SudokuCore sudoku;
++  games::Game2048Core g2048;
++  games::MinesweeperCore mines;
++
++  int releasedSlot() const;
++  void loadSudoku();
++  void saveSudoku();
++  void load2048();
++  void save2048();
++  void openSelected();
++  void show(Screen s);
++  void drawCellBox(int x, int y, int w, int h, int thickness);
++
++ public:
++  GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("Games", renderer, mappedInput) {}
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++};
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
 index 0000000..1e139dc
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,802 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -1231,6 +2412,8 @@ index 0000000..1e139dc
 +std::string statePath(const std::string& filename) {
 +  return std::string(kState) + "/" + inkcards::deckIdHex(filename) + ".rev";
 +}
++
++std::string backupPath(const std::string& filename) { return statePath(filename) + ".bak"; }
 +
 +std::string trimAscii(const std::string& s) {
 +  size_t a = 0;
@@ -1492,11 +2675,23 @@ index 0000000..1e139dc
 +  if (!deck->header().name.empty()) deckTitle = deck->header().name;
 +
 +  store.reset();
++  statusNotice.clear();
 +  const std::string state = statePath(deckKey);
-+  FileReader reader;
-+  if (Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, reader.file)) {
-+    if (!store.load(reader)) store.reset();
-+    reader.file.close();
++  const std::string bak = backupPath(deckKey);
++  FileReader primary;
++  FileReader backup;
++  const bool hasPrimary = Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, primary.file);
++  const bool hasBackup = Storage.exists(bak.c_str()) && Storage.openFileForRead("INK", bak, backup.file);
++  if (hasPrimary || hasBackup) {
++    bool usedBackup = false;
++    if (hasPrimary) {
++      inkcards::ReviewStore::loadWithBackup(primary, hasBackup ? &backup : nullptr, store, usedBackup);
++    } else if (hasBackup && store.load(backup)) {
++      usedBackup = true;
++    }
++    if (usedBackup) statusNotice = "Recovered backup";
++    if (hasPrimary) primary.file.close();
++    if (hasBackup) backup.file.close();
 +  }
 +  refreshModeStats();
 +  show(Screen::Modes);
@@ -1505,6 +2700,7 @@ index 0000000..1e139dc
 +void InkCardsActivity::refreshModeStats() {
 +  modeDueCount = 0;
 +  modeNewCount = 0;
++  modeFlaggedCount = store.flaggedCount();
 +  if (!deck || !deck->isOpen()) return;
 +  const uint32_t day = effectiveDay();
 +  uint32_t unseen = 0;
@@ -1525,6 +2721,7 @@ index 0000000..1e139dc
 +
 +bool InkCardsActivity::saveState() {
 +  const std::string path = statePath(deckKey);
++  const std::string bak = backupPath(deckKey);
 +  const std::string temp = path + ".tmp";
 +  FileWriter writer;
 +  if (!Storage.openFileForWrite("INK", temp, writer.file)) return false;
@@ -1534,6 +2731,19 @@ index 0000000..1e139dc
 +    Storage.remove(temp.c_str());
 +    return false;
 +  }
++  // Verify written size + CRC32 before rotating the previous good save to .bak.
++  FileReader verify;
++  const bool verified = Storage.openFileForRead("INK", temp, verify.file) &&
++                        verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
++                        inkcards::ReviewStore::verifyCrc(verify);
++  verify.file.close();
++  if (!verified) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  if (Storage.exists(path.c_str())) {
++    Storage.replaceFile(path.c_str(), bak.c_str());
++  }
 +  if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -1541,13 +2751,15 @@ index 0000000..1e139dc
 +  return true;
 +}
 +
-+void InkCardsActivity::startStudy() {
++void InkCardsActivity::startStudy(bool flaggedOnly) {
 +  hasUndo = false;
 +  mode = Mode::Study;
 +  inkcards::SessionConfig cfg;
 +  cfg.newCardsPerDay = config.dailyNewCap;
++  cfg.flaggedOnly = flaggedOnly;
 +  session = std::make_unique<inkcards::Session>(*deck, store, cfg);
 +  if (!session->build(effectiveDay())) return fail("Could not start session");
++  if (flaggedOnly && !session->hasCurrent()) return fail("No flagged cards yet. Use Side Next while studying.");
 +  loadStudyCard();
 +}
 +
@@ -1633,9 +2845,12 @@ index 0000000..1e139dc
 +
 +void InkCardsActivity::resetDeckProgress() {
 +  const std::string rev = statePath(deckKey);
++  const std::string bak = backupPath(deckKey);
 +  if (Storage.exists(rev.c_str())) Storage.remove(rev.c_str());
++  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
 +  store.reset();
 +  session.reset();
++  statusNotice.clear();
 +  hasUndo = false;
 +  dayOverride = 0;
 +  refreshModeStats();
@@ -1643,9 +2858,21 @@ index 0000000..1e139dc
 +}
 +
 +void InkCardsActivity::loop() {
-+  // Side "page forward" opens Tools (Settings / New Day / Reset) from Modes.
++  // Side "page forward": Tools from Modes, or Star/Unstar card during Study.
 +  if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
 +    if (screen == Screen::Modes && deck && deck->isOpen()) return show(Screen::Tools);
++    if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent()) {
++      RenderLock lock(*this);
++      const uint32_t cid = session->currentCardId();
++      const bool prevFlag = store.isFlagged(cid);
++      store.setFlagged(cid, !prevFlag);
++      if (!saveState()) {
++        store.setFlagged(cid, prevFlag);
++        return fail("Could not save flag");
++      }
++      refreshModeStats();
++      return requestUpdate();
++    }
 +  }
 +  // Side "page back": undo last grade in Study when available; otherwise step up one level.
 +  if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
@@ -1687,11 +2914,12 @@ index 0000000..1e139dc
 +        scanDecks();
 +        return show(Screen::Decks);
 +      }
-+      if (slot == 1) return startStudy();
++      if (slot == 1) return startStudy(false);
 +      return startQuiz(slot == 2 ? Mode::Choice : Mode::TrueFalse, {});
 +    }
 +    case Screen::Tools: {
-+      if (slot == 0) return show(Screen::Modes);
++      RenderLock lock(*this);
++      if (slot == 0) return startStudy(true);
 +      if (slot == 1) return show(Screen::Settings);
 +      if (slot == 2) return advanceDay();
 +      if (slot == 3) return show(Screen::ConfirmReset);
@@ -1822,18 +3050,20 @@ index 0000000..1e139dc
 +      if (store.streakDays > 0) meta += "  |  " + std::to_string(store.streakDays) + "d streak";
 +      if (rtcToday() == 0) meta += "  |  Day " + std::to_string(effectiveDay());
 +      else if (dayOverride != 0) meta += "  |  Ahead";
++      if (!statusNotice.empty()) y = drawBlock(UI_10_FONT_ID, y, statusNotice, 1, maxBottomY);
 +      y = drawBlock(UI_10_FONT_ID, y, meta, 2, maxBottomY);
 +      y = drawBlock(UI_10_FONT_ID, y, "Study: spaced repetition. Quiz: four choices. T/F: true or false.", 3, maxBottomY);
-+      drawBlock(UI_10_FONT_ID, y, "Side Next: Settings / New Day / Reset", 2, maxBottomY);
++      drawBlock(UI_10_FONT_ID, y, "Side Next: Flagged (" + std::to_string(modeFlaggedCount) + ") / Settings / Reset", 2, maxBottomY);
 +      set("Back", "Study", "Quiz", "T/F");
 +      break;
 +    }
 +    case Screen::Tools:
 +      y = drawBlock(UI_12_FONT_ID, y, deckTitle + " - Options", 2, maxBottomY);
++      y = drawBlock(UI_10_FONT_ID, y, "Flagged cards: " + std::to_string(modeFlaggedCount) + " (Side Back to return)", 1, maxBottomY);
 +      y = drawBlock(UI_10_FONT_ID, y, "Daily new cap: " + std::to_string(config.dailyNewCap), 1, maxBottomY);
 +      y = drawBlock(UI_10_FONT_ID, y, "Full refresh every: " + std::to_string(config.fullRefreshEvery) + " flips", 1, maxBottomY);
 +      drawBlock(UI_10_FONT_ID, y, std::string("Flip: ") + flipDirectionLabel(config.flipDirection), 1, maxBottomY);
-+      set("Back", "Settings", "New Day", "Reset");
++      set("Flagged", "Settings", "New Day", "Reset");
 +      break;
 +    case Screen::Settings:
 +      y = drawBlock(UI_12_FONT_ID, y, "InkCards Settings", 1, maxBottomY);
@@ -1854,6 +3084,8 @@ index 0000000..1e139dc
 +        std::string bar = "Left: " + std::to_string(st.remaining) + "  Done: " + std::to_string(st.reviewedToday);
 +        if (st.streakDays > 0) bar += "  Streak: " + std::to_string(st.streakDays) + "d";
 +        if (session->currentIsNew()) bar += "  [NEW]";
++        if (session->isFlaggedOnly()) bar += "  [CRAM]";
++        if (store.isFlagged(session->currentCardId())) bar += "  [*]";
 +        if (hasUndo) bar += "  | Back: Undo";
 +        y = drawBlock(UI_10_FONT_ID, y, bar, 1, maxBottomY);
 +      }
@@ -1934,7 +3166,7 @@ new file mode 100644
 index 0000000..d6a8a03
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,98 @@
 +#pragma once
 +#include <DeckReader.h>
 +#include <ReviewState.h>
@@ -1974,7 +3206,7 @@ index 0000000..d6a8a03
 +    uint32_t size() const override { return const_cast<HalFile&>(file).size(); }
 +    size_t read(void* dst, size_t n) override {
 +      const int got = file.read(dst, n);
-+      return got > 0 ? got : 0;
++      return got > 0 ? static_cast<size_t>(got) : 0u;
 +    }
 +  };
 +
@@ -1985,6 +3217,7 @@ index 0000000..d6a8a03
 +  int deckSel = 0;
 +  std::string deckKey;
 +  std::string deckTitle;
++  std::string statusNotice;
 +  FileReader source;
 +  std::unique_ptr<inkcards::DeckReader> deck;
 +  inkcards::ReviewStore store;
@@ -1999,6 +3232,7 @@ index 0000000..d6a8a03
 +  int score = 0;
 +  uint32_t modeDueCount = 0;
 +  uint32_t modeNewCount = 0;
++  uint32_t modeFlaggedCount = 0;
 +  bool hintShown = false;
 +  int flipsSinceFullRefresh = 0;
 +  std::string options[4];
@@ -2014,7 +3248,7 @@ index 0000000..d6a8a03
 +  void scanDecks();
 +  void refreshModeStats();
 +  void openDeck();
-+  void startStudy();
++  void startStudy(bool flaggedOnly);
 +  void startQuiz(Mode m, std::vector<uint32_t> cards);
 +  void loadStudyCard();
 +  void loadQuestion();

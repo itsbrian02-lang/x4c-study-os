@@ -12,17 +12,22 @@ jobs:
           python3 tools/csv2deck.py --verify decks/trivia.deck
           python3 tools/csv2deck.py decks/trivia.csv -o /tmp/trivia_rt.deck --name "Trivia"
           cmp -l decks/trivia.deck /tmp/trivia_rt.deck
-      - name: Extract and test inkcards_core with sanitizers
+      - name: Extract and test inkcards_core and games_core with strict flags and sanitizers
         run: |
-          mkdir -p /tmp/core_build
+          mkdir -p /tmp/core_build/inkcards /tmp/core_build/games
           python3 - <<'PY'
           from pathlib import Path
           patch = Path("inkcards-x4c.patch").read_text(encoding="utf-8").splitlines()
           cur = None
           buf = []
           def flush():
-              if cur and cur.startswith("lib/inkcards_core/"):
-                  out = Path("/tmp/core_build") / Path(cur).name
+              if not cur:
+                  return
+              if cur.startswith("lib/inkcards_core/"):
+                  out = Path("/tmp/core_build/inkcards") / Path(cur).name
+                  out.write_text("\n".join(buf) + "\n", encoding="utf-8")
+              elif cur.startswith("lib/games_core/"):
+                  out = Path("/tmp/core_build/games") / Path(cur).name
                   out.write_text("\n".join(buf) + "\n", encoding="utf-8")
           for line in patch:
               if line.startswith("diff --git "):
@@ -30,16 +35,20 @@ jobs:
                   parts = line.split()
                   cur = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else None
                   buf = []
-              elif cur and cur.startswith("lib/inkcards_core/"):
+              elif cur and (cur.startswith("lib/inkcards_core/") or cur.startswith("lib/games_core/")):
                   if line.startswith("+") and not line.startswith("+++"):
                       buf.append(line[1:])
           flush()
           PY
-          g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -O1 -g \
-            -I/tmp/core_build \
-            /tmp/core_build/*.cpp tests/test_inkcards_core.cpp \
+          CXXFLAGS="-std=c++17 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpedantic -fsanitize=address,undefined -O1 -g"
+          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
+            /tmp/core_build/inkcards/*.cpp tests/test_inkcards_core.cpp \
             -o /tmp/test_inkcards_core
           /tmp/test_inkcards_core decks/trivia.deck
+          g++ $CXXFLAGS -I/tmp/core_build/games \
+            /tmp/core_build/games/*.cpp tests/test_games_core.cpp \
+            -o /tmp/test_games_core
+          /tmp/test_games_core
 
   build:
     needs: host-tests
@@ -59,7 +68,10 @@ jobs:
         run: |
           pip install -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
           pip install -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2"
-          cd cp && pio run -e x4c
+          set -o pipefail
+          cd cp && pio run -e x4c 2>&1 | tee /tmp/pio_build.log
+          echo "=== Firmware Resource Usage ==="
+          grep -E "RAM:|Flash:|DATA:|BSS:|TEXT:" /tmp/pio_build.log || true
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware

@@ -1,0 +1,165 @@
+// Host unit tests for lib/games_core (compiled with -Wall -Wextra -Werror
+// -Wshadow -Wconversion -Wpedantic -fsanitize=address,undefined in CI).
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <iostream>
+#include <vector>
+
+#include "Game2048Core.h"
+#include "MinesweeperCore.h"
+#include "SudokuCore.h"
+
+namespace {
+
+void testSudoku() {
+  games::SudokuCore easy;
+  easy.newGame(0, 12345u);
+  assert(easy.givenCount() >= 38 && easy.givenCount() <= 45);
+  assert(!easy.isSolved());
+
+  // Given cell must be immutable.
+  size_t givenIdx = 81;
+  size_t emptyIdx = 81;
+  for (size_t i = 0; i < 81; ++i) {
+    if (easy.isFixed(i) && givenIdx == 81) givenIdx = i;
+    if (!easy.isFixed(i) && emptyIdx == 81) emptyIdx = i;
+  }
+  assert(givenIdx < 81 && emptyIdx < 81);
+  const uint8_t origVal = easy.cell(givenIdx);
+  easy.setCursor(givenIdx / 9, givenIdx % 9);
+  easy.cycleDigit();
+  assert(easy.cell(givenIdx) == origVal);
+
+  // Conflict detection: place a digit equal to another value in the same row.
+  const size_t er = emptyIdx / 9;
+  const size_t ec = emptyIdx % 9;
+  uint8_t rowDigit = 0;
+  for (size_t c = 0; c < 9; ++c) {
+    if (easy.cell(er * 9 + c) != 0) {
+      rowDigit = easy.cell(er * 9 + c);
+      break;
+    }
+  }
+  assert(rowDigit >= 1 && rowDigit <= 9);
+  easy.setCursor(er, ec);
+  easy.setDigit(rowDigit);
+  assert(easy.hasConflict(emptyIdx));
+
+  // Serialization round-trip + corruption check.
+  std::vector<uint8_t> bytes;
+  easy.serialize(bytes);
+  games::SudokuCore loaded;
+  assert(loaded.deserialize(bytes.data(), bytes.size()));
+  assert(loaded.cell(emptyIdx) == rowDigit);
+  assert(loaded.cursorRow() == er && loaded.cursorCol() == ec);
+
+  bytes[bytes.size() / 2] ^= 0xFFu;
+  assert(!loaded.deserialize(bytes.data(), bytes.size()));
+
+  // Solved canonical board passes isSolved() with zero conflicts.
+  games::SudokuCore solved;
+  static const uint8_t kSolved[81] = {
+      5, 3, 4, 6, 7, 8, 9, 1, 2, 6, 7, 2, 1, 9, 5, 3, 4, 8, 1, 9, 8, 3, 4, 2, 5, 6, 7,
+      8, 5, 9, 7, 6, 1, 4, 2, 3, 4, 2, 6, 8, 5, 3, 7, 9, 1, 7, 1, 3, 9, 2, 4, 8, 5, 6,
+      9, 6, 1, 5, 3, 7, 2, 8, 4, 2, 8, 7, 4, 1, 9, 6, 3, 5, 3, 4, 5, 2, 8, 6, 1, 7, 9};
+  solved.loadRawForTest(kSolved);
+  assert(solved.isSolved());
+
+  // Medium difficulty has fewer clues than Easy.
+  games::SudokuCore med;
+  med.newGame(1, 12345u);
+  assert(med.givenCount() < easy.givenCount());
+}
+
+void testGame2048() {
+  games::Game2048Core g;
+
+  // [2,2,2,2] -> [4,4,0,0] (no double-merge per move)
+  std::array<uint16_t, 16> b1 = {2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  g.loadBoardForTest(b1, 0, 0);
+  assert(g.move(games::Dir2048::Left, false));
+  assert(g.tile(0, 0) == 4 && g.tile(0, 1) == 4 && g.tile(0, 2) == 0 && g.tile(0, 3) == 0);
+  assert(g.score() == 8 && g.bestScore() == 8);
+
+  // [2,2,4,0] -> [4,4,0,0] (merged 4 must NOT merge again with trailing 4)
+  std::array<uint16_t, 16> b2 = {2, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  g.loadBoardForTest(b2, 0, 0);
+  assert(g.move(games::Dir2048::Left, false));
+  assert(g.tile(0, 0) == 4 && g.tile(0, 1) == 4 && g.tile(0, 2) == 0 && g.tile(0, 3) == 0);
+
+  // [2,0,2,2] -> [4,2,0,0]
+  std::array<uint16_t, 16> b3 = {2, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  g.loadBoardForTest(b3, 0, 0);
+  assert(g.move(games::Dir2048::Left, false));
+  assert(g.tile(0, 0) == 4 && g.tile(0, 1) == 2 && g.tile(0, 2) == 0 && g.tile(0, 3) == 0);
+
+  // Right slide of [2,0,2,2] -> [0,0,2,4]
+  g.loadBoardForTest(b3, 0, 0);
+  assert(g.move(games::Dir2048::Right, false));
+  assert(g.tile(0, 0) == 0 && g.tile(0, 1) == 0 && g.tile(0, 2) == 2 && g.tile(0, 3) == 4);
+
+  // Deadlock board detects game over.
+  std::array<uint16_t, 16> dead = {2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2};
+  g.loadBoardForTest(dead, 100, 200);
+  assert(g.isGameOver());
+  assert(!g.canMove());
+  assert(!g.move(games::Dir2048::Left, true));
+
+  // Save/load round-trip + CRC rejection.
+  std::vector<uint8_t> bytes;
+  g.serialize(bytes);
+  games::Game2048Core loaded;
+  assert(loaded.deserialize(bytes.data(), bytes.size()));
+  assert(loaded.score() == 100 && loaded.bestScore() == 200 && loaded.tile(0, 1) == 4);
+  bytes[bytes.size() - 1] ^= 0x01u;
+  assert(!loaded.deserialize(bytes.data(), bytes.size()));
+}
+
+void testMinesweeper() {
+  // First-click safety across 100 seeds: clicked cell + all 8 neighbors are mine-free.
+  for (uint32_t seed = 1; seed <= 100; ++seed) {
+    games::MinesweeperCore m;
+    m.newGame(seed);
+    const size_t cr = seed % 9;
+    const size_t cc = (seed * 3) % 9;
+    m.setCursor(cr, cc);
+    assert(m.reveal());
+    assert(!m.isLost());
+    for (int dr = -1; dr <= 1; ++dr) {
+      for (int dc = -1; dc <= 1; ++dc) {
+        const int nr = static_cast<int>(cr) + dr;
+        const int nc = static_cast<int>(cc) + dc;
+        if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) {
+          assert(!m.hasMine(static_cast<size_t>(nr), static_cast<size_t>(nc)));
+        }
+      }
+    }
+    assert(m.revealedCount() >= 1);
+    assert(m.moveCount() == 1);
+  }
+
+  // Flag toggle blocks reveal.
+  games::MinesweeperCore m;
+  m.newGame(42u);
+  m.setCursor(4, 4);
+  m.toggleFlag();
+  assert(m.isFlagged(4, 4));
+  assert(!m.reveal());  // flagged cell cannot be revealed
+  assert(!m.isLost());
+  m.toggleFlag();
+  assert(!m.isFlagged(4, 4));
+  assert(m.reveal());
+  assert(m.revealedCount() > 0 && !m.isLost());
+  assert(m.moveCount() == 3);
+}
+
+}  // namespace
+
+int main() {
+  testSudoku();
+  testGame2048();
+  testMinesweeper();
+  std::cout << "ALL GAMES CORE HOST TESTS PASSED\n";
+  return 0;
+}

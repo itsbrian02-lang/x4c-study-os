@@ -1,24 +1,42 @@
-// Host unit tests for lib/inkcards_core (compiled with -Wall -Wextra -Werror
-// -fsanitize=address,undefined in CI).
+// Host unit tests, SM-2 property tests, and fault-injection/fuzzing for
+// lib/inkcards_core (compiled with -Wall -Wextra -Werror -Wshadow -Wconversion
+// -Wpedantic -fsanitize=address,undefined in CI).
 #include <cassert>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ByteStream.h"
 #include "DeckReader.h"
 #include "Fnv.h"
 #include "InkCardsFormat.h"
-#include "ReviewState.h"
 #include "InkCardsSerialization.h"
+#include "ReviewState.h"
 #include "Session.h"
 #include "Sm2.h"
 #include "TimeUtil.h"
 
 namespace {
+
+// Deterministic XorShift32 PRNG for reproducible fuzz/property tests.
+class TestRng {
+ public:
+  explicit TestRng(uint32_t seed) : state_(seed ? seed : 0xA341316Cu) {}
+  uint32_t next() {
+    uint32_t x = state_;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    state_ = x;
+    return x;
+  }
+
+ private:
+  uint32_t state_;
+};
 
 std::vector<uint8_t> readFileBytes(const char* path) {
   std::ifstream in(path, std::ios::binary);
@@ -29,9 +47,9 @@ std::vector<uint8_t> readFileBytes(const char* path) {
 std::vector<uint8_t> makeDeckBytes(const std::string& name, uint32_t cardCount,
                                    const std::vector<std::pair<std::string, std::string>>& cards) {
   inkcards::MemoryWriter meta;
-  inkcards::writeString(meta, name);
-  inkcards::writeString(meta, "");
-  inkcards::writeString(meta, "");
+  assert(inkcards::writeString(meta, name));
+  assert(inkcards::writeString(meta, ""));
+  assert(inkcards::writeString(meta, ""));
 
   const uint32_t offsetTablePos = 20u + static_cast<uint32_t>(meta.bytes().size());
   const uint32_t cardDataPos = offsetTablePos + static_cast<uint32_t>(cards.size()) * 4u;
@@ -42,29 +60,48 @@ std::vector<uint8_t> makeDeckBytes(const std::string& name, uint32_t cardCount,
   for (size_t i = 0; i < cards.size(); ++i) {
     offsets.push_back(cursor);
     inkcards::MemoryWriter one;
-    inkcards::writeU32(one, static_cast<uint32_t>(i + 1));
-    inkcards::writeU8(one, 2);
-    inkcards::writeU8(one, inkcards::FIELD_FRONT);
-    inkcards::writeString(one, cards[i].first);
-    inkcards::writeU8(one, inkcards::FIELD_BACK);
-    inkcards::writeString(one, cards[i].second);
+    assert(inkcards::writeU32(one, static_cast<uint32_t>(i + 1)));
+    assert(inkcards::writeU8(one, 2));
+    assert(inkcards::writeU8(one, inkcards::FIELD_FRONT));
+    assert(inkcards::writeString(one, cards[i].first));
+    assert(inkcards::writeU8(one, inkcards::FIELD_BACK));
+    assert(inkcards::writeString(one, cards[i].second));
     body.write(one.bytes().data(), one.bytes().size());
     cursor += static_cast<uint32_t>(one.bytes().size());
   }
 
   inkcards::MemoryWriter out;
   out.write(inkcards::kDeckMagic, 4);
-  inkcards::writeU8(out, inkcards::kDeckVersion);
-  inkcards::writeU8(out, 0);
-  inkcards::writeU16(out, static_cast<uint16_t>(inkcards::fieldMaskBit(inkcards::FIELD_FRONT) |
-                                                 inkcards::fieldMaskBit(inkcards::FIELD_BACK)));
-  inkcards::writeU32(out, cardCount);
-  inkcards::writeU32(out, offsetTablePos);
-  inkcards::writeU32(out, cardDataPos);
+  assert(inkcards::writeU8(out, inkcards::kDeckVersion));
+  assert(inkcards::writeU8(out, 0));
+  assert(inkcards::writeU16(out, static_cast<uint16_t>(inkcards::fieldMaskBit(inkcards::FIELD_FRONT) |
+                                                       inkcards::fieldMaskBit(inkcards::FIELD_BACK))));
+  assert(inkcards::writeU32(out, cardCount));
+  assert(inkcards::writeU32(out, offsetTablePos));
+  assert(inkcards::writeU32(out, cardDataPos));
   out.write(meta.bytes().data(), meta.bytes().size());
-  for (uint32_t off : offsets) inkcards::writeU32(out, off);
+  for (uint32_t off : offsets) assert(inkcards::writeU32(out, off));
   out.write(body.bytes().data(), body.bytes().size());
   return out.bytes();
+}
+
+bool storesEqual(const inkcards::ReviewStore& a, const inkcards::ReviewStore& b) {
+  if (a.newIntroduced != b.newIntroduced || a.lastReviewDay != b.lastReviewDay ||
+      a.streakDays != b.streakDays || a.recordCount() != b.recordCount()) {
+    return false;
+  }
+  const auto& ra = a.records();
+  const auto& rb = b.records();
+  for (size_t i = 0; i < ra.size(); ++i) {
+    if (ra[i].cardId != rb[i].cardId || ra[i].flags != rb[i].flags ||
+        ra[i].sched.intervalDays != rb[i].sched.intervalDays ||
+        ra[i].sched.easinessMilli != rb[i].sched.easinessMilli ||
+        ra[i].sched.reps != rb[i].sched.reps || ra[i].sched.lapses != rb[i].sched.lapses ||
+        ra[i].sched.dueDay != rb[i].sched.dueDay || ra[i].sched.lastGrade != rb[i].sched.lastGrade) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void testTriviaDeck(const char* deckPath) {
@@ -97,14 +134,14 @@ void testMalformedDecksAndVarints() {
   // Byte-5 varint overflow (bits 4..7 set).
   {
     uint8_t badVarint[5] = {0x80, 0x80, 0x80, 0x80, 0x10};
-    inkcards::MemoryReader r(badVarint, sizeof(badVarint));
+    inkcards::MemoryReader r(badVarint, static_cast<uint32_t>(sizeof(badVarint)));
     uint32_t out = 0;
     assert(!inkcards::readVarint(r, out));
   }
   // Max valid uint32 varint.
   {
     uint8_t maxVarint[5] = {0xFF, 0xFF, 0xFF, 0xFF, 0x0F};
-    inkcards::MemoryReader r(maxVarint, sizeof(maxVarint));
+    inkcards::MemoryReader r(maxVarint, static_cast<uint32_t>(sizeof(maxVarint)));
     uint32_t out = 0;
     assert(inkcards::readVarint(r, out));
     assert(out == 0xFFFFFFFFu);
@@ -112,7 +149,7 @@ void testMalformedDecksAndVarints() {
   // Huge string length must fail before allocating.
   {
     uint8_t hugeStr[5] = {0xFF, 0xFF, 0xFF, 0xFF, 0x07};
-    inkcards::MemoryReader r(hugeStr, sizeof(hugeStr));
+    inkcards::MemoryReader r(hugeStr, static_cast<uint32_t>(sizeof(hugeStr)));
     std::string s;
     assert(!inkcards::readString(r, s));
     assert(r.seek(0));
@@ -121,7 +158,7 @@ void testMalformedDecksAndVarints() {
   // Truncated header.
   {
     uint8_t trunc[8] = {'I', 'N', 'K', 'D', 1, 0, 0, 0};
-    inkcards::MemoryReader r(trunc, sizeof(trunc));
+    inkcards::MemoryReader r(trunc, static_cast<uint32_t>(sizeof(trunc)));
     inkcards::DeckReader dr(r);
     assert(!dr.open());
   }
@@ -143,8 +180,7 @@ void testMalformedDecksAndVarints() {
     assert(dr2.header().name.empty());
     assert(dr2.cardCount() == 0);
 
-    // Mutate the backing buffer of the already-open `dr` to overflow cardCount
-    // and re-open the exact same DeckReader instance.
+    // Mutate the backing buffer of the already-open `dr` and re-open it.
     valid[8] = 0x01;
     valid[9] = 0x00;
     valid[10] = 0x00;
@@ -168,12 +204,13 @@ void testMalformedDecksAndVarints() {
   {
     inkcards::MemoryWriter w;
     w.write(inkcards::kRevMagic, 4);
-    inkcards::writeU8(w, inkcards::kRevVersion);
-    inkcards::writeU8(w, 0);
-    inkcards::writeU16(w, 0);
-    inkcards::writeU32(w, 0);
-    inkcards::writeU32(w, 0);
-    inkcards::writeU32(w, 0x0FFFFFFFu);
+    assert(inkcards::writeU8(w, inkcards::kRevVersion));
+    assert(inkcards::writeU8(w, 0));
+    assert(inkcards::writeU16(w, 0));
+    assert(inkcards::writeU32(w, 0));
+    assert(inkcards::writeU32(w, 0));
+    assert(inkcards::writeU32(w, 0x0FFFFFFFu));
+    assert(inkcards::writeU32(w, 0));  // dummy CRC32
     inkcards::MemoryReader r(w.bytes());
     inkcards::ReviewStore st;
     assert(!st.load(r));
@@ -181,7 +218,7 @@ void testMalformedDecksAndVarints() {
 }
 
 void testSm2AndReviewState() {
-  // New cards must have strictly differentiated initial intervals: Hard < Good < Easy.
+  // Differentiated day-1 intervals: Hard < Good < Easy.
   inkcards::CardSchedule fresh;
   auto hard = inkcards::sm2Apply(fresh, inkcards::GRADE_HARD, 100);
   auto good = inkcards::sm2Apply(fresh, inkcards::GRADE_GOOD, 100);
@@ -198,7 +235,7 @@ void testSm2AndReviewState() {
   assert(s.reps == 0 && s.lapses == 1 && s.intervalDays == 1 && s.dueDay == 109);
   assert(s.easinessMilli >= inkcards::kMinEasinessMilli);
 
-  // Round-trip + binary search order.
+  // Round-trip + binary search order + CRC32 trailer size check.
   inkcards::ReviewStore st;
   st.newIntroduced = 3;
   st.lastReviewDay = 107;
@@ -206,24 +243,220 @@ void testSm2AndReviewState() {
   st.upsert(20, s);
   st.upsert(5, s);
   st.upsert(10, s);
+  st.setFlagged(10, true);
   assert(st.recordCount() == 3);
   assert(st.find(10) != nullptr);
   assert(st.find(99) == nullptr);
+  assert(st.isFlagged(10) && !st.isFlagged(5));
 
   inkcards::MemoryWriter mw;
   assert(st.save(mw));
+  assert(mw.bytes().size() == inkcards::ReviewStore::expectedSerializedSize(3));
   inkcards::MemoryReader mr(mw.bytes());
+  assert(inkcards::ReviewStore::verifyCrc(mr));
   inkcards::ReviewStore loaded;
   assert(loaded.load(mr));
-  assert(loaded.newIntroduced == 3);
-  assert(loaded.lastReviewDay == 107);
-  assert(loaded.streakDays == 5);
-  assert(loaded.recordCount() == 3);
+  assert(storesEqual(st, loaded));
   assert(loaded.records()[0].cardId == 5);
   assert(loaded.records()[1].cardId == 10);
   assert(loaded.records()[2].cardId == 20);
   assert(loaded.dueCount(109) == 3);
   assert(loaded.dueCount(108) == 0);
+}
+
+void testLegacyV1AndFlaggedCram() {
+  // Craft a valid legacy INKR v1 buffer (no CRC32 trailer).
+  inkcards::MemoryWriter v1;
+  v1.write(inkcards::kRevMagic, 4);
+  assert(inkcards::writeU8(v1, inkcards::kRevVersionLegacy));
+  assert(inkcards::writeU8(v1, 0));
+  assert(inkcards::writeU16(v1, 1));
+  assert(inkcards::writeU32(v1, 50));
+  assert(inkcards::writeU32(v1, 2));
+  assert(inkcards::writeU32(v1, 1));
+  assert(inkcards::writeU32(v1, 1));     // cardId=1
+  assert(inkcards::writeU32(v1, 55));    // dueDay=55
+  assert(inkcards::writeU16(v1, 5));     // interval=5
+  assert(inkcards::writeU16(v1, 2500));  // easiness
+  assert(inkcards::writeU8(v1, 2));      // reps
+  assert(inkcards::writeU8(v1, 0));      // lapses
+  assert(inkcards::writeU8(v1, 2));      // lastGrade
+  assert(inkcards::writeU8(v1, 0));      // reserved
+
+  inkcards::MemoryReader r1(v1.bytes());
+  inkcards::ReviewStore st;
+  assert(st.load(r1));
+  assert(st.recordCount() == 1 && st.lastReviewDay == 50 && st.streakDays == 2);
+  assert(!st.isFlagged(1));
+
+  // Flag card 2 and test cram mode (queues only flagged cards regardless of dueDay).
+  auto deckBytes = makeDeckBytes("CramTest", 3, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}});
+  inkcards::MemoryReader dm(deckBytes);
+  inkcards::DeckReader dr(dm);
+  assert(dr.open());
+  st.setFlagged(2, true);
+  st.setFlagged(3, true);
+  st.setFlagged(3, false);  // toggle off
+  assert(st.flaggedCount() == 1);
+
+  inkcards::SessionConfig cfg;
+  cfg.flaggedOnly = true;
+  cfg.newCardsPerDay = 0;
+  inkcards::Session cram(dr, st, cfg);
+  assert(cram.build(50));
+  assert(cram.stats().dueReviews == 1 && cram.stats().newCards == 0);
+  assert(cram.currentIndex() == 1);  // cardId=2
+  cram.grade(inkcards::GRADE_GOOD, 50);
+  assert(!cram.hasCurrent());
+  assert(st.newIntroduced == 1);  // cram never increments newIntroduced
+}
+
+void testRevFaultInjectionAndBackup() {
+  inkcards::ReviewStore orig;
+  orig.newIntroduced = 2;
+  orig.lastReviewDay = 400;
+  orig.streakDays = 7;
+  inkcards::CardSchedule cs;
+  cs.dueDay = 405;
+  cs.intervalDays = 5;
+  cs.easinessMilli = 2600;
+  cs.reps = 2;
+  orig.upsert(1, cs);
+  orig.upsert(42, cs);
+  orig.setFlagged(42, true);
+
+  inkcards::MemoryWriter w;
+  assert(orig.save(w));
+  const std::vector<uint8_t>& good = w.bytes();
+
+  // Every possible truncation length must fail cleanly and recover from .bak.
+  for (size_t len = 0; len < good.size(); ++len) {
+    inkcards::MemoryReader truncated(good.data(), static_cast<uint32_t>(len));
+    inkcards::MemoryReader backup(good);
+    inkcards::ReviewStore out;
+    bool usedBackup = false;
+    assert(!inkcards::ReviewStore::verifyCrc(truncated));
+    assert(inkcards::ReviewStore::loadWithBackup(truncated, &backup, out, usedBackup));
+    assert(usedBackup);
+    assert(storesEqual(orig, out));
+  }
+
+  // Flipping every byte offset must fail CRC validation and recover from .bak.
+  for (size_t off = 0; off < good.size(); ++off) {
+    std::vector<uint8_t> corrupt = good;
+    corrupt[off] ^= 0x5Au;
+    inkcards::MemoryReader primary(corrupt);
+    inkcards::MemoryReader backup(good);
+    inkcards::ReviewStore out;
+    bool usedBackup = false;
+    assert(!inkcards::ReviewStore::verifyCrc(primary));
+    assert(inkcards::ReviewStore::loadWithBackup(primary, &backup, out, usedBackup));
+    assert(usedBackup);
+    assert(storesEqual(orig, out));
+  }
+}
+
+void testSm2PropertyInvariants() {
+  TestRng rng(0x12345678u);
+  auto deckBytes = makeDeckBytes("PropTest", 5, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}, {"Q4", "A4"}, {"Q5", "A5"}});
+  inkcards::MemoryReader drMem(deckBytes);
+  inkcards::DeckReader dr(drMem);
+  assert(dr.open());
+
+  inkcards::CardSchedule s;
+  uint32_t day = 1000;
+  uint16_t prevGoodInterval = 0;
+  bool prevWasGood = false;
+
+  for (int i = 0; i < 10000; ++i) {
+    const auto grade = static_cast<inkcards::Grade>(rng.next() % 4u);
+    const inkcards::CardSchedule next = inkcards::sm2Apply(s, grade, day);
+    // Invariant 1: Ease factor never drops below 1.3 (1300).
+    assert(next.easinessMilli >= inkcards::kMinEasinessMilli);
+    // Invariant 2: Consecutive Good/Easy grades produce non-decreasing intervals.
+    if (prevWasGood && (grade == inkcards::GRADE_GOOD || grade == inkcards::GRADE_EASY)) {
+      assert(next.intervalDays >= prevGoodInterval);
+    }
+    prevWasGood = (grade == inkcards::GRADE_GOOD || grade == inkcards::GRADE_EASY);
+    prevGoodInterval = next.intervalDays;
+    day += 1u + (rng.next() % 5u);
+    s = next;
+
+    // Invariant 3: Periodic serialization round-trip.
+    if ((i % 100) == 0) {
+      inkcards::ReviewStore st;
+      st.lastReviewDay = day;
+      st.streakDays = static_cast<uint32_t>(i);
+      st.upsert(1, s);
+      st.setFlagged(1, (rng.next() & 1u) != 0);
+      inkcards::MemoryWriter mw;
+      assert(st.save(mw));
+      inkcards::MemoryReader mr(mw.bytes());
+      inkcards::ReviewStore back;
+      assert(back.load(mr));
+      assert(storesEqual(st, back));
+    }
+  }
+
+  // Invariant 4: Undo bijection across randomized grade + restore cycles.
+  inkcards::ReviewStore ust;
+  inkcards::SessionConfig ucfg;
+  ucfg.newCardsPerDay = 5;
+  inkcards::Session usess(dr, ust, ucfg);
+  assert(usess.build(500));
+  for (int i = 0; i < 500; ++i) {
+    if (!usess.hasCurrent()) assert(usess.build(500 + static_cast<uint32_t>(i)));
+    const auto beforeSnap = usess.snapshot();
+    const auto beforeStats = usess.stats();
+    const uint32_t beforeIdx = usess.currentIndex();
+    const uint32_t beforeQ = usess.queueSize();
+    const auto grade = static_cast<inkcards::Grade>(rng.next() % 4u);
+
+    usess.grade(grade, 500 + static_cast<uint32_t>(i));
+    usess.restore(beforeSnap);
+
+    assert(storesEqual(beforeSnap.store, ust));
+    assert(usess.queueSize() == beforeQ);
+    assert(usess.currentIndex() == beforeIdx);
+    assert(usess.stats().remaining == beforeStats.remaining);
+    assert(usess.stats().reviewedToday == beforeStats.reviewedToday);
+  }
+}
+
+void testDeckReaderFuzz() {
+  TestRng rng(0xCAFEBABEu);
+  auto seedDeck = makeDeckBytes("Fuzz", 2, {{"Front1", "Back1"}, {"Front2", "Back2"}});
+  for (int iter = 0; iter < 10000; ++iter) {
+    std::vector<uint8_t> buf;
+    if ((iter % 3) == 0) {
+      // Mutate a valid deck buffer.
+      buf = seedDeck;
+      const uint32_t flips = 1u + (rng.next() % 4u);
+      for (uint32_t f = 0; f < flips; ++f) {
+        buf[rng.next() % buf.size()] ^= static_cast<uint8_t>(1u + (rng.next() % 255u));
+      }
+    } else if ((iter % 3) == 1) {
+      // Truncate a valid deck buffer.
+      const size_t cut = rng.next() % (seedDeck.size() + 1u);
+      buf.assign(seedDeck.begin(), seedDeck.begin() + static_cast<std::ptrdiff_t>(cut));
+    } else {
+      // Pure random bytes.
+      const size_t len = rng.next() % 128u;
+      buf.resize(len);
+      for (size_t j = 0; j < len; ++j) buf[j] = static_cast<uint8_t>(rng.next() & 0xFFu);
+    }
+    inkcards::MemoryReader r(buf);
+    inkcards::DeckReader dr(r);
+    if (dr.open()) {
+      inkcards::DeckCard card;
+      const uint32_t probe = (dr.cardCount() > 0) ? (rng.next() % dr.cardCount()) : 0u;
+      (void)dr.readCard(probe, card);
+    } else {
+      assert(!dr.isOpen());
+      assert(dr.header().name.empty());
+      assert(dr.cardCount() == 0);
+    }
+  }
 }
 
 void testSessionAndBackwardClock() {
@@ -253,16 +486,14 @@ void testSessionAndBackwardClock() {
   assert(st.streakDays == 1 && st.lastReviewDay == 200 && st.newIntroduced == 1);
   assert(sess.build(201));
   assert(sess.stats().dueReviews == 1 && sess.stats().newCards == 2);
-  // First item is due review Q1 (isNew=false), so newIntroduced resets to 0 on day 201.
   sess.grade(inkcards::GRADE_EASY, 201);
   assert(st.streakDays == 2 && st.lastReviewDay == 201 && st.newIntroduced == 0);
-  // Second item is new card Q2 (isNew=true), raising newIntroduced to 1.
   sess.grade(inkcards::GRADE_GOOD, 201);
   assert(st.newIntroduced == 1);
 
   // Backward clock jump to day 195 must preserve streakDays, lastReviewDay, newIntroduced.
   assert(sess.build(195));
-  assert(sess.stats().newCards == 1);  // budget respects newIntroduced=1 (only Q3 left)
+  assert(sess.stats().newCards == 1);
   sess.grade(inkcards::GRADE_GOOD, 195);
   assert(st.streakDays == 2);
   assert(st.lastReviewDay == 201);
@@ -284,32 +515,28 @@ void testSessionAndBackwardClock() {
 
     const auto undoSnap = qsess.snapshot();
     qsess.grade(inkcards::GRADE_AGAIN, 300);
-    // Card 0 was re-queued within the same session (queue size grew 3 -> 4, remaining still 3).
     assert(qsess.queueSize() == 4);
     assert(qsess.stats().remaining == 3);
     assert(qsess.currentIndex() == 1);
     assert(qs.newIntroduced == 1);
 
-    // Undo restores exact queue, position, and store (no duplicate re-queued card).
     qsess.restore(undoSnap);
     assert(qsess.queueSize() == 3);
     assert(qsess.stats().remaining == 3);
     assert(qsess.currentIndex() == 0);
     assert(qs.recordCount() == 0 && qs.newIntroduced == 0);
 
-    // Re-apply Again and confirm card 0 returns after remaining items.
     qsess.grade(inkcards::GRADE_AGAIN, 300);
-    qsess.grade(inkcards::GRADE_GOOD, 300);  // card 1
-    qsess.grade(inkcards::GRADE_GOOD, 300);  // card 2
+    qsess.grade(inkcards::GRADE_GOOD, 300);
+    qsess.grade(inkcards::GRADE_GOOD, 300);
     assert(qsess.hasCurrent());
     assert(qsess.currentIndex() == 0);
     assert(!qsess.currentIsNew());
-    qsess.grade(inkcards::GRADE_GOOD, 300);  // re-queued card 0
+    qsess.grade(inkcards::GRADE_GOOD, 300);
     assert(!qsess.hasCurrent());
     assert(qs.newIntroduced == 3);
   }
 
-  // FNV sanity + TimeUtil sanity.
   assert(inkcards::deckIdHex("Trivia").size() == 8);
   assert(inkcards::dayNumber(86400u * 10u, 0) == 10u);
 }
@@ -321,7 +548,11 @@ int main(int argc, char** argv) {
   testTriviaDeck(triviaPath);
   testMalformedDecksAndVarints();
   testSm2AndReviewState();
+  testLegacyV1AndFlaggedCram();
+  testRevFaultInjectionAndBackup();
+  testSm2PropertyInvariants();
+  testDeckReaderFuzz();
   testSessionAndBackwardClock();
-  std::cout << "ALL INKCARDS CORE HOST TESTS PASSED\n";
+  std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
