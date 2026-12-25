@@ -58,7 +58,7 @@ jobs:
       - name: Build
         run: |
           pip install -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
-          pip install -U "littlefs-python>=0.16.0" "fatfs-ng>=0.14" "pyyaml>=6.0.2"
+          pip install -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2"
           cd cp && pio run -e x4c
       - uses: actions/upload-artifact@v4
         with:
