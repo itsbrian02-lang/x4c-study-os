@@ -1977,7 +1977,7 @@ new file mode 100644
 index 0000000..0000008
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,341 @@
 +#include "GamesActivity.h"
 +
 +#include <HalStorage.h>
@@ -1995,12 +1995,19 @@ index 0000000..0000008
 +constexpr int kFullRefreshEvery = 12;
 +constexpr int kMargin = 20;
 +
++// Reset HalFile without ever calling HalFile::close() (avoids impl==nullptr assert
++// and double-close): ~Impl() takes StorageLock, closes FsFile, and nulls impl.
++void safeClose(HalFile& f) { f = HalFile{}; }
++
 +bool writeAtomic(const char* path, const std::vector<uint8_t>& data) {
 +  const std::string temp = std::string(path) + ".tmp";
 +  HalFile f;
-+  if (!Storage.openFileForWrite("GAM", temp, f) || !f) return false;
++  if (!Storage.openFileForWrite("GAM", temp, f) || !f) {
++    safeClose(f);
++    return false;
++  }
 +  const size_t wrote = data.empty() ? 0u : f.write(data.data(), data.size());
-+  if (f) f.close();
++  safeClose(f);
 +  if (wrote != data.size()) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -2016,15 +2023,18 @@ index 0000000..0000008
 +  out.clear();
 +  if (!Storage.exists(path)) return false;
 +  HalFile f;
-+  if (!Storage.openFileForRead("GAM", path, f) || !f) return false;
++  if (!Storage.openFileForRead("GAM", path, f) || !f) {
++    safeClose(f);
++    return false;
++  }
 +  const uint32_t sz = f.size();
 +  if (sz == 0u || sz > maxBytes) {
-+    if (f) f.close();
++    safeClose(f);
 +    return false;
 +  }
 +  out.resize(sz);
 +  const int got = f.read(out.data(), sz);
-+  if (f) f.close();
++  safeClose(f);
 +  if (got != static_cast<int>(sz)) {
 +    out.clear();
 +    return false;
@@ -2358,12 +2368,13 @@ new file mode 100644
 index 0000000..1e139dc
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,857 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
 +#include <HalClock.h>
 +#include <HalStorage.h>
++#include <Logging.h>
 +#include <TimeUtil.h>
 +#include <esp_random.h>
 +
@@ -2383,6 +2394,10 @@ index 0000000..1e139dc
 +constexpr size_t kQuizLength = 20;
 +constexpr int kMargin = 24;
 +constexpr int kFooterPad = 12;
++
++// Reset HalFile without ever calling HalFile::close() (avoids impl==nullptr assert
++// and double-close): ~Impl() takes StorageLock, closes FsFile, and nulls impl.
++void safeClose(HalFile& f) { f = HalFile{}; }
 +
 +// 0 means the clock is not set. Converts local civil date to whole days using
 +// inkcards::dayNumber() so timezone/DST quirks in mktime() never skew due dates.
@@ -2497,9 +2512,18 @@ index 0000000..1e139dc
 +
 +void InkCardsActivity::loadConfig() {
 +  config = Config{};
++  if (!Storage.exists(kConfigPath)) {
++    LOG_INF("INK", "loadConfig: missing");
++    return;
++  }
 +  HalFile f;
-+  if (!Storage.exists(kConfigPath) || !Storage.openFileForRead("INK", kConfigPath, f) || !f) return;
++  if (!Storage.openFileForRead("INK", kConfigPath, f) || !f) {
++    LOG_INF("INK", "loadConfig: open failed");
++    safeClose(f);
++    return;
++  }
 +  const uint32_t sz = f.size();
++  LOG_INF("INK", "loadConfig: reading %u bytes", static_cast<unsigned>(sz));
 +  std::string text;
 +  if (sz > 0 && sz <= 2048) {
 +    text.resize(sz);
@@ -2507,7 +2531,8 @@ index 0000000..1e139dc
 +    if (got > 0) text.resize(static_cast<size_t>(got));
 +    else text.clear();
 +  }
-+  if (f) f.close();
++  safeClose(f);
++  LOG_INF("INK", "loadConfig: closed");
 +
 +  size_t start = 0;
 +  while (start < text.size()) {
@@ -2537,9 +2562,12 @@ index 0000000..1e139dc
 +
 +  const std::string temp = std::string(kConfigPath) + ".tmp";
 +  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) return false;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
++    safeClose(writer.file);
++    return false;
++  }
 +  const bool ok = writer.write(out.data(), out.size()) == out.size() && writer.ok;
-+  if (writer.file) writer.file.close();
++  safeClose(writer.file);
 +  if (!ok) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -2552,23 +2580,31 @@ index 0000000..1e139dc
 +}
 +
 +void InkCardsActivity::onEnter() {
++  LOG_INF("INK", "onEnter start build=%s %s", __DATE__, __TIME__);
 +  Activity::onEnter();
 +  flipsSinceFullRefresh = 0;
 +  dayOverride = 0;
 +  hasUndo = false;
++  LOG_INF("INK", "onEnter mkdir");
 +  Storage.mkdir(kRoot);
 +  Storage.mkdir(kDecks);
 +  Storage.mkdir(kState);
++  LOG_INF("INK", "onEnter loadConfig");
 +  loadConfig();
++  LOG_INF("INK", "onEnter scanDecks");
 +  scanDecks();
++  LOG_INF("INK", "onEnter show count=%u", static_cast<unsigned>(decks.size()));
 +  show(Screen::Decks);
++  LOG_INF("INK", "onEnter done");
 +}
 +
 +void InkCardsActivity::onExit() {
++  LOG_INF("INK", "onExit start");
 +  hasUndo = false;
 +  session.reset();
 +  deck.reset();
-+  if (source.file) source.file.close();
++  safeClose(source.file);
++  LOG_INF("INK", "onExit done");
 +  Activity::onExit();
 +}
 +
@@ -2576,9 +2612,11 @@ index 0000000..1e139dc
 +  decks.clear();
 +  const uint32_t day = effectiveDay();
 +  auto scanDir = [&](const char* dirPath) {
++    LOG_INF("INK", "scanDir open %s", dirPath);
 +    HalFile dir = Storage.open(dirPath);
 +    if (!dir || !dir.isDirectory()) {
-+      if (dir) dir.close();
++      LOG_INF("INK", "scanDir skip %s open=%d", dirPath, dir ? 1 : 0);
++      safeClose(dir);
 +      return;
 +    }
 +    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
@@ -2586,7 +2624,8 @@ index 0000000..1e139dc
 +      entry.getName(buf, sizeof(buf));
 +      const std::string name = buf;
 +      const bool isDir = entry.isDirectory();
-+      if (entry) entry.close();
++      safeClose(entry);
++      LOG_INF("INK", "scanDir entry %s isDir=%d", name.c_str(), isDir ? 1 : 0);
 +      if (isDir || name.size() <= 5 || name[0] == '.' || name.compare(name.size() - 5, 5, ".deck") != 0) continue;
 +      const bool duplicate = std::any_of(decks.begin(), decks.end(),
 +                                         [&](const DeckEntry& existing) { return existing.filename == name; });
@@ -2598,6 +2637,7 @@ index 0000000..1e139dc
 +      info.title = filenameStem(name);
 +
 +      FileReader dr;
++      LOG_INF("INK", "scanDir read %s", info.path.c_str());
 +      if (Storage.openFileForRead("INK", info.path, dr.file) && dr.file) {
 +        inkcards::DeckReader reader(dr);
 +        if (reader.open()) {
@@ -2609,8 +2649,8 @@ index 0000000..1e139dc
 +            FileReader rr;
 +            if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
 +              if (!st.load(rr)) st.reset();
-+              if (rr.file) rr.file.close();
 +            }
++            safeClose(rr.file);
 +            uint32_t due = 0;
 +            uint32_t unseen = 0;
 +            for (uint32_t i = 0; i < info.cardCount; ++i) {
@@ -2628,11 +2668,13 @@ index 0000000..1e139dc
 +            info.dueCount = due + std::min(unseen, budget);
 +          }
 +        }
-+        if (dr.file) dr.file.close();
 +      }
++      safeClose(dr.file);
++      LOG_INF("INK", "scanDir deck %s cards=%u", info.filename.c_str(), static_cast<unsigned>(info.cardCount));
 +      decks.push_back(std::move(info));
 +    }
-+    if (dir) dir.close();
++    safeClose(dir);
++    LOG_INF("INK", "scanDir done %s", dirPath);
 +  };
 +  scanDir(kDecks);
 +  scanDir(kRoot);
@@ -2675,15 +2717,19 @@ index 0000000..1e139dc
 +  hasUndo = false;
 +  session.reset();
 +  deck.reset();
-+  if (source.file) source.file.close();
++  safeClose(source.file);
 +  deckKey = decks[deckSel].filename;
 +  deckTitle = decks[deckSel].title;
 +  const std::string path = decks[deckSel].path;
-+  if (!Storage.openFileForRead("INK", path, source.file) || !source.file) return fail("Cannot open deck");
++  LOG_INF("INK", "openDeck %s", path.c_str());
++  if (!Storage.openFileForRead("INK", path, source.file) || !source.file) {
++    safeClose(source.file);
++    return fail("Cannot open deck");
++  }
 +  deck = std::make_unique<inkcards::DeckReader>(source);
 +  if (!deck->open() || deck->cardCount() == 0) {
 +    deck.reset();
-+    if (source.file) source.file.close();
++    safeClose(source.file);
 +    return fail("Deck is empty or damaged");
 +  }
 +  if (!deck->header().name.empty()) deckTitle = deck->header().name;
@@ -2707,8 +2753,8 @@ index 0000000..1e139dc
 +    }
 +    if (usedBackup) statusNotice = "Recovered backup";
 +  }
-+  if (primary.file) primary.file.close();
-+  if (backup.file) backup.file.close();
++  safeClose(primary.file);
++  safeClose(backup.file);
 +  refreshModeStats();
 +  show(Screen::Modes);
 +}
@@ -2740,9 +2786,12 @@ index 0000000..1e139dc
 +  const std::string bak = backupPath(deckKey);
 +  const std::string temp = path + ".tmp";
 +  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) return false;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
++    safeClose(writer.file);
++    return false;
++  }
 +  const bool ok = store.save(writer) && writer.ok;
-+  if (writer.file) writer.file.close();
++  safeClose(writer.file);
 +  if (!ok) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -2752,7 +2801,7 @@ index 0000000..1e139dc
 +  const bool verified = Storage.openFileForRead("INK", temp, verify.file) && verify.file &&
 +                        verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
 +                        inkcards::ReviewStore::verifyCrc(verify);
-+  if (verify.file) verify.file.close();
++  safeClose(verify.file);
 +  if (!verified) {
 +    Storage.remove(temp.c_str());
 +    return false;
