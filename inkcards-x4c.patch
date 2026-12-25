@@ -1874,7 +1874,7 @@ index 0000000..1e139dc
 +        renderer.fillRect(kMargin, y, renderer.getScreenWidth() - 2 * kMargin, 2);
 +        y += 20;
 +      }
-+      for (const auto* field : {&card.pinyin, &answer, &card.example, &card.notes}) {
++      for (const std::string* field : {&card.pinyin, &answer, &card.example, &card.notes}) {
 +        if (!field->empty() && y < maxBottomY) y = drawBlock(UI_12_FONT_ID, y, *field, 5, maxBottomY);
 +      }
 +      set("Again", "Hard", "Good", "Easy");
