@@ -1998,9 +1998,9 @@ index 0000000..0000008
 +bool writeAtomic(const char* path, const std::vector<uint8_t>& data) {
 +  const std::string temp = std::string(path) + ".tmp";
 +  HalFile f;
-+  if (!Storage.openFileForWrite("GAM", temp, f)) return false;
++  if (!Storage.openFileForWrite("GAM", temp, f) || !f) return false;
 +  const size_t wrote = data.empty() ? 0u : f.write(data.data(), data.size());
-+  f.close();
++  if (f) f.close();
 +  if (wrote != data.size()) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -2016,15 +2016,15 @@ index 0000000..0000008
 +  out.clear();
 +  if (!Storage.exists(path)) return false;
 +  HalFile f;
-+  if (!Storage.openFileForRead("GAM", path, f)) return false;
++  if (!Storage.openFileForRead("GAM", path, f) || !f) return false;
 +  const uint32_t sz = f.size();
 +  if (sz == 0u || sz > maxBytes) {
-+    f.close();
++    if (f) f.close();
 +    return false;
 +  }
 +  out.resize(sz);
 +  const int got = f.read(out.data(), sz);
-+  f.close();
++  if (f) f.close();
 +  if (got != static_cast<int>(sz)) {
 +    out.clear();
 +    return false;
@@ -2358,7 +2358,7 @@ new file mode 100644
 index 0000000..1e139dc
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,802 @@
+@@ -0,0 +1,818 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -2452,6 +2452,10 @@ index 0000000..1e139dc
 +  HalFile file;
 +  bool ok = true;
 +  size_t write(const void* src, size_t n) override {
++    if (!file) {
++      ok = false;
++      return 0u;
++    }
 +    const size_t done = file.write(src, n);
 +    ok = ok && done == n;
 +    return done;
@@ -2494,7 +2498,7 @@ index 0000000..1e139dc
 +void InkCardsActivity::loadConfig() {
 +  config = Config{};
 +  HalFile f;
-+  if (!Storage.exists(kConfigPath) || !Storage.openFileForRead("INK", kConfigPath, f)) return;
++  if (!Storage.exists(kConfigPath) || !Storage.openFileForRead("INK", kConfigPath, f) || !f) return;
 +  const uint32_t sz = f.size();
 +  std::string text;
 +  if (sz > 0 && sz <= 2048) {
@@ -2503,7 +2507,7 @@ index 0000000..1e139dc
 +    if (got > 0) text.resize(static_cast<size_t>(got));
 +    else text.clear();
 +  }
-+  f.close();
++  if (f) f.close();
 +
 +  size_t start = 0;
 +  while (start < text.size()) {
@@ -2533,9 +2537,9 @@ index 0000000..1e139dc
 +
 +  const std::string temp = std::string(kConfigPath) + ".tmp";
 +  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file)) return false;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) return false;
 +  const bool ok = writer.write(out.data(), out.size()) == out.size() && writer.ok;
-+  writer.file.close();
++  if (writer.file) writer.file.close();
 +  if (!ok) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -2564,64 +2568,74 @@ index 0000000..1e139dc
 +  hasUndo = false;
 +  session.reset();
 +  deck.reset();
-+  source.file.close();
++  if (source.file) source.file.close();
 +  Activity::onExit();
 +}
 +
 +void InkCardsActivity::scanDecks() {
 +  decks.clear();
-+  HalFile dir = Storage.open(kDecks);
-+  if (!dir) return;
 +  const uint32_t day = effectiveDay();
-+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-+    char buf[256] = {};
-+    entry.getName(buf, sizeof(buf));
-+    const std::string name = buf;
-+    const bool isDir = entry.isDirectory();
-+    entry.close();
-+    if (isDir || name.size() <= 5 || name[0] == '.' || name.compare(name.size() - 5, 5, ".deck") != 0) continue;
-+
-+    DeckEntry info;
-+    info.filename = name;
-+    info.title = filenameStem(name);
-+
-+    FileReader dr;
-+    const std::string path = std::string(kDecks) + "/" + name;
-+    if (Storage.openFileForRead("INK", path, dr.file)) {
-+      inkcards::DeckReader reader(dr);
-+      if (reader.open()) {
-+        if (!reader.header().name.empty()) info.title = reader.header().name;
-+        info.cardCount = reader.cardCount();
-+        if (info.cardCount > 0) {
-+          inkcards::ReviewStore st;
-+          const std::string rev = statePath(name);
-+          FileReader rr;
-+          if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file)) {
-+            if (!st.load(rr)) st.reset();
-+            rr.file.close();
-+          }
-+          uint32_t due = 0;
-+          uint32_t unseen = 0;
-+          for (uint32_t i = 0; i < info.cardCount; ++i) {
-+            uint32_t cid = 0;
-+            if (!reader.readCardId(i, cid)) continue;
-+            const auto* sched = st.find(cid);
-+            if (!sched) {
-+              ++unseen;
-+            } else if (inkcards::isDue(*sched, day)) {
-+              ++due;
-+            }
-+          }
-+          const uint16_t introduced = (st.lastReviewDay != 0 && day <= st.lastReviewDay) ? st.newIntroduced : 0;
-+          const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
-+          info.dueCount = due + std::min(unseen, budget);
-+        }
-+      }
-+      dr.file.close();
++  auto scanDir = [&](const char* dirPath) {
++    HalFile dir = Storage.open(dirPath);
++    if (!dir || !dir.isDirectory()) {
++      if (dir) dir.close();
++      return;
 +    }
-+    decks.push_back(std::move(info));
-+  }
-+  dir.close();
++    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
++      char buf[256] = {};
++      entry.getName(buf, sizeof(buf));
++      const std::string name = buf;
++      const bool isDir = entry.isDirectory();
++      if (entry) entry.close();
++      if (isDir || name.size() <= 5 || name[0] == '.' || name.compare(name.size() - 5, 5, ".deck") != 0) continue;
++      const bool duplicate = std::any_of(decks.begin(), decks.end(),
++                                         [&](const DeckEntry& existing) { return existing.filename == name; });
++      if (duplicate) continue;
++
++      DeckEntry info;
++      info.filename = name;
++      info.path = std::string(dirPath) + "/" + name;
++      info.title = filenameStem(name);
++
++      FileReader dr;
++      if (Storage.openFileForRead("INK", info.path, dr.file) && dr.file) {
++        inkcards::DeckReader reader(dr);
++        if (reader.open()) {
++          if (!reader.header().name.empty()) info.title = reader.header().name;
++          info.cardCount = reader.cardCount();
++          if (info.cardCount > 0) {
++            inkcards::ReviewStore st;
++            const std::string rev = statePath(name);
++            FileReader rr;
++            if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
++              if (!st.load(rr)) st.reset();
++              if (rr.file) rr.file.close();
++            }
++            uint32_t due = 0;
++            uint32_t unseen = 0;
++            for (uint32_t i = 0; i < info.cardCount; ++i) {
++              uint32_t cid = 0;
++              if (!reader.readCardId(i, cid)) continue;
++              const auto* sched = st.find(cid);
++              if (!sched) {
++                ++unseen;
++              } else if (inkcards::isDue(*sched, day)) {
++                ++due;
++              }
++            }
++            const uint16_t introduced = (st.lastReviewDay != 0 && day <= st.lastReviewDay) ? st.newIntroduced : 0;
++            const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
++            info.dueCount = due + std::min(unseen, budget);
++          }
++        }
++        if (dr.file) dr.file.close();
++      }
++      decks.push_back(std::move(info));
++    }
++    if (dir) dir.close();
++  };
++  scanDir(kDecks);
++  scanDir(kRoot);
 +  std::sort(decks.begin(), decks.end(), [](const DeckEntry& a, const DeckEntry& b) { return a.filename < b.filename; });
 +  if (deckSel >= static_cast<int>(decks.size())) deckSel = 0;
 +}
@@ -2661,15 +2675,15 @@ index 0000000..1e139dc
 +  hasUndo = false;
 +  session.reset();
 +  deck.reset();
-+  source.file.close();
++  if (source.file) source.file.close();
 +  deckKey = decks[deckSel].filename;
 +  deckTitle = decks[deckSel].title;
-+  const std::string path = std::string(kDecks) + "/" + deckKey;
-+  if (!Storage.openFileForRead("INK", path, source.file)) return fail("Cannot open deck");
++  const std::string path = decks[deckSel].path;
++  if (!Storage.openFileForRead("INK", path, source.file) || !source.file) return fail("Cannot open deck");
 +  deck = std::make_unique<inkcards::DeckReader>(source);
 +  if (!deck->open() || deck->cardCount() == 0) {
 +    deck.reset();
-+    source.file.close();
++    if (source.file) source.file.close();
 +    return fail("Deck is empty or damaged");
 +  }
 +  if (!deck->header().name.empty()) deckTitle = deck->header().name;
@@ -2680,8 +2694,10 @@ index 0000000..1e139dc
 +  const std::string bak = backupPath(deckKey);
 +  FileReader primary;
 +  FileReader backup;
-+  const bool hasPrimary = Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, primary.file);
-+  const bool hasBackup = Storage.exists(bak.c_str()) && Storage.openFileForRead("INK", bak, backup.file);
++  const bool hasPrimary =
++      Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, primary.file) && primary.file;
++  const bool hasBackup =
++      Storage.exists(bak.c_str()) && Storage.openFileForRead("INK", bak, backup.file) && backup.file;
 +  if (hasPrimary || hasBackup) {
 +    bool usedBackup = false;
 +    if (hasPrimary) {
@@ -2690,9 +2706,9 @@ index 0000000..1e139dc
 +      usedBackup = true;
 +    }
 +    if (usedBackup) statusNotice = "Recovered backup";
-+    if (hasPrimary) primary.file.close();
-+    if (hasBackup) backup.file.close();
 +  }
++  if (primary.file) primary.file.close();
++  if (backup.file) backup.file.close();
 +  refreshModeStats();
 +  show(Screen::Modes);
 +}
@@ -2724,19 +2740,19 @@ index 0000000..1e139dc
 +  const std::string bak = backupPath(deckKey);
 +  const std::string temp = path + ".tmp";
 +  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file)) return false;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) return false;
 +  const bool ok = store.save(writer) && writer.ok;
-+  writer.file.close();
++  if (writer.file) writer.file.close();
 +  if (!ok) {
 +    Storage.remove(temp.c_str());
 +    return false;
 +  }
 +  // Verify written size + CRC32 before rotating the previous good save to .bak.
 +  FileReader verify;
-+  const bool verified = Storage.openFileForRead("INK", temp, verify.file) &&
++  const bool verified = Storage.openFileForRead("INK", temp, verify.file) && verify.file &&
 +                        verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
 +                        inkcards::ReviewStore::verifyCrc(verify);
-+  verify.file.close();
++  if (verify.file) verify.file.close();
 +  if (!verified) {
 +    Storage.remove(temp.c_str());
 +    return false;
@@ -3027,7 +3043,7 @@ index 0000000..1e139dc
 +      if (total > 10) header += "  Page " + std::to_string(page) + " / " + std::to_string(pages);
 +      y = drawBlock(UI_12_FONT_ID, y, header, 1, maxBottomY);
 +      if (decks.empty()) {
-+        y = drawBlock(UI_10_FONT_ID, y, "Copy .deck files to /inkcards/decks", 3, maxBottomY);
++        y = drawBlock(UI_10_FONT_ID, y, "No decks found — add .deck files to /inkcards/", 3, maxBottomY);
 +      }
 +      const int first = deckSel / 10 * 10;
 +      for (int i = first; i < total && i < first + 10; ++i) {
@@ -3166,7 +3182,7 @@ new file mode 100644
 index 0000000..d6a8a03
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,100 @@
 +#pragma once
 +#include <DeckReader.h>
 +#include <ReviewState.h>
@@ -3193,6 +3209,7 @@ index 0000000..d6a8a03
 +
 +  struct DeckEntry {
 +    std::string filename;
++    std::string path;
 +    std::string title;
 +    uint32_t cardCount = 0;
 +    uint32_t dueCount = 0;
@@ -3201,10 +3218,11 @@ index 0000000..d6a8a03
 +  class FileReader final : public inkcards::ByteReader {
 +   public:
 +    HalFile file;
-+    bool seek(uint32_t pos) override { return pos <= size() && file.seek(pos); }
-+    uint32_t position() const override { return file.position(); }
-+    uint32_t size() const override { return const_cast<HalFile&>(file).size(); }
++    bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
++    uint32_t position() const override { return file ? file.position() : 0u; }
++    uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
 +    size_t read(void* dst, size_t n) override {
++      if (!file) return 0u;
 +      const int got = file.read(dst, n);
 +      return got > 0 ? static_cast<size_t>(got) : 0u;
 +    }
