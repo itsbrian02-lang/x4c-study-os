@@ -13,7 +13,7 @@
 #include "Fnv.h"
 #include "InkCardsFormat.h"
 #include "ReviewState.h"
-#include "Serialization.h"
+#include "InkCardsSerialization.h"
 #include "Session.h"
 #include "Sm2.h"
 #include "TimeUtil.h"

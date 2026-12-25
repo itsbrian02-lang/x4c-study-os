@@ -97,7 +97,7 @@ index 0000000..458ed37
 +
 +#include <utility>
 +
-+#include "Serialization.h"
++#include "InkCardsSerialization.h"
 +
 +namespace inkcards {
 +
@@ -391,7 +391,7 @@ index 0000000..d884df9
 +#include "ReviewState.h"
 +
 +#include "InkCardsFormat.h"
-+#include "Serialization.h"
++#include "InkCardsSerialization.h"
 +
 +namespace inkcards {
 +
@@ -576,11 +576,11 @@ index 0000000..71be573
 +};
 +
 +}  // namespace inkcards
-diff --git a/lib/inkcards_core/Serialization.h b/lib/inkcards_core/Serialization.h
+diff --git a/lib/inkcards_core/InkCardsSerialization.h b/lib/inkcards_core/InkCardsSerialization.h
 new file mode 100644
 index 0000000..57f325e
 --- /dev/null
-+++ b/lib/inkcards_core/Serialization.h
++++ b/lib/inkcards_core/InkCardsSerialization.h
 @@ -0,0 +1,104 @@
 +// Little-endian integer, varint (unsigned LEB128) and length-prefixed string
 +// helpers over the ByteReader / ByteWriter interfaces.
