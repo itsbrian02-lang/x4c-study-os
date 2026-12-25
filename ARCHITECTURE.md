@@ -62,7 +62,24 @@ Exact v2 size: `20 + 16 * M + 4` bytes. Legacy v1 files (`20 + 16 * M` bytes, no
 | Games core stack overflow / corrupt save | Iterative 81-cell Minesweeper flood-fill; CRC32-guarded Sudoku & 2048 saves | `testSudoku`, `testGame2048`, `testMinesweeper` (`tests/test_games_core.cpp`) |
 
 ## Strict Verification
-All pure C++17 core libraries (`lib/inkcards_core/` and `lib/games_core/`) have zero Arduino/SdFat/display dependencies and are compiled in GitHub Actions with:
+All pure C++17 core libraries (`lib/inkcards_core/` and `lib/games_core/`) and the host UI simulator (`tools/sim/`) have zero Arduino/SdFat/display dependencies and are checked in GitHub Actions with `cppcheck --enable=warning,performance,portability --error-exitcode=1` and:
 ```text
--std=c++17 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpedantic -fsanitize=address,undefined
+-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined
 ```
+
+## Resource & Reliability Summary
+- **Static Gates:** `RAM <= 85.0%` and `Flash <= 90.0%` enforced in CI after `pio run -e x4c`, with exact bytes, percentages, commit hash, and `firmware.bin` SHA-256 written to `$GITHUB_STEP_SUMMARY`.
+- **Visual Regression Gate:** `tools/sim/verify_bmps.py` asserts all 6 simulator BMPs are valid uncompressed 24-bit `800x480` frames (`1,152,054` bytes exact), non-blank/non-inverted (`0.5% <= dark <= 60.0%`), and logs deterministic payload SHA-256 hashes.
+- **Fault Injection:** `tests/test_storage_faults.cpp` tests `ENOSPC`/partial writes (`0`, `1`, `mid`, `size-1`), silent bit-flips during `.rev.tmp` verification, failed `.rev`→`.rev.bak` and `.rev.tmp`→`.rev` renames, and power loss between rotation and promotion.
+- **Pipeline Torture Test:** `tests/test_torture_deck.cpp` validates UTF-8 accents/CJK/symbols, embedded commas/quotes, empty lines, duplicate prompts, and 1,500-char fields end-to-end from `tools/csv2deck.py` through `DeckReader`, `Session`, Undo, and `INKR` v2 CRC32 persistence.
+- **Dynamic Memory & Stack Hygiene:** Zero raw `new`/`delete`/`malloc`/`calloc`/`realloc` and zero unbounded recursion in `lib/inkcards_core/` and `lib/games_core/` (Minesweeper flood-fill uses a fixed 81-byte stack + `queued` mask).
+
+## Hardware Acceptance Matrix (Xteink X4 Classic Day-One Checklist)
+| Check | Procedure | Pass Criterion |
+|---|---|---|
+| Cold boot & SD mount | Flash `firmware.bin`, power-cycle with fresh FAT32 SD card | Boots to CrossPoint Home; `/inkcards/{decks,state}` and `/games` created cleanly on first open |
+| List vs. Cover Grid parity | Toggle Home between List theme and Cover Grid theme | Both **InkCards** and **Games** appear and launch in List themes; no ghost row or crash in Cover Grid |
+| Orientation & button mapping | Open InkCards & Games in Portrait and Landscape rotations | On-screen footer labels match physical bottom 4 buttons; `PageBack` undoes/exits, `PageForward` stars/opens options |
+| Mid-write power loss / SD eject | Grade cards, interrupt power / eject SD, reboot & reopen deck | Either latest `.rev` or `.rev.bak` loads cleanly; `"Recovered backup"` shown if `.bak` used; zero boot loop |
+| E-ink ghosting & refresh cadence | Flip 20+ cards and play 20+ moves in Minesweeper / 2048 | Full refresh triggers automatically every `fullRefreshEvery` flips (default 12), clearing ghost artifacts |
+| Clockless RTC fallback | Boot offline with unset RTC, open Study, use Side Next → New Day | Study runs in `Day N` mode without getting stuck at `remaining == 0` |

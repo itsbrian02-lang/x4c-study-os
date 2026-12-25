@@ -7,12 +7,31 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - name: Verify CSV-to-deck round-trip
+      - name: Install cppcheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+      - name: Verify CSV-to-deck round-trip and build torture deck
         run: |
           python3 tools/csv2deck.py --verify decks/trivia.deck
           python3 tools/csv2deck.py decks/trivia.csv -o /tmp/trivia_rt.deck --name "Trivia"
           cmp -l decks/trivia.deck /tmp/trivia_rt.deck
-      - name: Extract and test inkcards_core and games_core with strict flags and sanitizers
+          python3 - <<'PY'
+          import csv
+          from pathlib import Path
+          long_front = "F" * 1500
+          long_back = "B" * 1500
+          with Path("/tmp/torture.csv").open("w", encoding="utf-8", newline="") as fh:
+              w = csv.writer(fh)
+              w.writerow(["front", "back", "hint", "notes"])
+              w.writerow(["café naïve 日本語 α+β=γ", "€100", "a|b|c", "utf8"])
+              fh.write("\n")
+              w.writerow(['Hello, "world"', "Answer, with comma", "", "quotes"])
+              w.writerow(["Duplicate prompt?", "First", "", ""])
+              w.writerow(["Duplicate prompt?", "Second", "", ""])
+              w.writerow([long_front, long_back, "", "long"])
+          PY
+          python3 tools/csv2deck.py /tmp/torture.csv -o /tmp/torture.deck --name "Torture"
+          python3 tools/csv2deck.py --verify /tmp/torture.deck
+      - name: Extract cores, run cppcheck, strict sanitizer tests, fault injection, and BMP gate
         run: |
           mkdir -p /tmp/core_build/inkcards /tmp/core_build/games
           python3 - <<'PY'
@@ -40,11 +59,23 @@ jobs:
                       buf.append(line[1:])
           flush()
           PY
-          CXXFLAGS="-std=c++17 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpedantic -fsanitize=address,undefined -O1 -g"
+          cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
+            --suppress=missingIncludeSystem \
+            -I/tmp/core_build/inkcards -I/tmp/core_build/games -Itools/sim \
+            /tmp/core_build/inkcards /tmp/core_build/games tools/sim
+          CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined"
           g++ $CXXFLAGS -I/tmp/core_build/inkcards \
             /tmp/core_build/inkcards/*.cpp tests/test_inkcards_core.cpp \
             -o /tmp/test_inkcards_core
           /tmp/test_inkcards_core decks/trivia.deck
+          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
+            /tmp/core_build/inkcards/*.cpp tests/test_storage_faults.cpp \
+            -o /tmp/test_storage_faults
+          /tmp/test_storage_faults
+          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
+            /tmp/core_build/inkcards/*.cpp tests/test_torture_deck.cpp \
+            -o /tmp/test_torture_deck
+          /tmp/test_torture_deck /tmp/torture.deck
           g++ $CXXFLAGS -I/tmp/core_build/games \
             /tmp/core_build/games/*.cpp tests/test_games_core.cpp \
             -o /tmp/test_games_core
@@ -53,11 +84,7 @@ jobs:
             /tmp/core_build/inkcards/*.cpp /tmp/core_build/games/*.cpp tools/sim/*.cpp \
             -o /tmp/x4c_sim
           /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
-          for f in 01_home.bmp 02_inkcards_front.bmp 03_inkcards_back.bmp 04_sudoku.bmp 05_2048.bmp 06_minesweeper.bmp; do
-            sz=$(wc -c < "/tmp/sim_out/$f")
-            echo "$f: $sz bytes"
-            test "$sz" -eq 1152054
-          done
+          python3 tools/sim/verify_bmps.py /tmp/sim_out
 
   build:
     needs: host-tests
@@ -73,14 +100,54 @@ jobs:
           git checkout a7821a29aa61677a0a768dd84dfc60a0404b74ff
           git submodule update --init --recursive
           git apply ../inkcards-x4c.patch
-      - name: Build
+      - name: Build and enforce Flash/RAM regression gate
         run: |
           pip install -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
           pip install -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2"
           set -o pipefail
           cd cp && pio run -e x4c 2>&1 | tee /tmp/pio_build.log
-          echo "=== Firmware Resource Usage ==="
-          grep -E "RAM:|Flash:|DATA:|BSS:|TEXT:" /tmp/pio_build.log || true
+          python3 - <<'PY'
+          import hashlib, os, re, sys
+          from pathlib import Path
+
+          log = Path("/tmp/pio_build.log").read_text(encoding="utf-8", errors="replace")
+          ram_m = re.search(r"RAM:\s+\[[^\]]*\]\s+([\d.]+)%\s+\(used\s+(\d+)\s+bytes\s+from\s+(\d+)\s+bytes\)", log)
+          flash_m = re.search(r"Flash:\s+\[[^\]]*\]\s+([\d.]+)%\s+\(used\s+(\d+)\s+bytes\s+from\s+(\d+)\s+bytes\)", log)
+          if not ram_m or not flash_m:
+              print("ERROR: could not parse PlatformIO RAM/Flash summary", file=sys.stderr)
+              sys.exit(1)
+
+          ram_pct, ram_used, ram_total = float(ram_m.group(1)), int(ram_m.group(2)), int(ram_m.group(3))
+          flash_pct, flash_used, flash_total = float(flash_m.group(1)), int(flash_m.group(2)), int(flash_m.group(3))
+          fw = Path(".pio/build/x4c/firmware.bin")
+          fw_bytes = fw.stat().st_size
+          fw_sha = hashlib.sha256(fw.read_bytes()).hexdigest()
+          sha = os.environ.get("GITHUB_SHA", "unknown")[:12]
+
+          summary = [
+              "### X4 Classic (`x4c`) Firmware Receipt",
+              "| Metric | Value | Gate |",
+              "|---|---|---|",
+              f"| Commit | `{sha}` | pinned CrossPoint `a7821a2` |",
+              f"| RAM | {ram_used:,} / {ram_total:,} B (**{ram_pct:.1f}%**) | <= 85.0% |",
+              f"| Flash | {flash_used:,} / {flash_total:,} B (**{flash_pct:.1f}%**) | <= 90.0% |",
+              f"| Artifact Size | {fw_bytes:,} B | `firmware.bin` |",
+              f"| Artifact SHA-256 | `{fw_sha}` | reproducible receipt |",
+          ]
+          text = "\n".join(summary) + "\n"
+          print(text)
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+
+          if ram_pct > 85.0:
+              print(f"FAIL: RAM usage {ram_pct:.1f}% exceeds 85.0% gate", file=sys.stderr)
+              sys.exit(1)
+          if flash_pct > 90.0:
+              print(f"FAIL: Flash usage {flash_pct:.1f}% exceeds 90.0% gate", file=sys.stderr)
+              sys.exit(1)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware

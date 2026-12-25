@@ -192,11 +192,11 @@ void SimDisplay::drawChar(int x, int y, char ch, int scale, bool black) {
   if (scale <= 0) return;
   const int code = static_cast<unsigned char>(ch);
   const size_t idx = (code >= 32 && code <= 126) ? static_cast<size_t>(code - 32) : 0u;
-  for (int col = 0; col < 5; ++col) {
+  for (size_t col = 0; col < 5u; ++col) {
     const uint8_t bits = kFont5x7[idx][col];
-    for (int row = 0; row < 7; ++row) {
+    for (unsigned row = 0; row < 7u; ++row) {
       if ((bits & static_cast<uint8_t>(1u << row)) != 0u) {
-        fillRect(x + col * scale, y + row * scale, scale, scale, black);
+        fillRect(x + static_cast<int>(col) * scale, y + static_cast<int>(row) * scale, scale, scale, black);
       }
     }
   }
