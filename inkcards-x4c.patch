@@ -3750,16 +3750,16 @@ index 0000000..0000001
 +};
 +
 +static constexpr const char* kSleepArtNames[kSleepArtCount] = {
-+    "Pine Squirrel",
-+    "Sonoran Nights",
-+    "Smoke Dragon",
-+    "Desert Owl",
-+    "Botanica",
-+    "Botanical Skull",
-+    "Incense & Brass",
-+    "Lowrider Herbarium",
-+    "Luna Moth",
-+    "Hourglass Flora",
++    "Sonoran Diamondback",
++    "Recycler Rig",
++    "Outlaw Firearms",
++    "Botanical Leaf",
++    "Guitar & Joint",
++    "Chess Knight",
++    "Cliffside Pine",
++    "Books, Skull & Jar",
++    "Canyon Campfire",
++    "The Sublime Sun",
 +};
 +
 +static constexpr bool kSleepArtPortrait[kSleepArtCount] = {

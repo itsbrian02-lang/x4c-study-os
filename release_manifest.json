@@ -1,7 +1,7 @@
 {
-  "version": "v10.2",
-  "generatedAt": "2026-12-26T16:58:34.187940+00:00",
-  "baseCommit": "10e212a",
+  "version": "v10.3",
+  "generatedAt": "2026-12-26T17:29:21.204683+00:00",
+  "baseCommit": "effb28a",
   "sleepSlots": 10,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -16,91 +16,91 @@
     "hunks": 70,
     "safeCloseCalls": 51,
     "rawCloseCalls": 0,
-    "bytes": 344426,
-    "sha256": "cf0c1f50c25f724adcd5955d0ada0ede6448538983766a133f7c1e2082e615bd"
+    "bytes": 344445,
+    "sha256": "f18fc3cf4e5e76884de0393ed82613d4f388b8134b1cd0f869e219961a93a1e5"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
       "bytes": 48000,
-      "sha256": "cf43768e19e9bee4552ed3022038c67d9af5c98747ae9b3807a6a6c57c5cbbc9"
+      "sha256": "307438de4921bf25a372b898cc5b7116ab5b48327d5b4e595362ebfbc173145e"
     },
     "slot2.bin": {
       "bytes": 48000,
-      "sha256": "60f753066ebc75c5581f743fabe199535007b5a1281750bfcb2a46353e2f01c3"
+      "sha256": "041201c9f2415b069bf04c7c9f426912b40713ab49ff14dbd53faa1616ae1790"
     },
     "slot3.bin": {
       "bytes": 48000,
-      "sha256": "6fa5b512beefabe9a9551529883ea562e69c01a14289aee0d5586c857bc7bacf"
+      "sha256": "044b064086df3265325e8fb0319cfddff97d3efc92ad97a22956695772facf81"
     },
     "slot4.bin": {
       "bytes": 48000,
-      "sha256": "137eb460a8d028eabef2e0f6523dec1343ffb48d0895e9f38a272d65eefa4b53"
+      "sha256": "408b10163573888d8163a4578da43ea284e4a395546438b2950a6e5b02c9705c"
     },
     "slot5.bin": {
       "bytes": 48000,
-      "sha256": "449ac21a7d7c7c8bbe2de54ed0c242321eaa39d9f3ced4a412fa7a4e1632e66d"
+      "sha256": "1f2d3f5987839cc76a10d44dd33c185ac3dc54a35ece2af2c13d5cf8c7409091"
     },
     "slot6.bin": {
       "bytes": 48000,
-      "sha256": "98b880e22c2b66abaed5759ff255d8d8f6576c19aafa98d49f85a4066da0a58a"
+      "sha256": "73d1eca7ab12b2891b692ac88100aaae413515d3d25b1fbd2838b0afa083ef48"
     },
     "slot7.bin": {
       "bytes": 48000,
-      "sha256": "5d12b947537e726f4be7209acf3e4d6b2c201f743a4efcbb0c69fcfe9317dd9a"
+      "sha256": "70c58b937e84940a9a4b02e26b78f0a0a71f72b08acb1549506af082540dacd6"
     },
     "slot8.bin": {
       "bytes": 48000,
-      "sha256": "70685d37350580bce1733fc0c79b31dd7b18e40e0c3a83263a954a9860f28a88"
+      "sha256": "142f175225c8f680cba1c753a2554005cefda072739959d332bf2b0ee10b5bc6"
     },
     "slot9.bin": {
       "bytes": 48000,
-      "sha256": "ee6b23c70fccbecd093377de56751c53b5822588bbe4ef2ee76c56731853b286"
+      "sha256": "6d67f7e473ffe31e31a7a40957d5387fd0cd1d1eb1bda5bd0c55596e494ba3f4"
     },
     "slot10.bin": {
       "bytes": 48000,
-      "sha256": "9e22305f763b308f519c7c6fa94653ab160d030cdb7b042ed438a13e2e5bbfa8"
+      "sha256": "205912ebb2ca26c04be7becc72b04251abfe9397740e7c022ca93f5de116cfdf"
     }
   },
   "sdScreensaversLight": {
     "slot1.bin": {
       "bytes": 48000,
-      "sha256": "32e27192b0744daaf27a7edeea1d4be5f0c5da10d846d8a8fec90414fe170ae2"
+      "sha256": "fadd820ed1d8164bbe8269143d6faa5aea1a1429c2b2ec9d73e66c93d7324425"
     },
     "slot2.bin": {
       "bytes": 48000,
-      "sha256": "3da3a570007a3ea5274f9543c237076eae5bf846a65b77b6ea262c0a556a7c9e"
+      "sha256": "764e20794093c97d36b23700624771c13ddefaa30449356b30fc1a284ec5158a"
     },
     "slot3.bin": {
       "bytes": 48000,
-      "sha256": "b69ee4072c06961e1d91ab019b2c4ba5b487126b41f283da02900dbe0e3de319"
+      "sha256": "b1f0e25f797dba70d5379bc6b62c4daac21b5ca47fb6ce1be0527c8afa2593ac"
     },
     "slot4.bin": {
       "bytes": 48000,
-      "sha256": "821a4df1fc90eba21aaa3ee8b33fbb27d2474d98bdd8d2814cbf92a1dbd5f493"
+      "sha256": "160de8539b642e5b3477f09a3cb070ba876efac6e2ae3e38bd6cc4eba5033a90"
     },
     "slot5.bin": {
       "bytes": 48000,
-      "sha256": "fce9c73037f21d3bef8e822ab974081f9e0fa45fa6001dc5cfe5e5b252600545"
+      "sha256": "cab2e65ca13e63585e1ce88a215d9600e413f6574374941d6f61a2dd2472dd8f"
     },
     "slot6.bin": {
       "bytes": 48000,
-      "sha256": "621c5a5c0d1febe6bc864adf1966ed9fe0f35d58cbff5547c2d4437c029a5fbf"
+      "sha256": "b199e8fceef6b8676d9c440fd5524f9aa71ba1b269e73a1611b4c95c6cef0cb4"
     },
     "slot7.bin": {
       "bytes": 48000,
-      "sha256": "02859d44a86e59be052182059029c87730fa7b5586b0a377f5b62bdc4578a7f7"
+      "sha256": "c5a38ae699eabeab4a278ea6ca4d4ce79b8339ee59e8c9a322096c9ced3aed7f"
     },
     "slot8.bin": {
       "bytes": 48000,
-      "sha256": "d7b10c837bc351e98835a9350536177449dfa63b178ab2c476df5351350f699f"
+      "sha256": "7238d70a405fa1c24406ed9069e761d318ff70a8da193998d798ad444d7107e8"
     },
     "slot9.bin": {
       "bytes": 48000,
-      "sha256": "73579e12f5ef3c8ec7f544c97bd900c59d2038a0bce0756bc74f1e00d9d05307"
+      "sha256": "d6bddc85dfc9f4475975073e27cd39b3d3d28b59b266f167fedc6d81d50497d2"
     },
     "slot10.bin": {
       "bytes": 48000,
-      "sha256": "c258ce4311417f20467101ff34f8543fa12194574d69fe4ee02f842d56fe33da"
+      "sha256": "7087ea852ae71f3fa9df5fd1d4057edf53bb9397786b4dbfed45747d7db9b5db"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
@@ -117,53 +117,53 @@
       "bytes": 1152054,
       "sha256": "ca2798076e34ddb15f80de7cc351e62f4d4bf00226a04605f7b5781fbc415723"
     },
-    "sleep_01_pine_squirrel.bmp": {
+    "sleep_01_sonoran_diamondback.bmp": {
       "bytes": 1152054,
-      "sha256": "28eeed7d7d86d1883a02a88090264ac9941e33a0935893db9a9de2ab8c799e58"
+      "sha256": "0bfa80799c881cad6a99d02cbbf0bd840e1cc8c345dc79124abe88e877f6010f"
     },
-    "sleep_02_sonoran.bmp": {
+    "sleep_02_recycler_rig.bmp": {
       "bytes": 1152054,
-      "sha256": "3fd754a5b9e695ce8ff1706c6fdd7aaf3ecd6e5ff025d0e5b735a91c6a49a634"
+      "sha256": "42ede05dbb57b0119d0107801655ca9c0d991a458b3a1ab56c18fe118243ea72"
     },
-    "sleep_03_smoke_dragon.bmp": {
+    "sleep_03_outlaw_firearms.bmp": {
       "bytes": 1152054,
-      "sha256": "e9926c66b40e08f50b54bf8f67c2065e6044941528940bf7dbcdca7c98af1a97"
+      "sha256": "51b3ebf4780d16513ed1c1e72aa57d4f36df09c7b144d3e08a531ba755700e06"
     },
-    "sleep_04_desert_owl.bmp": {
+    "sleep_04_botanical_leaf.bmp": {
       "bytes": 1152054,
-      "sha256": "5557f5371031ac943eba784965826c19ba08db19fdd35461ccafc494324b4f73"
+      "sha256": "9d8da7d7beb2a868e1fb21ad6695c62e22a4d3fa2f0170bac0e08573bbb1b8d3"
     },
-    "sleep_05_botanica.bmp": {
+    "sleep_05_guitar_joint.bmp": {
       "bytes": 1152054,
-      "sha256": "048836aebe82d8ab94c96117a6dc8a1bd08aece489c77ab11c2c7e73560ae5da"
+      "sha256": "35c3ec317e17c26cf9679fd174b9184447006b473ea5f6f5c27e5cd20b1b9b44"
     },
-    "sleep_06_botanical_skull.bmp": {
+    "sleep_06_chess_knight.bmp": {
       "bytes": 1152054,
-      "sha256": "4060e69e8146bcea776d1a292639325b26357f8c783b34b470dbc4ca0939a9fa"
+      "sha256": "bd6b86a70a8f30dfed4cbd5cf61a0cc68da19dd0af37ba7e45564f5e09d49414"
     },
-    "sleep_07_incense_brass.bmp": {
+    "sleep_07_cliffside_pine.bmp": {
       "bytes": 1152054,
-      "sha256": "123976cb57b1c5a718e09eea77c71308a87e5e3c6d27eaffc7346ba932c45d8d"
+      "sha256": "e6e9f2f5c8310d1c9a17a317c4162e172e8941f0d7f37660594532339cf621f6"
     },
-    "sleep_08_lowrider_herbarium.bmp": {
+    "sleep_08_books_skull_jar.bmp": {
       "bytes": 1152054,
-      "sha256": "bc00d5aa3a0a9459434a1a8004bf850be21b4e64ab63fecb108fc8813bd667a0"
+      "sha256": "131fd052bfffa622db2d0fb1a15a615c5438377b5134075f4edd0358e8985404"
     },
-    "sleep_09_luna_moth.bmp": {
+    "sleep_09_canyon_campfire.bmp": {
       "bytes": 1152054,
-      "sha256": "bc6fa6b3c1f2b2dbb9e199906431f103cfea5fe49149e5799ccb408abb04aef7"
+      "sha256": "455e2cc9a33959870f586b45d7bed08a2811a1397480ddef1f6c59fd807566cd"
     },
-    "sleep_10_hourglass_flora.bmp": {
+    "sleep_10_sublime_sun.bmp": {
       "bytes": 1152054,
-      "sha256": "069fe83da6879970842cff8fc45ca56d92ba801ec2e6ac8dca9869affdb94716"
+      "sha256": "0e3930531f8f839ab9cb8d7f122f020e956ba1d6c2ee2f8c33a054ff5c3e391d"
     },
     "contact_dark.png": {
-      "bytes": 831334,
-      "sha256": "73cdf3d8199faf26f4b8ed898fab5dead07ee6e83ea5d8ecf01164d908af25f0"
+      "bytes": 1604965,
+      "sha256": "d16710c7d7029cf09d8176377629d6b3db510189ad16d595789f64a82460afb9"
     },
     "contact_light.png": {
-      "bytes": 830052,
-      "sha256": "0ac75df8dcbf4633dfc96ddc878415a8cb82ade0cae07e32369277a9ed29e580"
+      "bytes": 1604200,
+      "sha256": "bdd0ce35111032c79f15907e48e0dce3bad430486561d3200cc7a3d0898557a7"
     }
   },
   "decks": {

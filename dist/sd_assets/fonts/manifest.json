@@ -1,5 +1,5 @@
 {
-  "version": "v10.2",
+  "version": "v10.3",
   "mountPath": "/Fonts",
   "note": "Case-insensitive FAT32 SD font packs loaded on demand by SdCardFontSystem. SHA-256 values populate automatically when running `python tools/sync_x4.py --verify` with D:\\ mounted.",
   "fonts": [

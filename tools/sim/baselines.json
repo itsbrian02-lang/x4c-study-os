@@ -7,85 +7,85 @@
     "darkPct": 14.09,
     "payloadSha256": "d9f34e32b39fac114fa60ad9d968ead794b783a69a25996156e98aeb16d6d6de"
   },
-  "light/sleep_01_pine_squirrel.bmp": {
+  "light/sleep_01_sonoran_diamondback.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 14.99,
-    "payloadSha256": "b816110ef88aa53f610bf1bc648696a98e34bfb5b2c11ec3a90889e5ebd2b586"
+    "darkPct": 31.01,
+    "payloadSha256": "4dde6e4230a60cf612b3ad5da003e2777bdb08379afdaad65b40303cd6161e38"
   },
-  "light/sleep_02_sonoran.bmp": {
+  "light/sleep_02_recycler_rig.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 17.96,
-    "payloadSha256": "ae20e0f9471b4bedea015278948c33a10d1cc549ce11b7f413a65e26863cf8c9"
+    "darkPct": 44.15,
+    "payloadSha256": "240b424dbc694bf1b42ebc1f28667a6a4d158bd513baaa101190e581f4a9115d"
   },
-  "light/sleep_03_smoke_dragon.bmp": {
+  "light/sleep_03_outlaw_firearms.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 15.03,
-    "payloadSha256": "761e91a69b0605f8f032d2c6304d99996f8adf4ae7ae14938ef959ae70ddafec"
+    "darkPct": 31.79,
+    "payloadSha256": "2e0ffd597e94592552910203cc64f1fa13aa3c120836f5d98814294d9c43ebd8"
   },
-  "light/sleep_04_desert_owl.bmp": {
+  "light/sleep_04_botanical_leaf.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 11.1,
-    "payloadSha256": "21698f8a495bd87c3e502040fddab128dd94c9ddf2526093bc7ede58410123e5"
+    "darkPct": 34.09,
+    "payloadSha256": "e881e599db9ba7bf1e116d67551055c31f8b9c40cd623479eba06c389e5f4fa8"
   },
-  "light/sleep_05_botanica.bmp": {
+  "light/sleep_05_guitar_joint.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 9.15,
-    "payloadSha256": "e33e7db88395090af944c4a08a14274b7c5c5748998c3a934c36a0c2c319fded"
+    "darkPct": 36.01,
+    "payloadSha256": "12d8f2355a92f979fdabe0d3fbd260347157ae843462bb23fef976de0fc754f1"
   },
-  "light/sleep_06_botanical_skull.bmp": {
+  "light/sleep_06_chess_knight.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 15.86,
-    "payloadSha256": "62a4270311889083f8e6f07aaee8c0e68a906cf7a73f7cb2d2da1ab5b0139c31"
+    "darkPct": 36.38,
+    "payloadSha256": "79cdfa964db6f4214b2c2a7e18ea40919833f3ade5ef723ce897cac1c7914b8c"
   },
-  "light/sleep_07_incense_brass.bmp": {
+  "light/sleep_07_cliffside_pine.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 11.35,
-    "payloadSha256": "bb4d0342cf898b4d7b0610684de27f72e4f46cd13a80c6d732443697f09adde2"
+    "darkPct": 30.48,
+    "payloadSha256": "82334f932d00621ac9f86748fab7a70857ca087cd8bf4bf47c95309d675ec361"
   },
-  "light/sleep_08_lowrider_herbarium.bmp": {
+  "light/sleep_08_books_skull_jar.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 21.54,
-    "payloadSha256": "f0782c1ecf68b4608e6ad0b4d5084b30a00e0450a208a07e091694640c58686b"
+    "darkPct": 32.7,
+    "payloadSha256": "057bfca57cf8dcb5e3ee7c30ce1b4055382809892a2f061d6182c8a8cfb6a19d"
   },
-  "light/sleep_09_luna_moth.bmp": {
+  "light/sleep_09_canyon_campfire.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 13.23,
-    "payloadSha256": "9f07a843a753949b4d27acb288bbef0dcc21b4da2fdecb5f99e693225eb76b9b"
+    "darkPct": 36.3,
+    "payloadSha256": "a3c6974cb979d28bf56bde40a3ab1789510ccbe032103b8a0ffe493045da4a62"
   },
-  "light/sleep_10_hourglass_flora.bmp": {
+  "light/sleep_10_sublime_sun.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 18.59,
-    "payloadSha256": "c6bb9bdc7a93eb421c2c08f99ebc8ace0c0d9c5d8a1b9dc09b079f1e962351fd"
+    "darkPct": 31.4,
+    "payloadSha256": "4a42fcf85a05a527a9befcca56718b6628fcf9f423460a67b49288b4a7fd12c2"
   },
   "ref_01_macro_formulas.bmp": {
     "width": 800,
@@ -103,84 +103,84 @@
     "darkPct": 20.75,
     "payloadSha256": "145f50ecefb99c250c5604f40063c0efbb700af8e16d60ef2eb9e8e3e6d8a07c"
   },
-  "sleep_01_pine_squirrel.bmp": {
+  "sleep_01_sonoran_diamondback.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 85.01,
-    "payloadSha256": "78fdb021e6561dc6ce2f1b1ab72cb517154afd2a9e4650671616ff18aacc2d75"
+    "darkPct": 68.99,
+    "payloadSha256": "15c25db1f60832debdfa28e2b08eb8013cc95edf5e9e9f997d438cdf4d121e8c"
   },
-  "sleep_02_sonoran.bmp": {
+  "sleep_02_recycler_rig.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 82.04,
-    "payloadSha256": "8be57c758ffd8fc19de410dfe51bc613bd3f602970ed1f725065051697f89a91"
+    "darkPct": 55.85,
+    "payloadSha256": "6bf7282aaec58d3eda10e1aec193c82e57b9476e9b31d2a7d72d273d8f01f0f5"
   },
-  "sleep_03_smoke_dragon.bmp": {
+  "sleep_03_outlaw_firearms.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 84.97,
-    "payloadSha256": "0bbbf8c0050953a92c7cb01bc9c19cd15339e726ee75f7841a561d5c3bee9ba6"
+    "darkPct": 68.21,
+    "payloadSha256": "40db69f8bdfcc2e4404a5e8270d2d721919b5e37a9623f7d4b0ab6197ce15e2b"
   },
-  "sleep_04_desert_owl.bmp": {
+  "sleep_04_botanical_leaf.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 88.9,
-    "payloadSha256": "27c695680315893fec243a94dc7680596d12ed7fbedfad7dd2832b303cd1514b"
+    "darkPct": 65.91,
+    "payloadSha256": "7e1c183a533ab929efcba8d4bba7d3546586bcc75ac73779bf2445779044ed2d"
   },
-  "sleep_05_botanica.bmp": {
+  "sleep_05_guitar_joint.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 90.85,
-    "payloadSha256": "73073cc3c3d18549c0067dbb909c7461df99e3d2ea8f47756c64fe5ac1dfcc2b"
+    "darkPct": 63.99,
+    "payloadSha256": "7f06d70dc791cd2ed236ee4df8614da2c859b773e4cede206246fc4303825813"
   },
-  "sleep_06_botanical_skull.bmp": {
+  "sleep_06_chess_knight.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 80.78,
-    "payloadSha256": "31aa36dcd8d703314b03fb86529d17138ab8443ae73cfe6adf6aec8a67d951d1"
+    "darkPct": 63.62,
+    "payloadSha256": "69d72b33916cdf79564bc930cbded77188c6f7b594db405a6cc572e8dc4791ca"
   },
-  "sleep_07_incense_brass.bmp": {
+  "sleep_07_cliffside_pine.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 88.65,
-    "payloadSha256": "e0e12533f1853c5ea27db71941a5ab8cb5b2797e3c4af9e0b2ac865f9a1c7cc5"
+    "darkPct": 69.52,
+    "payloadSha256": "c7ad6dcb8f3b446d27729883bb328a917433fb9b4ad39f4add5369332118e05b"
   },
-  "sleep_08_lowrider_herbarium.bmp": {
+  "sleep_08_books_skull_jar.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 78.46,
-    "payloadSha256": "dff4eb61ed79e1a5194b8b7c0b81be212117ae784c6d6aeca0b12ee65101ac00"
+    "darkPct": 67.3,
+    "payloadSha256": "7dc5328214551c7164e0a44a9a56ffa2b185e7fb115635d9b5554aeb892324ad"
   },
-  "sleep_09_luna_moth.bmp": {
+  "sleep_09_canyon_campfire.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 86.77,
-    "payloadSha256": "34a04977429f20073acb6d44e4f3b6780d5717bbf63823fa7db1c960f2c5f758"
+    "darkPct": 63.7,
+    "payloadSha256": "6989f86ddeff6df44947e2ec6c66062660d0b1e549f9af02d9d0bc7d447d7274"
   },
-  "sleep_10_hourglass_flora.bmp": {
+  "sleep_10_sublime_sun.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 81.41,
-    "payloadSha256": "d596bcebf441677044b5636d5ff8aed0eab5225c7f7ac20ccf5c57aaccf7880a"
+    "darkPct": 68.6,
+    "payloadSha256": "3410479dd9185c2f6b97e74faf8b2f30e56e7d4ffb58ce754d13892afffeeedb"
   }
 }

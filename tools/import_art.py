@@ -39,16 +39,16 @@ FB_SIZE = PANEL_ROW_BYTES * PANEL_H  # 48,000 bytes
 SRC_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 
 SLOT_META = {
-    1: ("SLEEP_SMOKE_POSTER", "sleep_01_pine_squirrel.bmp", "Pine Squirrel"),
-    2: ("SLEEP_SONORAN", "sleep_02_sonoran.bmp", "Sonoran Nights"),
-    3: ("SLEEP_DESERT_MOON", "sleep_03_smoke_dragon.bmp", "Smoke Dragon"),
-    4: ("SLEEP_MOUNTAIN_CABIN", "sleep_04_desert_owl.bmp", "Desert Owl"),
-    5: ("SLEEP_BOTANICA", "sleep_05_botanica.bmp", "Botanica"),
-    6: ("SLEEP_TOPO_MAP", "sleep_06_botanical_skull.bmp", "Botanical Skull"),
-    7: ("SLEEP_INCENSE_BRASS", "sleep_07_incense_brass.bmp", "Incense & Brass"),
-    8: ("SLEEP_LOWRIDER_HERBARIUM", "sleep_08_lowrider_herbarium.bmp", "Lowrider Herbarium"),
-    9: ("SLEEP_LUNA_MOTH", "sleep_09_luna_moth.bmp", "Luna Moth"),
-    10: ("SLEEP_HOURGLASS_FLORA", "sleep_10_hourglass_flora.bmp", "Hourglass Flora"),
+    1: ("SLEEP_SONORAN_DIAMONDBACK", "sleep_01_sonoran_diamondback.bmp", "Sonoran Diamondback"),
+    2: ("SLEEP_RECYCLER_RIG", "sleep_02_recycler_rig.bmp", "Recycler Rig"),
+    3: ("SLEEP_OUTLAW_FIREARMS", "sleep_03_outlaw_firearms.bmp", "Outlaw Firearms"),
+    4: ("SLEEP_BOTANICAL_LEAF", "sleep_04_botanical_leaf.bmp", "Botanical Leaf"),
+    5: ("SLEEP_GUITAR_JOINT", "sleep_05_guitar_joint.bmp", "Guitar & Joint"),
+    6: ("SLEEP_CHESS_KNIGHT", "sleep_06_chess_knight.bmp", "Chess Knight"),
+    7: ("SLEEP_CLIFFSIDE_PINE", "sleep_07_cliffside_pine.bmp", "Cliffside Pine"),
+    8: ("SLEEP_BOOKS_SKULL_JAR", "sleep_08_books_skull_jar.bmp", "Books, Skull & Jar"),
+    9: ("SLEEP_CANYON_CAMPFIRE", "sleep_09_canyon_campfire.bmp", "Canyon Campfire"),
+    10: ("SLEEP_SUBLIME_SUN", "sleep_10_sublime_sun.bmp", "The Sublime Sun"),
 }
 
 
@@ -188,6 +188,8 @@ def preprocess_plate(
     clahe_blend: float = 0.28,
     etch_strength: float = 0.22,
     pad_margin: int = 24,
+    full_bleed: bool = False,
+    force_dark_src: bool = False,
 ) -> Image.Image:
     """Multi-stage engraving prep: fit to 480x800, CLAHE blend, edge-aware etching, S-curve."""
     with Image.open(img_path) as im:
@@ -199,26 +201,29 @@ def preprocess_plate(
             gray = im.convert("L")
 
     w, h = gray.size
-    already_dark = is_already_dark_bg(gray)
+    already_dark = True if force_dark_src else is_already_dark_bg(gray)
     bg_color = 0 if already_dark else 255
 
-    # Auto-trim empty outer margin on light-background engravings so subjects fill the frame consistently.
-    if not already_dark:
-        inv_for_bbox = ImageOps.invert(gray).point(lambda v: 255 if v > 18 else 0)
-        bbox = inv_for_bbox.getbbox()
-        if bbox:
-            pad_px = max(6, int(min(w, h) * 0.02))
-            gray = gray.crop((max(0, bbox[0] - pad_px), max(0, bbox[1] - pad_px),
-                              min(w, bbox[2] + pad_px), min(h, bbox[3] + pad_px)))
+    if full_bleed:
+        canvas = ImageOps.fit(gray, (PORTRAIT_W, PORTRAIT_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    else:
+        # Auto-trim empty outer margin on light-background engravings so subjects fill the frame consistently.
+        if not already_dark:
+            inv_for_bbox = ImageOps.invert(gray).point(lambda v: 255 if v > 18 else 0)
+            bbox = inv_for_bbox.getbbox()
+            if bbox:
+                pad_px = max(6, int(min(w, h) * 0.02))
+                gray = gray.crop((max(0, bbox[0] - pad_px), max(0, bbox[1] - pad_px),
+                                  min(w, bbox[2] + pad_px), min(h, bbox[3] + pad_px)))
 
-    # Fit cleanly inside frame padding so ornate borders & captions never clip the subject
-    inner_w = PORTRAIT_W - pad_margin * 2
-    inner_h = PORTRAIT_H - pad_margin * 2 - 40  # extra room below for plate caption
-    contained = ImageOps.contain(gray, (inner_w, inner_h), method=Image.Resampling.LANCZOS)
-    canvas = Image.new("L", (PORTRAIT_W, PORTRAIT_H), bg_color)
-    ox = (PORTRAIT_W - contained.size[0]) // 2
-    oy = pad_margin + max(0, (inner_h - contained.size[1]) // 2)
-    canvas.paste(contained, (ox, oy))
+        # Fit cleanly inside frame padding so ornate borders & captions never clip the subject
+        inner_w = PORTRAIT_W - pad_margin * 2
+        inner_h = PORTRAIT_H - pad_margin * 2 - 40  # extra room below for plate caption
+        contained = ImageOps.contain(gray, (inner_w, inner_h), method=Image.Resampling.LANCZOS)
+        canvas = Image.new("L", (PORTRAIT_W, PORTRAIT_H), bg_color)
+        ox = (PORTRAIT_W - contained.size[0]) // 2
+        oy = pad_margin + max(0, (inner_h - contained.size[1]) // 2)
+        canvas.paste(contained, (ox, oy))
 
     # Work in light-paper polarity during CLAHE & edge etching so ink darkening always targets lines
     work = ImageOps.invert(canvas) if already_dark else canvas
@@ -547,59 +552,9 @@ def add_thin_double_frame(bits: bytearray) -> bytearray:
 
 def build_light_plate(slot: int, out_dir: Path, src_dir: Path) -> bytearray:
     """Create a light-mode 480x800 1-bit plate (white paper ground, dark engraving ink)."""
+    del src_dir
     bmp_name = SLOT_META[slot][1]
-    if slot == 6:
-        # Keep Slot 6's natural anatomical polarity (white bone, dark cross-hatching, hollow black eye socket!)
-        # by flipping ONLY the outer background around the skull from black -> white, then drawing dark gilding.
-        from collections import deque
-        with Image.open(src_dir / "slot6.jpg") as im:
-            g = im.convert("L")
-            g = g.resize((PORTRAIT_W, PORTRAIT_H), Image.Resampling.LANCZOS) if g.size != (PORTRAIT_W, PORTRAIT_H) else g
-            px = g.load()
-            W, H = g.size
-            bg = bytearray(W * H)
-            q = deque([(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)])
-            for sx, sy in q:
-                if px[sx, sy] < 32:
-                    bg[sy * W + sx] = 1
-            while q:
-                cx, cy = q.popleft()
-                for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-                    if 0 <= nx < W and 0 <= ny < H and not bg[ny * W + nx] and px[nx, ny] < 32:
-                        bg[ny * W + nx] = 1
-                        q.append((nx, ny))
-            for y in range(H):
-                row = y * W
-                for x in range(W):
-                    if bg[row + x]:
-                        px[x, y] = 255
-            bits = atkinson_dither(g)
-        # Overlay Victorian double border + stepped corners + diamond rules in DARK ink (0)
-        im_out = Image.new("L", (PORTRAIT_W, PORTRAIT_H))
-        im_out.putdata([255 if b else 0 for b in bits])
-        d = ImageDraw.Draw(im_out)
-        W, H = PORTRAIT_W, PORTRAIT_H
-        m1, m2, st = 16, 22, 18
-        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=0, width=1)
-        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=0, width=1)
-        for cx, sx in ((m1, 1), (W - 1 - m1, -1)):
-            for cy, sy in ((m1, 1), (H - 1 - m1, -1)):
-                d.rectangle([min(cx, cx + sx * st), min(cy, cy + sy * st),
-                             max(cx, cx + sx * st), max(cy, cy + sy * st)], outline=0, width=1)
-                d.rectangle([min(cx + sx * 6, cx + sx * (st + 10)), min(cy + sy * 6, cy + sy * (st + 10)),
-                             max(cx + sx * 6, cx + sx * (st + 10)), max(cy + sy * 6, cy + sy * (st + 10))], outline=0, width=1)
-                draw_diamond(d, cx + sx * 12, cy + sy * 12, 3, fill=0, outline=0)
-        for ry in (150, 636):
-            d.line([(72, ry), (W // 2 - 14, ry)], fill=0, width=1)
-            d.line([(W // 2 + 14, ry), (W - 72, ry)], fill=0, width=1)
-            draw_diamond(d, W // 2, ry, 5, fill=255, outline=0)
-            draw_diamond(d, W // 2, ry, 2, fill=0, outline=0)
-            d.rectangle([70, ry - 1, 74, ry + 1], fill=0)
-            d.rectangle([W - 74, ry - 1, W - 70, ry + 1], fill=0)
-        raw = im_out.get_flattened_data() if hasattr(im_out, "get_flattened_data") else im_out.getdata()
-        return bytearray(1 if p >= 128 else 0 for p in raw)
-
-    # Slots 1, 2, 3, 4, 5, 7, 8: invert finalized dark gilded plate -> crisp dark ink on pure #FFFFFF paper!
+    # Invert finalized dark scratchboard plate -> crisp dark engraving ink on pure #FFFFFF paper.
     with Image.open(out_dir / bmp_name) as im:
         g = im.convert("L")
         raw = g.get_flattened_data() if hasattr(g, "get_flattened_data") else g.getdata()
@@ -696,6 +651,8 @@ def main() -> int:
     parser.add_argument("--clahe-blend", type=float, default=0.28, help="CLAHE blend strength (0..1)")
     parser.add_argument("--etch", type=float, default=0.22, help="Edge-aware etching strength")
     parser.add_argument("--stipple-blend", type=float, default=0.20, help="Bayer 4x4 ordered stipple blend into Atkinson")
+    parser.add_argument("--full-bleed", action="store_true", help="Center-crop edge-to-edge to 480x800 (no letterbox padding)")
+    parser.add_argument("--force-dark-src", action="store_true", help="Treat all source plates as dark-ground scratchboards")
     args = parser.parse_args()
 
     slot_list = [int(s.strip()) for s in args.slots.split(",") if s.strip()]
@@ -741,6 +698,8 @@ def main() -> int:
             clahe_blend=args.clahe_blend,
             etch_strength=args.etch,
             pad_margin=24 if slot in (7, 8, 9, 10) else 18,
+            full_bleed=args.full_bleed,
+            force_dark_src=args.force_dark_src,
         )
         bits = atkinson_dither(gray, stipple_blend=args.stipple_blend)
         if args.gild:
