@@ -71,20 +71,20 @@
     "darkPct": 80.78,
     "payloadSha256": "31aa36dcd8d703314b03fb86529d17138ab8443ae73cfe6adf6aec8a67d951d1"
   },
-  "sleep_07_incense_brass.bmp": {
+  "sleep_07_ammonitida.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 98.0,
-    "payloadSha256": "eb2d1c4c06b3c4ccbaeae2d6c8aff6427f88dcaa77a109d3374f66f40fa083a2"
+    "darkPct": 54.65,
+    "payloadSha256": "217c6eb617b14045b6d4ea38b2ae5bc7ca330122c822e29a3d9e9917009180ae"
   },
-  "sleep_08_lowrider_herbarium.bmp": {
+  "sleep_08_staghorn_ferns.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 96.09,
-    "payloadSha256": "e6b184bd3278bcc841fc7c04d0d7569ed25655fb368af8af5a5d235337053112"
+    "darkPct": 76.51,
+    "payloadSha256": "41340bdcec18c098fe6d5bdee805e8327c8f6837905be250129965274ee53527"
   }
 }

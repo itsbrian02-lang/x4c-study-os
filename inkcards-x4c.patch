@@ -2477,8 +2477,8 @@ index 0000000..0000001
 +    "Desert Owl",
 +    "Botanica",
 +    "Botanical Skull",
-+    "Incense & Brass",
-+    "Lowrider Herbarium",
++    "Ammonitida",
++    "Staghorn Ferns",
 +};
 +
 +static constexpr bool kSleepArtPortrait[kSleepArtCount] = {
@@ -3047,7 +3047,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,366 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -3271,18 +3271,12 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Restrained 1-bit checkerboard-engraved botanical leaf watermark (pure float vector math — zero Flash bloat).
-+// Uses delicate 1px/2px spaced dots so the 7-leaflet silhouette stays understated behind crisp tile halos.
++// Crisp 1-bit stippled botanical leaf watermark (pure float vector math — zero Flash bitmap bloat).
++// Uses punchy 2x2 / 3x3 clustered dots along the 7-leaflet silhouette, herringbone ribs, and stem
++// so the leaf shape reads clearly in peripheral vision on Night Ink behind tight tile halos.
 +inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink) {
 +  if (radius < 24) return;
-+  auto stippleDot = [&](int px, int py, int sz) {
-+    if (sz <= 1) {
-+      if (((px + py) & 1) == 0) r.drawPixel(px, py, ink);
-+    } else {
-+      r.drawPixel(px, py, ink);
-+      r.drawPixel(px + 1, py + 1, ink);
-+    }
-+  };
++  auto stippleDot = [&](int px, int py, int sz) { r.fillRect(px - (sz / 2), py - (sz / 2), sz, sz, ink); };
 +  auto stippleLine = [&](int x0, int y0, int x1, int y1, int stride, int dotSz) {
 +    const int dx = std::abs(x1 - x0);
 +    const int dy = std::abs(y1 - y0);
@@ -3315,10 +3309,10 @@ index 0000000..0000001
 +    const float ny = ca;
 +    const float len = radF * kLengths[l];
 +    const float maxW = radF * kWidths[l];
-+    // Central spine vein: subtle 2px diagonal engraving dot every 6px
++    // Central spine vein: crisp 3x3 clustered engraving dots
 +    stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len), 6, 2);
-+    // Left & right serrated edges (fine 1px checkerboard every 3px) + whisper-light herringbone ticks
++                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len), 5, 3);
++    // Left & right serrated edges (2x2 clusters) + herringbone fill ribs (2x2 sparse)
 +    int prevLX = static_cast<int>(baseX);
 +    int prevLY = static_cast<int>(baseY);
 +    int prevRX = prevLX;
@@ -3335,11 +3329,11 @@ index 0000000..0000001
 +      const int ly = static_cast<int>(sy + ny * hw);
 +      const int rx = static_cast<int>(sx - nx * hw);
 +      const int ry = static_cast<int>(sy - ny * hw);
-+      stippleLine(prevLX, prevLY, lx, ly, 3, 1);
-+      stippleLine(prevRX, prevRY, rx, ry, 3, 1);
-+      if (s % 3 == 0 && hw > 4.0f) {
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, 8, 1);
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, 8, 1);
++      stippleLine(prevLX, prevLY, lx, ly, 4, 2);
++      stippleLine(prevRX, prevRY, rx, ry, 4, 2);
++      if (s % 2 == 0 && hw > 3.0f) {
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, 7, 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, 7, 2);
 +      }
 +      prevLX = lx;
 +      prevLY = ly;
@@ -3347,10 +3341,10 @@ index 0000000..0000001
 +      prevRY = ry;
 +    }
 +  }
-+  // Delicate stem curving slightly downward (2px diagonal stipple)
++  // Central stem curving slightly downward (3x3 clustered dots)
 +  const int stemLen = radius / 3;
 +  stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen, 6, 2);
++              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen, 5, 3);
 +}
 +
 +// Compact side-by-side 7-day sparkline pulse box for Study + Reading stats.
@@ -7069,17 +7063,17 @@ index 2d8d7d5..926b4a2
 +    }
 +    // Top-left micro-index number (01..07)
 +    char idxStr[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0'};
-+    if (!sel) renderer.fillRect(tx + 6, ty + 4, 30, renderer.getLineHeight(SMALL_FONT_ID) + 6, p.bg);
++    if (!sel) renderer.fillRect(tx + 8, ty + 6, 22, renderer.getLineHeight(SMALL_FONT_ID) + 2, p.bg);
 +    renderer.drawText(SMALL_FONT_ID, tx + 10, ty + 8, idxStr, fg, sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 +    // Centered crisp 28x28 vector glyph + bold uppercase label (wider bg clearance halo on inactive tiles)
 +    const int icx = tx + tileW / 2;
 +    const int icy = ty + tileH / 2 - 10;
-+    if (!sel) renderer.fillRect(icx - 24, icy - 21, 48, 42, p.bg);
++    if (!sel) renderer.fillRect(icx - 16, icy - 15, 32, 30, p.bg);
 +    drawHomeVectorIcon(renderer, tiles[i].iconKind, icx, icy, fg);
 +    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
 +    const int lx = tx + (tileW - lw) / 2;
 +    const int ly = ty + tileH - renderer.getLineHeight(UI_10_FONT_ID) - 10;
-+    if (!sel) renderer.fillRect(lx - 10, ly - 4, lw + 20, renderer.getLineHeight(UI_10_FONT_ID) + 8, p.bg);
++    if (!sel) renderer.fillRect(lx - 3, ly - 1, lw + 6, renderer.getLineHeight(UI_10_FONT_ID) + 2, p.bg);
 +    renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
    }
  
