@@ -3535,280 +3535,6 @@ index 83a9f4c..e27f34a
   private:
    void renderDefaultSleepScreen() const;
    void renderCustomSleepScreen() const;
-diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
-index 3ca7e52..99df5e7
---- a/src/activities/reader/ReaderActivity.cpp
-+++ b/src/activities/reader/ReaderActivity.cpp
-@@ -2,7 +2,12 @@
- 
- #include <FontCacheManager.h>
- #include <FsHelpers.h>
-+#include <GfxRenderer.h>
-+#include <HalDisplay.h>
-+#include <HalClock.h>
- #include <HalStorage.h>
-+#include <ReadingStats.h>
-+#include <TimeUtil.h>
- #include <KOReaderCredentialStore.h>
- #include <KOReaderDocumentId.h>
- #include <Memory.h>
-@@ -19,6 +24,8 @@
- #include "SdCardFontSystem.h"
- #include "XtcReaderActivity.h"
- #include "activities/RenderLock.h"
-+#include "activities/X4cTheme.h"
-+#include "fontIds.h"
- #include "sync/ReadingSessionLog.h"
- #include "util/PluginEvents.h"
- 
-@@ -51,8 +58,158 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
- 
- void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
- 
-+namespace {
-+constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
-+constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
-+constexpr char kReadingStatsTmp[] = "/inkcards/state/reading_stats.rev.tmp";
-+constexpr char kHighlightsPath[] = "/sync/highlights.md";
-+constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
-+
-+uint32_t s_readStartMs = 0u;
-+uint32_t s_readSessionPages = 0u;
-+int32_t s_readStartBp = -1;
-+bool s_focusMode = false;
-+uint32_t s_hlBannerUntilMs = 0u;
-+
-+void appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
-+  Storage.mkdir("/sync");
-+  std::string existing;
-+  HalFile rf;
-+  if (Storage.exists(kHighlightsPath) && Storage.openFileForRead("HL", kHighlightsPath, rf) && rf) {
-+    const size_t sz = rf.size();
-+    if (sz > 0u && sz <= 32768u) {
-+      existing.resize(sz);
-+      const int got = rf.read(existing.data(), sz);
-+      if (got > 0) existing.resize(static_cast<size_t>(got));
-+      else existing.clear();
-+    }
-+  }
-+  rf = HalFile{};
-+  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
-+  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
-+  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
-+                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
-+  existing += entry;
-+  HalFile wf;
-+  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
-+    wf = HalFile{};
-+    return;
-+  }
-+  const size_t wrote = wf.write(existing.data(), existing.size());
-+  wf = HalFile{};
-+  if (wrote != existing.size()) {
-+    Storage.remove(kHighlightsTmp);
-+    return;
-+  }
-+  Storage.replaceFile(kHighlightsTmp, kHighlightsPath);
-+  s_hlBannerUntilMs = millis() + 2500u;
-+}
-+
-+class ReaderStatsWriter final : public inkcards::ByteWriter {
-+ public:
-+  HalFile file;
-+  bool ok = true;
-+  size_t write(const void* src, size_t n) override {
-+    if (!file) {
-+      ok = false;
-+      return 0u;
-+    }
-+    const size_t done = file.write(src, n);
-+    ok = ok && (done == n);
-+    return done;
-+  }
-+};
-+
-+class ReaderStatsReader final : public inkcards::ByteReader {
-+ public:
-+  HalFile file;
-+  bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
-+  uint32_t position() const override { return file ? file.position() : 0u; }
-+  uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
-+  size_t read(void* dst, size_t n) override {
-+    if (!file) return 0u;
-+    const int got = file.read(dst, n);
-+    return got > 0 ? static_cast<size_t>(got) : 0u;
-+  }
-+};
-+
-+uint32_t readerTodayDay() {
-+  struct tm local = {};
-+  if (!halClock.localTime(local) || local.tm_year < 120) return 1u;
-+  int64_t y = local.tm_year + 1900;
-+  const unsigned m = static_cast<unsigned>(local.tm_mon + 1);
-+  const unsigned d = static_cast<unsigned>(local.tm_mday);
-+  y -= (m <= 2);
-+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
-+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
-+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-+  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
-+  return days > 0 ? inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0) : 1u;
-+}
-+
-+uint32_t flushReadingStats(const char* title, uint8_t pct) {
-+  const uint32_t pages = s_readSessionPages;
-+  const uint32_t elapsedMs = s_readStartMs > 0u ? (millis() - s_readStartMs) : 0u;
-+  const uint32_t seconds = elapsedMs / 1000u;
-+  s_readSessionPages = 0u;
-+  s_readStartMs = 0u;
-+  if (pages == 0u && seconds < 15u) return 0u;
-+
-+  Storage.mkdir("/inkcards");
-+  Storage.mkdir("/inkcards/state");
-+
-+  inkcards::ReadingStats st;
-+  ReaderStatsReader pr;
-+  ReaderStatsReader bk;
-+  const bool hasPr = Storage.exists(kReadingStatsPath) && Storage.openFileForRead("RDST", kReadingStatsPath, pr.file) && pr.file;
-+  const bool hasBk = Storage.exists(kReadingStatsBak) && Storage.openFileForRead("RDST", kReadingStatsBak, bk.file) && bk.file;
-+  if (hasPr || hasBk) {
-+    bool usedBk = false;
-+    if (hasPr) {
-+      (void)inkcards::ReadingStats::loadWithBackup(pr, hasBk ? &bk : nullptr, st, usedBk);
-+    } else if (hasBk) {
-+      (void)st.load(bk);
-+    }
-+  }
-+  pr.file = HalFile{};
-+  bk.file = HalFile{};
-+
-+  const bool finished = pct >= 99u;
-+  st.recordSessionSeconds(readerTodayDay(), pages, seconds, title, pct, finished);
-+
-+  ReaderStatsWriter wr;
-+  if (!Storage.openFileForWrite("RDST", kReadingStatsTmp, wr.file) || !wr.file) {
-+    wr.file = HalFile{};
-+    return st.streakDays;
-+  }
-+  const bool saved = st.save(wr) && wr.ok;
-+  wr.file = HalFile{};
-+  if (!saved) {
-+    Storage.remove(kReadingStatsTmp);
-+    return st.streakDays;
-+  }
-+  ReaderStatsReader vf;
-+  const bool ok = Storage.openFileForRead("RDST", kReadingStatsTmp, vf.file) && vf.file &&
-+                  inkcards::ReadingStats::verifyCrc(vf);
-+  vf.file = HalFile{};
-+  if (!ok) {
-+    Storage.remove(kReadingStatsTmp);
-+    return st.streakDays;
-+  }
-+  if (Storage.exists(kReadingStatsPath)) {
-+    Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
-+  }
-+  if (!Storage.replaceFile(kReadingStatsTmp, kReadingStatsPath)) {
-+    Storage.remove(kReadingStatsTmp);
-+  }
-+  return st.streakDays;
-+}
-+}  // namespace
-+
- void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
-   RenderLock lock(*this);
-+  if (forward && succeeded) ++s_readSessionPages;
-   readerSession.noteTurn(forward, succeeded);
- }
- 
-@@ -85,6 +242,9 @@ void ReaderActivity::onEnter() {
-     if (!handleLoadFailure()) finish();
-     return;
-   }
-+  s_readStartMs = millis();
-+  s_readSessionPages = 0u;
-+  s_readStartBp = -1;
- 
-   requestUpdate();
- }
-@@ -115,6 +275,14 @@ void ReaderActivity::onExit() {
-   // Flush BEFORE the ReaderExit event: the session's final progress must be
-   // durable before a subscriber can act on the exit notification.
-   flushReaderSession();
-+  const ScreenshotInfo rsInfo = getScreenshotInfo();
-+  const uint32_t rsPages = s_readSessionPages;
-+  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
-+  const uint32_t rsStreak = flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)));
-+  if (rsPages > 0u) {
-+    LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
-+            rsInfo.progressPercent, (unsigned)rsStreak);
-+  }
- 
-   if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
-     const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +302,11 @@ void ReaderActivity::onExit() {
-   endOfBookOptionsReady.store(false, std::memory_order_release);
- }
- 
--void ReaderActivity::prepareForSleep() { flushReaderSession(); }
-+void ReaderActivity::prepareForSleep() {
-+  flushReaderSession();
-+  const ScreenshotInfo rsInfo = getScreenshotInfo();
-+  (void)flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)));
-+}
- 
- void ReaderActivity::flushReaderSession() {
-   if (!readerSession.isEmitWorthy()) {
-@@ -313,6 +485,20 @@ void ReaderActivity::loop() {
-   if (!prevTriggered && !nextTriggered) return;
-   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
- 
-+  // Long-press Left saves a quick Markdown bookmark/highlight to /sync/highlights.md (zero writes on normal turns).
-+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) {
-+    const ScreenshotInfo hi = getScreenshotInfo();
-+    const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
-+    appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
-+    requestUpdate();
-+    return;
-+  }
-+  // Long-press Confirm toggles Focus Mode (hides corner time/pace HUD cleanly).
-+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
-+    s_focusMode = !s_focusMode;
-+    requestUpdate();
-+    return;
-+  }
-   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
-   const bool skip =
-       !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
-@@ -348,6 +534,29 @@ void ReaderActivity::render(RenderLock&&) {
-   }
- 
-   renderBook();
-+  const int curBpRaw = getProgressBasisPoints();
-+  if (s_readStartBp < 0 && curBpRaw >= 0) s_readStartBp = curBpRaw;
-+  if (!s_focusMode && s_readStartMs > 0u) {
-+    const uint32_t elapsedSec = (millis() - s_readStartMs) / 1000u;
-+    const uint32_t elapsedMins = elapsedSec / 60u;
-+    const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
-+    std::string pill = (s_hlBannerUntilMs > millis()) ? "SAVED" : (dur.empty() ? "0m" : dur);
-+    // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
-+    if (s_readSessionPages >= 3u && elapsedSec >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
-+      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
-+      const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
-+      const uint32_t estMin = static_cast<uint32_t>(
-+          (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
-+          (static_cast<uint64_t>(deltaBp) * 60u));
-+      const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
-+      if (!estDur.empty()) pill += " | ~" + estDur;
-+    }
-+    const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
-+    const int px = renderer.getScreenWidth() - pw - 8;
-+    // Compact live session time + pace pill (in-RAM timer only; zero SD I/O on page turns).
-+    x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 6, pill.c_str(), true, false, 6, 1);
-+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-+  }
-   bool fromChip = false;
-   const int64_t epoch = readingSessionLog::clockNow(&fromChip);
-   readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
 diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
 new file mode 100644
 index 0000000..0000001
@@ -7837,3 +7563,293 @@ index 7d974c2..5a829f7
    renderer.displayBuffer(kSleepClean);
  }
  
+diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
+index 3ca7e52..992818d
+--- a/src/activities/reader/ReaderActivity.cpp
++++ b/src/activities/reader/ReaderActivity.cpp
+@@ -2,7 +2,12 @@
+ 
+ #include <FontCacheManager.h>
+ #include <FsHelpers.h>
++#include <GfxRenderer.h>
++#include <HalDisplay.h>
++#include <HalClock.h>
+ #include <HalStorage.h>
++#include <ReadingStats.h>
++#include <TimeUtil.h>
+ #include <KOReaderCredentialStore.h>
+ #include <KOReaderDocumentId.h>
+ #include <Memory.h>
+@@ -19,6 +24,8 @@
+ #include "SdCardFontSystem.h"
+ #include "XtcReaderActivity.h"
+ #include "activities/RenderLock.h"
++#include "activities/X4cTheme.h"
++#include "fontIds.h"
+ #include "sync/ReadingSessionLog.h"
+ #include "util/PluginEvents.h"
+ 
+@@ -51,8 +58,174 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+ 
+ void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
+ 
++namespace {
++constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
++constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
++constexpr char kReadingStatsTmp[] = "/inkcards/state/reading_stats.rev.tmp";
++constexpr char kHighlightsPath[] = "/sync/highlights.md";
++constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
++
++uint32_t s_readStartMs = 0u;
++uint32_t s_readSessionPages = 0u;
++int32_t s_readStartBp = -1;
++bool s_focusMode = false;
++uint32_t s_hlBannerUntilMs = 0u;
++
++bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
++  Storage.mkdir("/sync");
++  std::string existing;
++  if (Storage.exists(kHighlightsPath)) {
++    HalFile rf;
++    if (!Storage.openFileForRead("HL", kHighlightsPath, rf) || !rf) {
++      rf = HalFile{};
++      return false;
++    }
++    const size_t sz = rf.size();
++    if (sz > 32768u) {
++      rf = HalFile{};
++      LOG_ERR("HL", "highlights.md exceeds 32KB cap (%u B); skipping write", static_cast<unsigned>(sz));
++      return false;
++    }
++    if (sz > 0u) {
++      existing.resize(sz);
++      const int got = rf.read(existing.data(), sz);
++      if (got != static_cast<int>(sz)) {
++        rf = HalFile{};
++        LOG_ERR("HL", "highlights.md short read (%d/%u); skipping write", got, static_cast<unsigned>(sz));
++        return false;
++      }
++    }
++    rf = HalFile{};
++  }
++  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
++  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
++  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
++                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
++  existing += entry;
++  HalFile wf;
++  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
++    wf = HalFile{};
++    return false;
++  }
++  const size_t wrote = wf.write(existing.data(), existing.size());
++  wf = HalFile{};
++  if (wrote != existing.size()) {
++    Storage.remove(kHighlightsTmp);
++    return false;
++  }
++  if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
++    Storage.remove(kHighlightsTmp);
++    return false;
++  }
++  s_hlBannerUntilMs = millis() + 2500u;
++  return true;
++}
++
++class ReaderStatsWriter final : public inkcards::ByteWriter {
++ public:
++  HalFile file;
++  bool ok = true;
++  size_t write(const void* src, size_t n) override {
++    if (!file) {
++      ok = false;
++      return 0u;
++    }
++    const size_t done = file.write(src, n);
++    ok = ok && (done == n);
++    return done;
++  }
++};
++
++class ReaderStatsReader final : public inkcards::ByteReader {
++ public:
++  HalFile file;
++  bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
++  uint32_t position() const override { return file ? file.position() : 0u; }
++  uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
++  size_t read(void* dst, size_t n) override {
++    if (!file) return 0u;
++    const int got = file.read(dst, n);
++    return got > 0 ? static_cast<size_t>(got) : 0u;
++  }
++};
++
++uint32_t readerTodayDay() {
++  struct tm local = {};
++  if (!halClock.localTime(local) || local.tm_year < 120) return 1u;
++  int64_t y = local.tm_year + 1900;
++  const unsigned m = static_cast<unsigned>(local.tm_mon + 1);
++  const unsigned d = static_cast<unsigned>(local.tm_mday);
++  y -= (m <= 2);
++  const int64_t era = (y >= 0 ? y : y - 399) / 400;
++  const unsigned yoe = static_cast<unsigned>(y - era * 400);
++  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
++  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
++  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
++  return days > 0 ? inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0) : 1u;
++}
++
++uint32_t flushReadingStats(const char* title, uint8_t pct) {
++  const uint32_t pages = s_readSessionPages;
++  const uint32_t elapsedMs = s_readStartMs > 0u ? (millis() - s_readStartMs) : 0u;
++  const uint32_t seconds = elapsedMs / 1000u;
++  s_readSessionPages = 0u;
++  s_readStartMs = 0u;
++  if (pages == 0u && seconds < 15u) return 0u;
++
++  Storage.mkdir("/inkcards");
++  Storage.mkdir("/inkcards/state");
++
++  inkcards::ReadingStats st;
++  ReaderStatsReader pr;
++  ReaderStatsReader bk;
++  const bool hasPr = Storage.exists(kReadingStatsPath) && Storage.openFileForRead("RDST", kReadingStatsPath, pr.file) && pr.file;
++  const bool hasBk = Storage.exists(kReadingStatsBak) && Storage.openFileForRead("RDST", kReadingStatsBak, bk.file) && bk.file;
++  if (hasPr || hasBk) {
++    bool usedBk = false;
++    if (hasPr) {
++      (void)inkcards::ReadingStats::loadWithBackup(pr, hasBk ? &bk : nullptr, st, usedBk);
++    } else if (hasBk) {
++      (void)st.load(bk);
++    }
++  }
++  pr.file = HalFile{};
++  bk.file = HalFile{};
++
++  const bool finished = pct >= 99u;
++  st.recordSessionSeconds(readerTodayDay(), pages, seconds, title, pct, finished);
++
++  ReaderStatsWriter wr;
++  if (!Storage.openFileForWrite("RDST", kReadingStatsTmp, wr.file) || !wr.file) {
++    wr.file = HalFile{};
++    return st.streakDays;
++  }
++  const bool saved = st.save(wr) && wr.ok;
++  wr.file = HalFile{};
++  if (!saved) {
++    Storage.remove(kReadingStatsTmp);
++    return st.streakDays;
++  }
++  ReaderStatsReader vf;
++  const bool ok = Storage.openFileForRead("RDST", kReadingStatsTmp, vf.file) && vf.file &&
++                  inkcards::ReadingStats::verifyCrc(vf);
++  vf.file = HalFile{};
++  if (!ok) {
++    Storage.remove(kReadingStatsTmp);
++    return st.streakDays;
++  }
++  if (Storage.exists(kReadingStatsPath)) {
++    Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
++  }
++  if (!Storage.replaceFile(kReadingStatsTmp, kReadingStatsPath)) {
++    Storage.remove(kReadingStatsTmp);
++  }
++  return st.streakDays;
++}
++}  // namespace
++
+ void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
+   RenderLock lock(*this);
++  if (forward && succeeded) ++s_readSessionPages;
+   readerSession.noteTurn(forward, succeeded);
+ }
+ 
+@@ -85,6 +258,9 @@ void ReaderActivity::onEnter() {
+     if (!handleLoadFailure()) finish();
+     return;
+   }
++  s_readStartMs = millis();
++  s_readSessionPages = 0u;
++  s_readStartBp = -1;
+ 
+   requestUpdate();
+ }
+@@ -115,6 +291,14 @@ void ReaderActivity::onExit() {
+   // Flush BEFORE the ReaderExit event: the session's final progress must be
+   // durable before a subscriber can act on the exit notification.
+   flushReaderSession();
++  const ScreenshotInfo rsInfo = getScreenshotInfo();
++  const uint32_t rsPages = s_readSessionPages;
++  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
++  const uint32_t rsStreak = flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)));
++  if (rsPages > 0u) {
++    LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
++            rsInfo.progressPercent, (unsigned)rsStreak);
++  }
+ 
+   if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
+     const ScreenshotInfo info = getScreenshotInfo();
+@@ -134,7 +318,11 @@ void ReaderActivity::onExit() {
+   endOfBookOptionsReady.store(false, std::memory_order_release);
+ }
+ 
+-void ReaderActivity::prepareForSleep() { flushReaderSession(); }
++void ReaderActivity::prepareForSleep() {
++  flushReaderSession();
++  const ScreenshotInfo rsInfo = getScreenshotInfo();
++  (void)flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)));
++}
+ 
+ void ReaderActivity::flushReaderSession() {
+   if (!readerSession.isEmitWorthy()) {
+@@ -313,6 +501,20 @@ void ReaderActivity::loop() {
+   if (!prevTriggered && !nextTriggered) return;
+   if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
+ 
++  // Long-press Left saves a quick Markdown bookmark/highlight to /sync/highlights.md (zero writes on normal turns).
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) {
++    const ScreenshotInfo hi = getScreenshotInfo();
++    const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
++    (void)appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
++    requestUpdate();
++    return;
++  }
++  // Long-press Confirm toggles Focus Mode (hides corner time/pace HUD cleanly).
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
++    s_focusMode = !s_focusMode;
++    requestUpdate();
++    return;
++  }
+   const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
+   const bool skip =
+       !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
+@@ -348,6 +550,29 @@ void ReaderActivity::render(RenderLock&&) {
+   }
+ 
+   renderBook();
++  const int curBpRaw = getProgressBasisPoints();
++  if (s_readStartBp < 0 && curBpRaw >= 0) s_readStartBp = curBpRaw;
++  if (!s_focusMode && s_readStartMs > 0u) {
++    const uint32_t elapsedSec = (millis() - s_readStartMs) / 1000u;
++    const uint32_t elapsedMins = elapsedSec / 60u;
++    const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
++    std::string pill = (s_hlBannerUntilMs > millis()) ? "SAVED" : (dur.empty() ? "0m" : dur);
++    // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
++    if (s_readSessionPages >= 3u && elapsedSec >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
++      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
++      const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
++      const uint32_t estMin = static_cast<uint32_t>(
++          (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
++          (static_cast<uint64_t>(deltaBp) * 60u));
++      const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
++      if (!estDur.empty()) pill += " | ~" + estDur;
++    }
++    const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
++    const int px = renderer.getScreenWidth() - pw - 8;
++    // Compact live session time + pace pill (in-RAM timer only; zero SD I/O on page turns).
++    x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 6, pill.c_str(), true, false, 6, 1);
++    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++  }
+   bool fromChip = false;
+   const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+   readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
