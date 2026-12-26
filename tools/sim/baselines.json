@@ -23,13 +23,13 @@
     "darkPct": 20.75,
     "payloadSha256": "145f50ecefb99c250c5604f40063c0efbb700af8e16d60ef2eb9e8e3e6d8a07c"
   },
-  "sleep_01_smoke_poster.bmp": {
+  "sleep_01_pine_squirrel.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 17.37,
-    "payloadSha256": "f6b775f9c63f0a40f39ee261b918ef9e258ae7c86e4902e54840af791d2fd397"
+    "darkPct": 14.38,
+    "payloadSha256": "1e8da858148225f9276498d86f437fab39dd531aa0c3b98dc65664cd6b2abe97"
   },
   "sleep_02_sonoran.bmp": {
     "width": 800,
@@ -39,21 +39,21 @@
     "darkPct": 49.3,
     "payloadSha256": "1ff5c7b640cdf2001328567f9caf769611e5943c3caba6150713a8a5603dcf84"
   },
-  "sleep_03_desert_moon.bmp": {
+  "sleep_03_smoke_dragon.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 48.85,
-    "payloadSha256": "1569b2e2d0178f03495912e981868238d1e197607d60bced69685ac9f027a547"
+    "darkPct": 14.27,
+    "payloadSha256": "a39f2dc5644fa6af8f765e52fdef4051220e88c1d5be0b97e90d8ea307cee647"
   },
-  "sleep_04_mountain_cabin.bmp": {
+  "sleep_04_desert_owl.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 39.29,
-    "payloadSha256": "033c29c9b6a8b95ab4c58c906437ddd081dcac06d75ade41ce9363f97a62945b"
+    "darkPct": 10.29,
+    "payloadSha256": "8ed624f8348e4159169b66684733f8160408913c0076a65c4fff4844046c9d43"
   },
   "sleep_05_botanica.bmp": {
     "width": 800,
@@ -63,12 +63,12 @@
     "darkPct": 11.14,
     "payloadSha256": "4e8000665cd9ffcf772b5a608599d6ebaa413a2b50bc805e6c75745e02ca8df1"
   },
-  "sleep_06_topo_map.bmp": {
+  "sleep_06_botanical_skull.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 16.15,
-    "payloadSha256": "df445fe7817af948063c1affd377bc4ef048bbb447cccaf0e9210f040a035e37"
+    "darkPct": 20.36,
+    "payloadSha256": "5b37f7c2217c3c0d1cece7dc82ec1ebb2c90a4064faf75adf2a7a69fa6a148b4"
   }
 }
