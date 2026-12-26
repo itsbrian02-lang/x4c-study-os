@@ -4044,7 +4044,7 @@ index 0000000..0000001
 +  if (s_openReadingStatsNext) {
 +    s_openReadingStatsNext = false;
 +    statsShowReading = true;
-+    refreshGlobalStats();
++    computeGlobalStats();
 +    show(Screen::Stats);
 +  } else {
 +    show(Screen::Decks);
