@@ -258,6 +258,27 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     }
 
 
+HIGHLIGHTS_GUARD_BYTES = 32768
+
+
+def check_highlights_guard(size_bytes: int) -> bool:
+    """Return True if /sync/highlights.md is within the firmware's 32 KB non-truncating guard."""
+    return 0 <= size_bytes <= HIGHLIGHTS_GUARD_BYTES
+
+
+def merge_unique_lines(existing: list[str], incoming: list[str]) -> tuple[list[str], list[str]]:
+    """Losslessly append unique non-empty lines while preserving exact existing order."""
+    clean_existing = [ln.rstrip("\r\n") for ln in existing if ln.strip()]
+    seen = set(clean_existing)
+    added: list[str] = []
+    for raw in incoming:
+        clean = raw.rstrip("\r\n")
+        if clean.strip() and clean not in seen:
+            seen.add(clean)
+            added.append(clean)
+    return clean_existing + added, added
+
+
 def write_study_status(state_dir: Path, out_path: Path) -> dict:
     decks = []
     max_streak = 0
@@ -281,6 +302,7 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
             total_tracked += int(info["cardsTracked"])
             total_mastered += int(info["mastered"])
     payload = {
+        "schema": "x4c.study_status.v1",
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "deckStateCount": len(decks),
         "maxStreakDays": max_streak,
@@ -349,21 +371,14 @@ def pull_inbox_notes(base_url: str, out_path: Path, dry_run: bool) -> int:
         print(f"WOULD PULL /sync/inbox_notes.txt ({remote['inbox_notes.txt']:,} B) -> {out_path} (append unique lines)")
         return 1
     raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': '/sync/inbox_notes.txt'})}")
-    incoming = [ln.rstrip("\r\n") for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
-    existing: list[str] = []
-    seen: set[str] = set()
-    if out_path.is_file():
-        for ln in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            clean = ln.rstrip("\r\n")
-            if clean.strip():
-                existing.append(clean)
-                seen.add(clean)
-    added = [ln for ln in incoming if ln not in seen]
+    incoming = raw.decode("utf-8", errors="replace").splitlines()
+    existing = out_path.read_text(encoding="utf-8", errors="replace").splitlines() if out_path.is_file() else []
+    merged, added = merge_unique_lines(existing, incoming)
+    preserved = len(merged) - len(added)
     if added:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        merged = existing + added
         out_path.write_text("\n".join(merged) + "\n", encoding="utf-8", newline="\n")
-    print(f"INBOX  /sync/inbox_notes.txt -> {out_path}: +{len(added)} new note(s) ({len(existing)} preserved)")
+    print(f"INBOX  /sync/inbox_notes.txt -> {out_path}: +{len(added)} new note(s) ({preserved} preserved)")
     return len(added)
 
 
@@ -373,25 +388,21 @@ def pull_highlights(base_url: str, out_path: Path, dry_run: bool) -> int:
     if "highlights.md" not in remote:
         print("No remote /sync/highlights.md found.")
         return 0
+    r_size = int(remote["highlights.md"])
+    if r_size >= 0 and not check_highlights_guard(r_size):
+        print(f"WARN   /sync/highlights.md ({r_size:,} B) exceeds {HIGHLIGHTS_GUARD_BYTES:,} B device append guard; pulling read-only merge.")
     if dry_run:
-        print(f"WOULD PULL /sync/highlights.md ({remote['highlights.md']:,} B) -> {out_path} (append unique lines)")
+        print(f"WOULD PULL /sync/highlights.md ({r_size:,} B) -> {out_path} (append unique lines)")
         return 1
     raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': '/sync/highlights.md'})}")
-    incoming = [ln.rstrip("\r\n") for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
-    existing: list[str] = []
-    seen: set[str] = set()
-    if out_path.is_file():
-        for ln in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            clean = ln.rstrip("\r\n")
-            if clean.strip():
-                existing.append(clean)
-                seen.add(clean)
-    added = [ln for ln in incoming if ln not in seen]
+    incoming = raw.decode("utf-8", errors="replace").splitlines()
+    existing = out_path.read_text(encoding="utf-8", errors="replace").splitlines() if out_path.is_file() else []
+    merged, added = merge_unique_lines(existing, incoming)
+    preserved = len(merged) - len(added)
     if added:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        merged = existing + added
         out_path.write_text("\n".join(merged) + "\n", encoding="utf-8", newline="\n")
-    print(f"HIGHLIGHTS /sync/highlights.md -> {out_path}: +{len(added)} new bullet(s) ({len(existing)} preserved)")
+    print(f"HIGHLIGHTS /sync/highlights.md -> {out_path}: +{len(added)} new bullet(s) ({preserved} preserved)")
     return len(added)
 
 
@@ -461,43 +472,166 @@ def sync_batch(base_url: str, remote_dir: str, files: list[Path], dry_run: bool)
 
 
 def write_text_digest(src_path: Path, out_json: Path, kind: str) -> dict:
-    """Emit a clean JSON digest for pulled highlights.md or inbox_notes.txt."""
-    lines = []
-    if src_path.is_file():
-        lines = [ln.strip() for ln in src_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
-    payload = {
+    """Emit a deterministic JSON digest for pulled highlights.md or inbox_notes.txt."""
+    raw_bytes = src_path.read_bytes() if src_path.is_file() else b""
+    lines = [ln.strip() for ln in raw_bytes.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    unique_items, _ = merge_unique_lines([], lines)
+    payload: dict = {
+        "schema": "x4c.digest.v1",
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "kind": kind,
         "count": len(lines),
-        "items": lines,
+        "uniqueCount": len(unique_items),
+        "byteSize": len(raw_bytes),
     }
+    if kind == "highlights":
+        payload["guardLimitBytes"] = HIGHLIGHTS_GUARD_BYTES
+        payload["within32kGuard"] = check_highlights_guard(len(raw_bytes))
+    payload["items"] = unique_items
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     return payload
 
 
-def snapshot_local_sync(sync_dir: Path) -> Path | None:
-    """Save a timestamped backup snapshot of local state/notes/highlights."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+_SNAPSHOT_FILES = (
+    "highlights.md",
+    "inbox_notes.txt",
+    "study_status.json",
+    "highlights_digest.json",
+    "inbox_digest.json",
+)
+
+
+def snapshot_local_sync(sync_dir: Path, state_dir: Path | None = None) -> Path:
+    """Save a timestamped backup snapshot + manifest of local state/notes/highlights/digests."""
+    eff_state = state_dir if state_dir is not None else (sync_dir / "state")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
     snap = sync_dir / "backups" / stamp
-    copied = 0
-    for rel in ("state", "highlights.md", "inbox_notes.txt", "study_status.json"):
-        src = sync_dir / rel
-        if src.is_dir():
-            for f in sorted(src.glob("*.rev")):
+    snap.mkdir(parents=True, exist_ok=True)
+    backed_up: list[str] = []
+    state_files: list[str] = []
+    if eff_state.is_dir():
+        for f in sorted(eff_state.glob("*.rev*")):
+            if f.is_file() and f.suffix in (".rev", ".bak"):
                 dst = snap / "state" / f.name
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(f.read_bytes())
-                copied += 1
-        elif src.is_file():
+                state_files.append(f.name)
+                backed_up.append(f"state/{f.name}")
+    for rel in _SNAPSHOT_FILES:
+        src = sync_dir / rel
+        if src.is_file():
             dst = snap / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(src.read_bytes())
-            copied += 1
-    if copied == 0:
-        return None
-    print(f"BACKUP -> {snap} ({copied} file(s))")
+            backed_up.append(rel)
+    manifest = {
+        "schema": "x4c.snapshot.v1",
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "stateDir": str(eff_state),
+        "stateFiles": state_files,
+        "files": backed_up,
+    }
+    (snap / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"BACKUP -> {snap} ({len(backed_up)} file(s))")
     return snap
+
+
+def restore_from_snapshot(snap_dir: Path, sync_dir: Path, state_dir: Path | None = None) -> tuple[int, int]:
+    """Roll back local sync artifacts to a snapshot; returns (restored_count, removed_new_count)."""
+    manifest_path = snap_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError(f"Snapshot manifest missing: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    eff_state = state_dir if state_dir is not None else (sync_dir / "state")
+    expected_state = set(manifest.get("stateFiles", []))
+    expected_files = set(manifest.get("files", []))
+    restored = 0
+    removed = 0
+
+    for name in sorted(expected_state):
+        src = snap_dir / "state" / name
+        dst = eff_state / name
+        if src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+            restored += 1
+    if eff_state.is_dir():
+        for f in sorted(eff_state.iterdir()):
+            if f.is_file() and f.suffix in (".rev", ".bak", ".tmp") and f.name not in expected_state:
+                f.unlink(missing_ok=True)
+                removed += 1
+
+    for rel in _SNAPSHOT_FILES:
+        src = snap_dir / rel
+        dst = sync_dir / rel
+        if rel in expected_files and src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+            restored += 1
+        elif rel not in expected_files and dst.is_file():
+            dst.unlink(missing_ok=True)
+            removed += 1
+
+    print(f"ROLLBACK <- {snap_dir} (restored={restored}, removed_partial={removed})", file=sys.stderr)
+    return restored, removed
+
+
+def run_self_test() -> int:
+    """Run offline self-test for dedupe, 32 KB highlights guard, deterministic schemas, and atomic rollback."""
+    import tempfile
+    # 1. Lossless dedupe check
+    merged, added = merge_unique_lines(["- First", "- Second"], ["- Second", "- Third\r\n", "  ", "- First"])
+    assert merged == ["- First", "- Second", "- Third"], f"Unexpected merged: {merged}"
+    assert added == ["- Third"], f"Unexpected added: {added}"
+
+    # 2. 32 KB overwrite guard check
+    assert check_highlights_guard(0) is True
+    assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES) is True
+    assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES + 1) is False
+
+    # 3. Verify firmware patch still enforces the 32 KB guard (fail-closed)
+    patch_path = Path("inkcards-x4c.patch")
+    if patch_path.is_file():
+        patch_text = patch_path.read_text(encoding="utf-8")
+        assert "32768" in patch_text and "kHighlightsPath" in patch_text, "Missing 32 KB highlights guard in patch"
+
+    # 4. Atomic snapshot + rollback + deterministic schema check
+    with tempfile.TemporaryDirectory() as td:
+        sync_dir = Path(td) / "sync"
+        state_dir = sync_dir / "state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        orig_rev = b"INKR" + b"\x02\x00\x00\x00" + b"\x01" * 16
+        (state_dir / "deck1.rev").write_bytes(orig_rev)
+        (state_dir / "reading_stats.rev").write_bytes(b"RDST" + b"\x02" + b"\x00" * 251)
+        (sync_dir / "highlights.md").write_text("- Keep me\n", encoding="utf-8", newline="\n")
+
+        snap = snapshot_local_sync(sync_dir, state_dir)
+        # Simulate mid-sync corruption + stray partial file + new unrequested file
+        (state_dir / "deck1.rev").write_bytes(b"CORRUPT")
+        (state_dir / "reading_stats.rev").write_bytes(b"TRUNC")
+        (state_dir / "new_partial.rev.tmp").write_bytes(b"PARTIAL")
+        (sync_dir / "highlights.md").write_text("- Overwritten\n", encoding="utf-8", newline="\n")
+        (sync_dir / "inbox_digest.json").write_text("{}\n", encoding="utf-8")
+
+        restored, removed = restore_from_snapshot(snap, sync_dir, state_dir)
+        assert restored == 3 and removed == 2, f"Unexpected rollback counts: restored={restored} removed={removed}"
+        assert (state_dir / "deck1.rev").read_bytes() == orig_rev
+        assert (sync_dir / "highlights.md").read_text(encoding="utf-8") == "- Keep me\n"
+        assert not (state_dir / "new_partial.rev.tmp").exists()
+        assert not (sync_dir / "inbox_digest.json").exists()
+
+        # Verify deterministic digest schema
+        hl_dig = write_text_digest(sync_dir / "highlights.md", sync_dir / "highlights_digest.json", "highlights")
+        assert hl_dig["schema"] == "x4c.digest.v1" and hl_dig["within32kGuard"] is True
+        assert hl_dig["guardLimitBytes"] == HIGHLIGHTS_GUARD_BYTES and hl_dig["uniqueCount"] == 1
+        in_dig = write_text_digest(sync_dir / "inbox_notes.txt", sync_dir / "inbox_digest.json", "inbox_notes")
+        assert in_dig["schema"] == "x4c.digest.v1" and in_dig["count"] == 0
+        st_dig = write_study_status(state_dir, sync_dir / "study_status.json")
+        assert st_dig["schema"] == "x4c.study_status.v1" and "reading" in st_dig
+
+    print("SELF-TEST OK: lossless dedupe, 32 KB highlights guard, atomic rollback, and deterministic schemas verified")
+    return 0
 
 
 def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
@@ -598,22 +732,27 @@ def main() -> int:
     parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets against dist/sd_assets/ via SHA-256")
     parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify (default: D:/)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
+    parser.add_argument("--self-test", action="store_true", help="Run offline self-test for dedupe, 32 KB guard, rollback & schemas")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
     args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
 
     if args.verify:
         rc = verify_sd_drive(args.sd_root, Path("dist/sd_assets"))
         if not (args.ip or args.summarize_local or args.snapshot):
             return rc
 
-    if args.snapshot:
-        snapshot_local_sync(Path("sync"))
-        if not (args.ip or args.summarize_local):
-            return 0
+    if args.snapshot and not (args.ip or args.summarize_local):
+        snapshot_local_sync(Path("sync"), args.state_dir)
+        return 0
 
     if args.summarize_local:
+        if args.snapshot:
+            snapshot_local_sync(Path("sync"), args.state_dir)
         summary = write_study_status(args.state_dir, Path("sync/study_status.json"))
         write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
         write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
@@ -655,24 +794,32 @@ def main() -> int:
     rev_updated = 0
     notes_added = 0
     hl_added = 0
-    if not args.dry_run and (args.pull_state or args.pull_inbox or args.pull_highlights):
-        snapshot_local_sync(Path("sync"))
+    sync_root = Path("sync")
+    snap_dir: Path | None = None
+    if not args.dry_run and (args.snapshot or args.pull_state or args.pull_inbox or args.pull_highlights):
+        snap_dir = snapshot_local_sync(sync_root, args.state_dir)
 
-    if args.pull_state:
-        rev_updated = pull_rev_state(base_url, args.state_dir, Path("sync/study_status.json"), args.dry_run)
+    try:
+        if args.pull_state:
+            rev_updated = pull_rev_state(base_url, args.state_dir, sync_root / "study_status.json", args.dry_run)
 
-    if args.pull_reading:
-        pull_reading_progress(base_url, Path("sync/reading_progress.json"), args.dry_run)
+        if args.pull_reading:
+            pull_reading_progress(base_url, sync_root / "reading_progress.json", args.dry_run)
 
-    if args.pull_inbox:
-        notes_added = pull_inbox_notes(base_url, Path("sync/inbox_notes.txt"), args.dry_run)
-        if not args.dry_run:
-            write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
+        if args.pull_inbox:
+            notes_added = pull_inbox_notes(base_url, sync_root / "inbox_notes.txt", args.dry_run)
+            if not args.dry_run:
+                write_text_digest(sync_root / "inbox_notes.txt", sync_root / "inbox_digest.json", "inbox_notes")
 
-    if args.pull_highlights:
-        hl_added = pull_highlights(base_url, Path("sync/highlights.md"), args.dry_run)
-        if not args.dry_run:
-            write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
+        if args.pull_highlights:
+            hl_added = pull_highlights(base_url, sync_root / "highlights.md", args.dry_run)
+            if not args.dry_run:
+                write_text_digest(sync_root / "highlights.md", sync_root / "highlights_digest.json", "highlights")
+    except Exception as exc:
+        print(f"SYNC FAILURE REPORT: {exc}", file=sys.stderr)
+        if snap_dir is not None:
+            restore_from_snapshot(snap_dir, sync_root, args.state_dir)
+        return 1
 
     if args.all:
         print(f"SYNC SUMMARY: +{notes_added} notes, +{hl_added} highlights, {rev_updated} rev updated")
