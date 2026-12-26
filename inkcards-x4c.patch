@@ -1909,69 +1909,6 @@ index 809dc64..3faddd8 100644
    void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
    void goToUsbDrive();
    // openSection jumps straight into one group (End = the section list).
-diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..bbd7fba 100644
---- a/src/activities/home/HomeActivity.cpp
-+++ b/src/activities/home/HomeActivity.cpp
-@@ -37,6 +37,7 @@ int HomeActivity::getMenuItemCount() const {
-   if (slotItem() != HomeMenuItem::NONE) {
-     count++;
-   }
-+  if (!coverGridUi) count += 2;  // InkCards + Games (list themes)
-   return count;
- }
- 
-@@ -381,6 +382,12 @@ void HomeActivity::loop() {
-       case HomeMenuItem::SETTINGS_MENU:
-         onSettingsOpen();
-         break;
-+      case HomeMenuItem::INKCARDS:
-+        activityManager.goToInkCards();
-+        break;
-+      case HomeMenuItem::GAMES:
-+        activityManager.goToGames();
-+        break;
-       default:
-         break;
-     }
-@@ -593,6 +600,13 @@ void HomeActivity::render(RenderLock&&) {
-     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
-   }
- 
-+  if (!coverGridUi) {
-+    menuItems.push_back("InkCards");
-+    menuIcons.push_back(Book);
-+    menuItems.push_back("Games");
-+    menuIcons.push_back(Book);
-+  }
-+
-   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
-     // Insert Continue Reading at the top if enabled in theme
-     menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
-diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index a395d1a..6f500fc 100644
---- a/src/activities/home/HomeActivity.h
-+++ b/src/activities/home/HomeActivity.h
-@@ -59,6 +59,8 @@ class HomeActivity final : public Activity {
-     if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
-     ++i;
-     if (item == HomeMenuItem::SETTINGS_MENU) return i;
-+    if (item == HomeMenuItem::INKCARDS) return i + 1;
-+    if (item == HomeMenuItem::GAMES) return i + 2;
-     return 0;
-   }
- 
-@@ -69,7 +71,9 @@ class HomeActivity final : public Activity {
-     if (idx == i++) return HomeMenuItem::LIBRARY;
-     if (slot != HomeMenuItem::NONE && idx == i++) return slot;
-     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
--    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
-+    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
-+    if (idx == i++) return HomeMenuItem::INKCARDS;
-+    if (idx == i) return HomeMenuItem::GAMES;
-     return HomeMenuItem::NONE;
-   }
-   void onRecentBookSelected(const std::string& path);
 diff --git a/lib/games_core/ChessPuzzleCore.cpp b/lib/games_core/ChessPuzzleCore.cpp
 new file mode 100644
 index 0000000..0000001
@@ -2184,74 +2121,6 @@ index 0000000..0000001
 +  bool hasSel_ = false;
 +  bool solved_ = false;
 +  bool wrong_ = false;
-+};
-+
-+}  // namespace games
-diff --git a/lib/games_core/HighScoreStore.h b/lib/games_core/HighScoreStore.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/games_core/HighScoreStore.h
-@@ -0,0 +1,62 @@
-+// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
-+#pragma once
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <vector>
-+
-+#include "GamesPrng.h"
-+
-+namespace games {
-+
-+struct HighScoreData {
-+  uint32_t sudokuSolved = 0u;
-+  uint32_t best2048 = 0u;
-+  uint32_t minesWon = 0u;
-+  uint32_t chessSolved = 0u;
-+  uint32_t maxInkStreak = 0u;
-+  uint8_t themeId = 0u;         // 0=Paper Classic, 1=Night Ink, 2=Retro Terminal
-+  uint8_t sleepMask = 0x3Fu;    // 6-bit enable mask for sleep slots 1..6
-+  uint8_t pinnedSleep = 0xFFu;  // 0xFF = rotate enabled slots, 0..5 = pinned
-+  uint8_t reserved = 0u;
-+
-+  static constexpr size_t kPayloadSize = 4u + 20u + 4u;  // magic + 5*u32 + 4*u8
-+  static constexpr size_t kTotalSize = kPayloadSize + 4u;  // + CRC32
-+
-+  void serialize(std::vector<uint8_t>& out) const {
-+    out.assign(kTotalSize, 0u);
-+    out[0] = 'G';
-+    out[1] = 'H';
-+    out[2] = 'S';
-+    out[3] = 'C';
-+    appendU32Le(&out[4], sudokuSolved);
-+    appendU32Le(&out[8], best2048);
-+    appendU32Le(&out[12], minesWon);
-+    appendU32Le(&out[16], chessSolved);
-+    appendU32Le(&out[20], maxInkStreak);
-+    out[24] = themeId;
-+    out[25] = sleepMask;
-+    out[26] = pinnedSleep;
-+    out[27] = reserved;
-+    appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
-+  }
-+
-+  bool deserialize(const uint8_t* data, size_t len) {
-+    if (data == nullptr || len != kTotalSize) return false;
-+    if (data[0] != 'G' || data[1] != 'H' || data[2] != 'S' || data[3] != 'C') return false;
-+    if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
-+    if (data[24] > 2u) return false;
-+    sudokuSolved = readU32Le(&data[4]);
-+    best2048 = readU32Le(&data[8]);
-+    minesWon = readU32Le(&data[12]);
-+    chessSolved = readU32Le(&data[16]);
-+    maxInkStreak = readU32Le(&data[20]);
-+    themeId = data[24];
-+    sleepMask = data[25] == 0u ? 0x3Fu : static_cast<uint8_t>(data[25] & 0x3Fu);
-+    pinnedSleep = (data[26] < 6u || data[26] == 0xFFu) ? data[26] : 0xFFu;
-+    reserved = 0u;
-+    return true;
-+  }
 +};
 +
 +}  // namespace games
@@ -5871,3 +5740,487 @@ index 0000000..0000001
 +    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +  }
 +}
+diff --git a/lib/games_core/HighScoreStore.h b/lib/games_core/HighScoreStore.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/games_core/HighScoreStore.h
+@@ -0,0 +1,62 @@
++// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "GamesPrng.h"
++
++namespace games {
++
++struct HighScoreData {
++  uint32_t sudokuSolved = 0u;
++  uint32_t best2048 = 0u;
++  uint32_t minesWon = 0u;
++  uint32_t chessSolved = 0u;
++  uint32_t maxInkStreak = 0u;
++  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default), 2=Retro Terminal
++  uint8_t sleepMask = 0x3Fu;    // 6-bit enable mask for sleep slots 1..6
++  uint8_t pinnedSleep = 0xFFu;  // 0xFF = rotate enabled slots, 0..5 = pinned
++  uint8_t reserved = 0u;
++
++  static constexpr size_t kPayloadSize = 4u + 20u + 4u;  // magic + 5*u32 + 4*u8
++  static constexpr size_t kTotalSize = kPayloadSize + 4u;  // + CRC32
++
++  void serialize(std::vector<uint8_t>& out) const {
++    out.assign(kTotalSize, 0u);
++    out[0] = 'G';
++    out[1] = 'H';
++    out[2] = 'S';
++    out[3] = 'C';
++    appendU32Le(&out[4], sudokuSolved);
++    appendU32Le(&out[8], best2048);
++    appendU32Le(&out[12], minesWon);
++    appendU32Le(&out[16], chessSolved);
++    appendU32Le(&out[20], maxInkStreak);
++    out[24] = themeId;
++    out[25] = sleepMask;
++    out[26] = pinnedSleep;
++    out[27] = reserved;
++    appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
++  }
++
++  bool deserialize(const uint8_t* data, size_t len) {
++    if (data == nullptr || len != kTotalSize) return false;
++    if (data[0] != 'G' || data[1] != 'H' || data[2] != 'S' || data[3] != 'C') return false;
++    if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
++    if (data[24] > 2u) return false;
++    sudokuSolved = readU32Le(&data[4]);
++    best2048 = readU32Le(&data[8]);
++    minesWon = readU32Le(&data[12]);
++    chessSolved = readU32Le(&data[16]);
++    maxInkStreak = readU32Le(&data[20]);
++    themeId = data[24];
++    sleepMask = data[25] == 0u ? 0x3Fu : static_cast<uint8_t>(data[25] & 0x3Fu);
++    pinnedSleep = (data[26] < 6u || data[26] == 0xFFu) ? data[26] : 0xFFu;
++    reserved = 0u;
++    return true;
++  }
++};
++
++}  // namespace games
+diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
+index a395d1a..3f70f98
+--- a/src/activities/home/HomeActivity.h
++++ b/src/activities/home/HomeActivity.h
+@@ -28,6 +28,9 @@ class HomeActivity final : public Activity {
+   }
+   bool hasContinueReading = false;
+   int continueReadingProgress = -1;
++  uint8_t homeThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
++  uint32_t homeStreakDays = 0u;
++  uint32_t homeDueCards = 0u;
+   bool coverRendered = false;      // Track if cover has been rendered once
+   bool coverBufferStored = false;  // Track if cover buffer is stored
+   uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
+@@ -59,6 +62,8 @@ class HomeActivity final : public Activity {
+     if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
+     ++i;
+     if (item == HomeMenuItem::SETTINGS_MENU) return i;
++    if (item == HomeMenuItem::INKCARDS) return i + 1;
++    if (item == HomeMenuItem::GAMES) return i + 2;
+     return 0;
+   }
+ 
+@@ -69,7 +74,9 @@ class HomeActivity final : public Activity {
+     if (idx == i++) return HomeMenuItem::LIBRARY;
+     if (slot != HomeMenuItem::NONE && idx == i++) return slot;
+     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
+-    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
++    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
++    if (idx == i++) return HomeMenuItem::INKCARDS;
++    if (idx == i) return HomeMenuItem::GAMES;
+     return HomeMenuItem::NONE;
+   }
+   void onRecentBookSelected(const std::string& path);
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index 2d8d7d5..a7a58af
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -6,7 +6,11 @@
+ #include <FsHelpers.h>
+ #include <GfxRenderer.h>
+ #include <HalDisplay.h>
++#include <HalPowerManager.h>
+ #include <HalStorage.h>
++#include <HighScoreStore.h>
++#include <ReadingStats.h>
++#include <ReviewState.h>
+ #include <I18n.h>
+ #include <LibraryBuilder.h>
+ #include <LibraryIndexFile.h>
+@@ -29,14 +33,92 @@
+ #include "fontIds.h"
+ #include "util/BookProgress.h"
+ 
++namespace {
++void homeSafeClose(HalFile& f) { f = HalFile{}; }
++
++class HomeByteReader final : public inkcards::ByteReader {
++ public:
++  HalFile file;
++  bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
++  uint32_t position() const override { return file ? file.position() : 0u; }
++  uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
++  size_t read(void* dst, size_t n) override {
++    if (!file) return 0u;
++    const int got = file.read(dst, n);
++    return got > 0 ? static_cast<size_t>(got) : 0u;
++  }
++};
++
++// Crisp 1-bit vector tile icons (centered at cx, cy; ~30x26px) — zero heavy bitmaps.
++void drawHomeVectorIcon(const GfxRenderer& r, int kind, int cx, int cy, bool ink) {
++  switch (kind) {
++    case 0:  // Browse / Folder
++      r.drawRect(cx - 16, cy - 9, 32, 22, 2, ink);
++      r.fillRect(cx - 16, cy - 13, 13, 6, ink);
++      break;
++    case 1:  // Library / Books on shelf
++      r.drawRect(cx - 15, cy - 12, 9, 25, 2, ink);
++      r.drawRect(cx - 4, cy - 15, 9, 28, 2, ink);
++      r.fillRect(cx + 7, cy - 10, 8, 23, ink);
++      break;
++    case 2:  // File Transfer / Arrows
++      r.drawLine(cx - 7, cy + 10, cx - 7, cy - 10, 2, ink);
++      r.drawLine(cx - 13, cy - 4, cx - 7, cy - 11, 2, ink);
++      r.drawLine(cx - 1, cy - 4, cx - 7, cy - 11, 2, ink);
++      r.drawLine(cx + 7, cy - 10, cx + 7, cy + 10, 2, ink);
++      r.drawLine(cx + 1, cy + 4, cx + 7, cy + 11, 2, ink);
++      r.drawLine(cx + 13, cy + 4, cx + 7, cy + 11, 2, ink);
++      break;
++    case 3:  // Settings / Sliders
++      for (int row = -1; row <= 1; ++row) {
++        const int sy = cy + row * 9;
++        r.fillRect(cx - 16, sy - 1, 32, 2, ink);
++        const int knobX = (row == 0) ? (cx + 6) : (row < 0 ? (cx - 8) : (cx - 2));
++        r.fillRect(knobX - 3, sy - 4, 6, 8, ink);
++      }
++      break;
++    case 4:  // InkCards / Stacked Flashcards
++      r.drawRect(cx - 12, cy - 13, 28, 19, 1, ink);
++      r.drawRect(cx - 16, cy - 8, 28, 20, 2, ink);
++      r.fillRect(cx - 11, cy - 2, 16, 2, ink);
++      r.fillRect(cx - 11, cy + 4, 11, 2, ink);
++      break;
++    case 5:  // Games / D6 Die (5 pips)
++      r.drawRect(cx - 13, cy - 13, 26, 26, 2, ink);
++      r.fillRect(cx - 8, cy - 8, 4, 4, ink);
++      r.fillRect(cx + 4, cy - 8, 4, 4, ink);
++      r.fillRect(cx - 2, cy - 2, 4, 4, ink);
++      r.fillRect(cx - 8, cy + 4, 4, 4, ink);
++      r.fillRect(cx + 4, cy + 4, 4, 4, ink);
++      break;
++    default:  // Plugins / OPDS diamond
++      r.drawLine(cx, cy - 13, cx + 13, cy, 2, ink);
++      r.drawLine(cx + 13, cy, cx, cy + 13, 2, ink);
++      r.drawLine(cx, cy + 13, cx - 13, cy, 2, ink);
++      r.drawLine(cx - 13, cy, cx, cy - 13, 2, ink);
++      break;
++  }
++}
++
++void drawBatteryGlyph(const GfxRenderer& r, int x, int y, uint16_t pct, bool ink) {
++  r.drawRect(x, y, 28, 14, 2, ink);
++  r.fillRect(x + 28, y + 4, 3, 6, ink);
++  const int innerMax = 22;
++  const uint16_t clamped = pct > 100u ? 100u : pct;
++  const int fillW = (innerMax * static_cast<int>(clamped)) / 100;
++  if (fillW > 0) r.fillRect(x + 3, y + 3, fillW, 8, ink);
++}
++}  // namespace
++
+ int HomeActivity::getMenuItemCount() const {
+   int count = 4;  // File Browser, Library, File transfer, Settings
+   if (!recentBooks.empty()) {
+-    count += recentBooks.size();
++    count += static_cast<int>(recentBooks.size());
+   }
+   if (slotItem() != HomeMenuItem::NONE) {
+     count++;
+   }
++  if (!coverGridUi) count += 2;  // InkCards + Games
+   return count;
+ }
+ 
+@@ -299,6 +381,59 @@ void HomeActivity::onEnter() {
+     continueReadingProgress = loadBookProgress(recentBooks.front().path);
+   }
+ 
++  // Load persisted themeId (defaults to Night Ink = 1 on fresh boot) + streak/due summary.
++  homeThemeId = 1u;
++  homeStreakDays = 0u;
++  homeDueCards = 0u;
++  {
++    HalFile hf;
++    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", hf) && hf) {
++      const size_t sz = hf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        std::vector<uint8_t> buf(sz);
++        if (hf.read(buf.data(), sz) == static_cast<int>(sz)) {
++          games::HighScoreData hs;
++          if (hs.deserialize(buf.data(), buf.size())) homeThemeId = hs.themeId;
++        }
++      }
++    }
++    homeSafeClose(hf);
++
++    HomeByteReader rr;
++    if (Storage.exists("/inkcards/state/reading_stats.rev") &&
++        Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev", rr.file) && rr.file) {
++      inkcards::ReadingStats rs;
++      if (rs.load(rr)) homeStreakDays = rs.streakDays;
++    }
++    homeSafeClose(rr.file);
++
++    HalFile sdir = Storage.open("/inkcards/state");
++    if (sdir && sdir.isDirectory()) {
++      for (HalFile entry = sdir.openNextFile(); entry; entry = sdir.openNextFile()) {
++        char buf[64] = {};
++        entry.getName(buf, sizeof(buf));
++        const bool isDir = entry.isDirectory();
++        homeSafeClose(entry);
++        const std::string name = buf;
++        if (isDir || name == "reading_stats.rev" || name.size() <= 4u ||
++            name.compare(name.size() - 4u, 4u, ".rev") != 0) {
++          continue;
++        }
++        HomeByteReader dr;
++        const std::string full = std::string("/inkcards/state/") + name;
++        if (Storage.openFileForRead("HOME", full, dr.file) && dr.file) {
++          inkcards::ReviewStore st;
++          if (st.load(dr)) {
++            if (st.streakDays > homeStreakDays) homeStreakDays = st.streakDays;
++            if (st.lastReviewDay > 0u) homeDueCards += st.dueCount(st.lastReviewDay);
++          }
++        }
++        homeSafeClose(dr.file);
++      }
++    }
++    homeSafeClose(sdir);
++  }
++
+   const auto base = static_cast<int>(recentBooks.size());
+   selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+ 
+@@ -381,6 +516,12 @@ void HomeActivity::loop() {
+       case HomeMenuItem::SETTINGS_MENU:
+         onSettingsOpen();
+         break;
++      case HomeMenuItem::INKCARDS:
++        activityManager.goToInkCards();
++        break;
++      case HomeMenuItem::GAMES:
++        activityManager.goToGames();
++        break;
+       default:
+         break;
+     }
+@@ -555,72 +696,141 @@ void HomeActivity::render(RenderLock&&) {
+     firstRenderDone = true;
+     return;
+   }
+-  // A cover snapshot from the other output polarity holds the other byte form (night mode keeps images pre-inverted so
+-  // they stay positive): pasting it back after a theme switch showed the cover as a negative. Redraw it instead.
+-  if (coverBufferStored && coverBufferInverted != display.isInverted()) {
+-    freeCoverBuffer();
+-    coverRendered = false;
+-  }
+-  bool bufferRestored = coverRendered && coverBufferStored && restoreCoverBuffer();
+-
+-  // Band spans topPadding..homeTopPadding: the cover tile starts at the fixed
+-  // homeTopPadding, so the height must shrink by topPadding or the band (and a
+-  // centered title, e.g. RoundedRaff's book title) sinks into the tile.
+-  // Home is the stack root: no back button in its header.
+-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
+-                 metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr,
+-                 nullptr, false);
+-
+-  // Record the tile rect so storeCoverBuffer (called from the theme) knows
+-  // which sub-region of the framebuffer to snapshot. ~16 KB in Portrait
+-  // instead of the 48 KB full framebuffer the previous bind captured.
+-  coverRectX = content.x;
+-  coverRectY = metrics.homeTopPadding;
+-  coverRectW = content.width;
+-  coverRectH = metrics.homeCoverTileHeight;
+-
+-  GUI.drawRecentBookCover(renderer, Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight},
+-                          recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
+-                          std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
+-
+-  // Build menu items dynamically
+-  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
+-                                        tr(STR_SETTINGS_TITLE)};
+-  std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
++  // Custom X4C Study OS Home Screen (pure 1-bit primitives, zero extra heavy bitmaps).
++  const bool night = (homeThemeId == 1u);
++  const bool retro = (homeThemeId == 2u);
++  const bool ink = !night;  // true = black ink on white, false = white ink on black
++  const uint8_t bgByte = night ? 0x00u : 0xFFu;
++  display.setInverted(false);
++  renderer.clearScreen(bgByte);
++
++  const int pad = 18;
++  const int innerW = pageWidth - 2 * pad;
++  const uint16_t battPct = powerManager.getBatteryPercentage();
++
++  // 1. Top Status Bar: X4C // OS | streak | battery icon + %
++  const int statusH = 40;
++  renderer.drawText(UI_10_FONT_ID, pad, 12, "X4C // OS", ink, EpdFontFamily::BOLD);
++  if (homeStreakDays > 0u) {
++    const std::string stk = std::to_string(homeStreakDays) + "d streak";
++    renderer.drawCenteredText(SMALL_FONT_ID, 14, stk.c_str(), ink);
++  }
++  const std::string pctStr = std::to_string(battPct) + "%";
++  const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctStr.c_str());
++  renderer.drawText(pageWidth - pad - pctW, 14, pctStr.c_str(), ink);
++  drawBatteryGlyph(renderer, pageWidth - pad - pctW - 38, 14, battPct, ink);
++  renderer.fillRect(0, statusH, pageWidth, night ? 1 : 2, ink);
++
++  // 2. Sharp "Now Reading" Card
++  const int cardY = statusH + 16;
++  const int cardH = pageHeight > 600 ? 228 : 172;
++  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
++  if (retro) {
++    renderer.drawRect(pad, cardY, innerW, cardH, 2, ink);
++    renderer.drawRect(pad + 6, cardY + 6, innerW - 12, cardH - 12, 1, ink);
++  } else {
++    renderer.fillRect(pad + 5, cardY + 5, innerW, cardH, ink);  // crisp drop shadow
++    renderer.fillRect(pad, cardY, innerW, cardH, !ink);
++    renderer.drawRect(pad, cardY, innerW, cardH, cardSelected ? 4 : 2, ink);
++  }
+ 
++  // Left book emblem box inside card
++  const int thumbW = pageHeight > 600 ? 96 : 74;
++  const int thumbH = cardH - 36;
++  const int thumbX = pad + 18;
++  const int thumbY = cardY + 18;
++  renderer.drawRect(thumbX, thumbY, thumbW, thumbH, 2, ink);
++  renderer.drawRect(thumbX + 6, thumbY + 6, thumbW - 12, thumbH - 12, 1, ink);
++  renderer.drawLine(thumbX + 16, thumbY + thumbH / 3, thumbX + thumbW - 16, thumbY + thumbH / 3, 2, ink);
++  renderer.drawLine(thumbX + 16, thumbY + thumbH / 3 + 12, thumbX + thumbW - 24, thumbY + thumbH / 3 + 12, 1, ink);
++  renderer.drawCenteredText(SMALL_FONT_ID, thumbY + thumbH - 30, "BOOK", ink);
++
++  const int infoX = thumbX + thumbW + 18;
++  const int infoW = (pad + innerW - 18) - infoX;
++  renderer.drawText(SMALL_FONT_ID, infoX, cardY + 18,
++                    cardSelected ? "[NOW READING]" : "NOW READING", ink, EpdFontFamily::BOLD);
++  if (!recentBooks.empty()) {
++    const auto& bk = recentBooks.front();
++    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
++    int ty = cardY + 42;
++    for (const auto& ln : titleLines) {
++      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), ink, EpdFontFamily::BOLD);
++      ty += renderer.getLineHeight(UI_12_FONT_ID);
++    }
++    if (!bk.author.empty() && ty + 20 < cardY + cardH - 64) {
++      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, bk.author.c_str(), ink);
++    }
++    const int prog = continueReadingProgress >= 0 ? continueReadingProgress : 0;
++    const std::string pLbl = std::to_string(prog) + "%";
++    const int pLblW = renderer.getTextWidth(SMALL_FONT_ID, pLbl.c_str());
++    const int barY = cardY + cardH - 58;
++    const int barW = infoW - pLblW - 10;
++    if (barW > 40) {
++      renderer.drawRect(infoX, barY, barW, 14, 2, ink);
++      const int fillW = ((barW - 6) * (prog > 100 ? 100 : prog)) / 100;
++      if (fillW > 0) renderer.fillRect(infoX + 3, barY + 3, fillW, 8, ink);
++    }
++    renderer.drawText(infoX + barW + 10, barY - 2, pLbl.c_str(), ink);
++  } else {
++    renderer.drawText(UI_12_FONT_ID, infoX, cardY + 52, "Open Library", ink, EpdFontFamily::BOLD);
++    renderer.drawText(SMALL_FONT_ID, infoX, cardY + 88, "No book started yet", ink);
++  }
++  const std::string dueStr = homeDueCards > 0u ? ("InkCards: " + std::to_string(homeDueCards) + " due")
++                                               : "InkCards: Ready";
++  renderer.drawText(SMALL_FONT_ID, infoX, cardY + cardH - 28, dueStr.c_str(), ink);
++
++  // 3. 2-Column x 3-Row Tile Grid filling upright 480x800 down to footer hints
++  struct TileSpec {
++    const char* label;
++    int iconKind;
++  };
++  std::vector<TileSpec> tiles = {
++      {"Browse", 0}, {"Library", 1}, {"Transfer", 2}, {"Settings", 3}, {"InkCards", 4}, {"Games", 5},
++  };
+   if (slotItem() != HomeMenuItem::NONE) {
+-    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+-    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
++    tiles.insert(tiles.begin() + 2, {hasPlugins ? "Plugins" : "OPDS", 6});
+   }
+ 
+-  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+-    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+-    menuIcons.insert(menuIcons.begin(), Book);
++  const int gridTop = cardY + cardH + 22;
++  const int hintH = metrics.buttonHintsHeight;
++  const int gridBottom = pageHeight - hintH - 16;
++  const int cols = 2;
++  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
++  const int gap = 14;
++  const int tileW = (innerW - gap) / cols;
++  const int tileH = rows > 0 ? (gridBottom - gridTop - gap * (rows - 1)) / rows : 80;
++  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
++
++  for (int i = 0; i < static_cast<int>(tiles.size()); ++i) {
++    const int col = i % cols;
++    const int row = i / cols;
++    const int tx = pad + col * (tileW + gap);
++    const int ty = gridTop + row * (tileH + gap);
++    const bool sel = (activeMenuIdx == i);
++    const bool fg = sel ? !ink : ink;
++    if (sel) {
++      renderer.fillRect(tx, ty, tileW, tileH, ink);
++    } else {
++      renderer.drawRect(tx, ty, tileW, tileH, retro ? 2 : 1, ink);
++      if (retro) renderer.drawRect(tx + 4, ty + 4, tileW - 8, tileH - 8, 1, ink);
++    }
++    drawHomeVectorIcon(renderer, tiles[i].iconKind, tx + tileW / 2, ty + tileH / 2 - 14, fg);
++    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
++    renderer.drawText(tx + (tileW - lw) / 2, ty + tileH / 2 + 18, tiles[i].label, fg, EpdFontFamily::BOLD);
+   }
+ 
+-  GUI.drawButtonMenu(
+-      renderer,
+-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
+-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
+-      static_cast<int>(menuItems.size()),
+-      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
+-      [&menuItems](int index) { return std::string(menuItems[index]); },
+-      [&menuIcons](int index) { return menuIcons[index]; });
+-
+-  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
+-                                            tr(STR_DIR_DOWN));
+-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
++  // 4. Cohesive Bottom Button Hints Bar (honors Night Ink polarity cleanly)
++  const int footY = pageHeight - hintH;
++  renderer.fillRect(0, footY, pageWidth, 1, ink);
++  const char* footLabels[4] = {recentBooks.empty() ? "" : "Resume", "Select", "Up", "Down"};
++  const int cellW = pageWidth / 4;
++  for (int i = 0; i < 4; ++i) {
++    const int lw = renderer.getTextWidth(SMALL_FONT_ID, footLabels[i]);
++    renderer.drawText(i * cellW + (cellW - lw) / 2, footY + (hintH - 14) / 2, footLabels[i], ink);
++  }
+ 
+   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
+-
+   firstRenderDone = true;
+-  if (!recentsLoaded && !recentsLoading) {
+-    recentsLoading = true;
+-    const int themeThumbHeight = GUI.homeCoverThumbHeight(renderer);
+-    loadRecentCovers(themeThumbHeight > 0 ? themeThumbHeight : metrics.homeCoverHeight);
+-  }
+ }
+ 
+ void HomeActivity::onRecentBookSelected(const std::string& path) { activityManager.goToReader(path); }
