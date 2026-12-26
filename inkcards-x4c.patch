@@ -2953,7 +2953,7 @@ diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/Re
 index 3ca7e52..6da0a2c
 --- a/src/activities/reader/ReaderActivity.cpp
 +++ b/src/activities/reader/ReaderActivity.cpp
-@@ -2,7 +2,13 @@
+@@ -2,7 +2,14 @@
  
  #include <FontCacheManager.h>
  #include <FsHelpers.h>
@@ -2962,6 +2962,7 @@ index 3ca7e52..6da0a2c
 +#include <HalClock.h>
 +#include <HalPowerManager.h>
  #include <HalStorage.h>
++#include <HighScoreStore.h>
 +#include <ReadingStats.h>
 +#include <TimeUtil.h>
  #include <KOReaderCredentialStore.h>
@@ -2976,7 +2977,7 @@ index 3ca7e52..6da0a2c
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +59,312 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +59,342 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -2996,6 +2997,30 @@ index 3ca7e52..6da0a2c
 +uint32_t s_lastHlUndoUntilMs = 0u;
 +const char* s_hlPillText = "SAVED";
 +std::string s_lastHlEntry;
++uint8_t s_readerThemeId = 1u;
++uint8_t s_readerLastThemeId = 0xFFu;
++
++uint8_t loadReaderThemeId() {
++  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
++  for (const char* path : kPaths) {
++    HalFile tf;
++    if (Storage.exists(path) && Storage.openFileForRead("RDR", path, tf) && tf) {
++      const size_t sz = tf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        uint8_t buf[games::HighScoreData::kTotalSize] = {};
++        if (tf.read(buf, sz) == static_cast<int>(sz)) {
++          games::HighScoreData hs;
++          if (hs.deserialize(buf, sz)) {
++            tf = HalFile{};
++            return hs.themeId;
++          }
++        }
++      }
++    }
++    tf = HalFile{};
++  }
++  return 1u;
++}
 +
 +bool undoLastQuickHighlight() {
 +  if (s_lastHlEntry.empty() || !Storage.exists(kHighlightsPath)) return false;
@@ -3150,7 +3175,7 @@ index 3ca7e52..6da0a2c
 +}
 +
 +void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingStats& st, uint32_t sessionMins) {
-+  const auto p = x4c::makePalette(1u);
++  const auto p = x4c::makePalette(s_readerThemeId);
 +  const int w = renderer.getScreenWidth();
 +  const int h = renderer.getScreenHeight();
 +  const int cw = std::min(360, w - 40);
@@ -3254,33 +3279,39 @@ index 3ca7e52..6da0a2c
 +  const uint32_t nowMs = millis();
 +  const bool showFocusAck = s_focusBannerUntilMs > nowMs;
 +  const bool showHlAck = s_hlBannerUntilMs > nowMs;
-+  if (!showFocusAck && !showHlAck && (s_focusMode || s_readStartMs == 0u)) return;
-+  std::string pill;
-+  if (showFocusAck) {
-+    pill = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
-+  } else if (showHlAck) {
-+    pill = s_hlPillText;
-+  } else {
-+    const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
-+    const uint32_t elapsedMins = elapsedSec / 60u;
-+    const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
-+    pill = dur.empty() ? "0m" : dur;
++  if (showFocusAck || showHlAck || (!s_focusMode && s_readStartMs != 0u)) {
++    std::string pill;
++    if (showFocusAck) {
++      pill = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
++    } else if (showHlAck) {
++      pill = s_hlPillText;
++    } else {
++      const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
++      const uint32_t elapsedMins = elapsedSec / 60u;
++      const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
++      pill = dur.empty() ? "0m" : dur;
++    }
++    // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
++    if (!showFocusAck && !showHlAck && s_readStartMs > 0u && s_readSessionPages >= 3u &&
++        ((nowMs - s_readStartMs) / 1000u) >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
++      const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
++      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
++      const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
++      const uint32_t estMin = static_cast<uint32_t>(
++          (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
++          (static_cast<uint64_t>(deltaBp) * 60u));
++      const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
++      if (!estDur.empty()) pill += " | ~" + estDur;
++    }
++    const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
++    const int px = renderer.getScreenWidth() - pw - 8;
++    x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 6, pill.c_str(), true, false, 6, 1);
 +  }
-+  // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
-+  if (!showFocusAck && !showHlAck && s_readStartMs > 0u && s_readSessionPages >= 3u &&
-+      ((nowMs - s_readStartMs) / 1000u) >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
-+    const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
-+    const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
-+    const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
-+    const uint32_t estMin = static_cast<uint32_t>(
-+        (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
-+        (static_cast<uint64_t>(deltaBp) * 60u));
-+    const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
-+    if (!estDur.empty()) pill += " | ~" + estDur;
++  // Theme-coupled dark mode reading: invert the full 1-bit framebuffer in-place for Night Ink
++  // (margins, prose, status/progress bar, and HUD/highlight pills all become crisp white-on-black).
++  if (s_readerThemeId == 1u) {
++    const_cast<GfxRenderer&>(renderer).invertScreen();
 +  }
-+  const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
-+  const int px = renderer.getScreenWidth() - pw - 8;
-+  x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 6, pill.c_str(), true, false, 6, 1);
 +}
 +
  void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
@@ -3289,13 +3320,19 @@ index 3ca7e52..6da0a2c
    readerSession.noteTurn(forward, succeeded);
  }
  
-@@ -85,6 +384,9 @@ void ReaderActivity::onEnter() {
+@@ -85,6 +384,15 @@ void ReaderActivity::onEnter() {
      if (!handleLoadFailure()) finish();
      return;
    }
 +  s_readStartMs = millis();
 +  s_readSessionPages = 0u;
 +  s_readStartBp = -1;
++  s_readerThemeId = loadReaderThemeId();
++  // Force a single clean FULL_REFRESH on Night Ink entry or theme polarity change (keeps turn cadence unchanged).
++  if (s_readerThemeId == 1u || s_readerLastThemeId != s_readerThemeId) {
++    disableFastInitialRefresh();
++  }
++  s_readerLastThemeId = s_readerThemeId;
  
    requestUpdate();
  }
@@ -7504,7 +7541,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,685 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -8009,72 +8046,78 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Continuous, sparse 1-bit stippled smoke trail (1px dots, widening stride as it rises)
-+// rising from the joint ember tip up the center channel into a loose spiral behind the leaf watermark.
-+inline void drawSmokeTrail(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
-+                           bool ink) {
++// Organic variable-width stippled smoke ribbon (zero continuous 1px stroke, zero Flash arrays).
++// Starts tight (3-4px, denser) at the lit ember, sways in a wide S-curve (+/-26-34px off center),
++// and widens (10-16px, airier) into a loose 1.25-turn spiral fading behind the leaf below the hero card.
++inline void drawSmokeRibbon(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
++                            int minTopY, bool ink) {
++  auto hash01 = [](uint32_t x) -> float {
++    x ^= x >> 16;
++    x *= 0x7FEB352Du;
++    x ^= x >> 15;
++    x *= 0x846CA68Bu;
++    x ^= x >> 16;
++    return static_cast<float>(x & 0xFFFFu) / 65535.0f;
++  };
++  auto stampRibbonCross = [&](float cx, float cy, float halfW, float density, uint32_t seed) {
++    const int rMax = std::max(1, static_cast<int>(std::ceil(halfW)));
++    const int ix = static_cast<int>(cx);
++    const int iy = static_cast<int>(cy);
++    for (int oy = -rMax; oy <= rMax; ++oy) {
++      for (int ox = -rMax; ox <= rMax; ++ox) {
++        const float dist = std::sqrt(static_cast<float>(ox * ox + oy * oy));
++        if (dist > halfW) continue;
++        const float falloff = 1.0f - (dist / (halfW + 0.5f));
++        const float prob = density * falloff * falloff;
++        const int px = ix + ox;
++        const int py = iy + oy;
++        const uint32_t h = seed ^ (static_cast<uint32_t>(px) * 73856093u) ^
++                           (static_cast<uint32_t>(py) * 19349663u);
++        if (hash01(h) < prob) {
++          r.fillRect(px, py, 1, 1, ink);
++        }
++      }
++    }
++  };
 +  const float sx = static_cast<float>(startX);
 +  const float sy = static_cast<float>(startY);
 +  const float tx = static_cast<float>(spiralCx);
 +  const float ty = static_cast<float>(spiralCy);
-+  // Rising seam joins the bottom of the loose spiral at (tx, ty + 46).
-+  const float seamY = ty + 46.0f;
++  // Rising S-curve joins the bottom of the loose spiral at (tx, ty + 62).
++  const float seamY = ty + 62.0f;
 +  const float rise = sy - seamY;
 +  if (rise > 8.0f) {
-+    float distAcc = 0.0f;
-+    float nextDot = 0.0f;
-+    float prevX = sx;
-+    float prevY = sy;
-+    constexpr int kSteps = 120;
++    constexpr int kSteps = 110;
 +    for (int i = 0; i <= kSteps; ++i) {
 +      const float t = static_cast<float>(i) / static_cast<float>(kSteps);
-+      // Ease horizontally onto the center channel while swaying gently along the rise.
 +      const float ease = t * t * (3.0f - 2.0f * t);
 +      const float baseX = sx + (tx - sx) * ease;
-+      const float sway = std::sin(t * 9.424778f) * (6.5f - 2.0f * t) * std::sin(t * 3.14159265f);
-+      const float px = baseX + sway;
++      // Wide organic S-curve (+/-32px swing) so the plume never reads like a vertical grid line.
++      const float sWave = std::sin(t * 6.2831853f) * 32.0f * std::sin(t * 3.14159265f);
++      const float px = baseX + sWave;
 +      const float py = sy - rise * t;
-+      if (i > 0) {
-+        const float dx = px - prevX;
-+        const float dy = py - prevY;
-+        distAcc += std::sqrt(dx * dx + dy * dy);
-+      }
-+      if (i == 0 || distAcc >= nextDot) {
-+        r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
-+        const float stride = 2.2f + 5.8f * t;  // dense near ember, airy entering center channel
-+        nextDot = distAcc + stride;
-+      }
-+      prevX = px;
-+      prevY = py;
++      if (static_cast<int>(py) < minTopY) continue;
++      const float halfW = 1.8f + 3.8f * t;       // 3.6px -> 11.2px wide
++      const float dens = 0.62f * (1.0f - 0.56f * t);  // denser at ember, airy mid-rise
++      stampRibbonCross(px, py, halfW, dens, 0x9E3779B9u + static_cast<uint32_t>(i));
 +    }
 +  }
-+  // Loose 1.35-turn Archimedean spiral curling inward behind the centered leaf watermark.
-+  // Starts seamlessly at angle +pi/2 (bottom: tx, ty + 46) and spirals counter-clockwise.
-+  constexpr float kStartAngle = 1.57079633f;
-+  constexpr float kSweep = 8.48230016f;  // ~1.35 turns
-+  constexpr float kStartR = 46.0f;
-+  constexpr float kEndR = 11.0f;
-+  float sDist = 0.0f;
-+  float sNext = 6.0f;
-+  float spPrevX = tx;
-+  float spPrevY = seamY;
-+  constexpr int kSpiralSteps = 140;
++  // Loose 1.25-turn Archimedean spiral curling inward behind the leaf watermark and fading cleanly.
++  constexpr float kStartAngle = 1.57079633f;  // bottom seam (tx, ty + 62)
++  constexpr float kSweep = 7.85398163f;       // 1.25 turns
++  constexpr float kStartR = 62.0f;
++  constexpr float kEndR = 14.0f;
++  constexpr int kSpiralSteps = 135;
 +  for (int i = 1; i <= kSpiralSteps; ++i) {
 +    const float u = static_cast<float>(i) / static_cast<float>(kSpiralSteps);
 +    const float ang = kStartAngle - kSweep * u;
 +    const float rad = kStartR + (kEndR - kStartR) * u;
 +    const float px = tx + std::cos(ang) * rad;
 +    const float py = ty + std::sin(ang) * rad;
-+    const float dx = px - spPrevX;
-+    const float dy = py - spPrevY;
-+    sDist += std::sqrt(dx * dx + dy * dy);
-+    if (sDist >= sNext) {
-+      r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
-+      const float stride = 7.5f + 4.5f * u;  // widening airy stipple as trail dissipates
-+      sNext = sDist + stride;
-+    }
-+    spPrevX = px;
-+    spPrevY = py;
++    if (static_cast<int>(py) < minTopY) continue;
++    const float halfW = 5.6f + 2.4f * u;        // 11.2px -> 16.0px wide
++    const float dens = 0.27f * (1.0f - 0.85f * u);  // fades cleanly to whisper before vanishing
++    stampRibbonCross(px, py, halfW, dens, 0xC2B2AE35u + static_cast<uint32_t>(i));
 +  }
 +}
 +
@@ -8200,7 +8243,7 @@ index 2d8d7d5..e329878
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,216 @@
+@@ -25,18 +29,267 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8304,56 +8347,107 @@ index 2d8d7d5..e329878
 +  }
 +};
 +
-+// Crisp 28x28 1-bit vector glyphs (2px stroke weight) centered at (cx, cy).
++// Chunky 32x32 1-bit punk/zine procedural vector icons (bold 2px strokes, clean inversion).
 +void drawHomeVectorIcon(const GfxRenderer& r, int kind, int cx, int cy, bool ink) {
++  const bool bg = !ink;
 +  switch (kind) {
-+    case 0:  // Browse / Precision Folder
-+      r.drawRect(cx - 14, cy - 8, 28, 20, 2, ink);
-+      r.fillRect(cx - 14, cy - 12, 11, 5, ink);
-+      r.fillRect(cx - 8, cy + 2, 16, 2, ink);
++    case 0: {  // 01 BROWSE: Jagged-tabbed DIY zine folder + diagonal slash & X-stitch corner
++      r.drawRect(cx - 15, cy - 8, 30, 22, 2, ink);
++      // Jagged DIY top tab
++      r.fillRect(cx - 15, cy - 14, 15, 7, ink);
++      r.fillRect(cx - 10, cy - 14, 2, 2, bg);
++      r.fillRect(cx - 4, cy - 14, 2, 2, bg);
++      r.fillRect(cx - 12, cy - 10, 8, 2, bg);
++      // Bold diagonal slash
++      r.drawLine(cx - 9, cy + 8, cx + 2, cy - 3, 2, ink);
++      // X-stitch patch at bottom-right corner
++      r.drawLine(cx + 5, cy + 2, cx + 11, cy + 8, 2, ink);
++      r.drawLine(cx + 11, cy + 2, cx + 5, cy + 8, 2, ink);
 +      break;
-+    case 1:  // Library / Vertical Spines
-+      r.drawRect(cx - 13, cy - 10, 7, 22, 2, ink);
-+      r.drawRect(cx - 4, cy - 13, 8, 25, 2, ink);
-+      r.fillRect(cx + 6, cy - 8, 7, 20, ink);
++    }
++    case 1: {  // 02 LIBRARY: Dog-eared zine stack with leaning notched spine
++      // Left sturdy spine with tape notch
++      r.fillRect(cx - 15, cy - 12, 8, 26, ink);
++      r.fillRect(cx - 13, cy - 6, 4, 2, bg);
++      r.fillRect(cx - 13, cy + 7, 4, 2, bg);
++      // Center dog-eared zine
++      r.drawRect(cx - 5, cy - 14, 9, 28, 2, ink);
++      r.fillRect(cx + 1, cy - 14, 3, 4, bg);
++      r.drawLine(cx + 1, cy - 14, cx + 4, cy - 10, 1, ink);
++      r.fillRect(cx - 3, cy + 1, 5, 2, ink);
++      // Leaning spine at sharp angle
++      const int lx[4] = {cx + 5, cx + 11, cx + 16, cx + 10};
++      const int ly[4] = {cy - 9, cy - 11, cy + 12, cy + 14};
++      r.fillPolygon(lx, ly, 4, ink);
++      r.drawLine(cx + 8, cy - 3, cx + 12, cy - 4, 2, bg);
 +      break;
-+    case 2:  // Transfer / Dual Arrows
-+      r.drawLine(cx - 6, cy + 10, cx - 6, cy - 9, 2, ink);
-+      r.drawLine(cx - 11, cy - 4, cx - 6, cy - 10, 2, ink);
-+      r.drawLine(cx - 1, cy - 4, cx - 6, cy - 10, 2, ink);
-+      r.drawLine(cx + 6, cy - 9, cx + 6, cy + 10, 2, ink);
-+      r.drawLine(cx + 1, cy + 4, cx + 6, cy + 10, 2, ink);
-+      r.drawLine(cx + 11, cy + 4, cx + 6, cy + 10, 2, ink);
++    }
++    case 2: {  // 03 TRANSFER: Opposing up/down chunky double lightning bolts
++      // Left bolt shooting UP
++      const int bx1[6] = {cx - 10, cx - 1, cx - 5, cx - 1, cx - 14, cx - 9};
++      const int by1[6] = {cy - 14, cy - 14, cy - 2, cy - 2, cy + 13, cy - 1};
++      r.fillPolygon(bx1, by1, 6, ink);
++      // Right bolt crashing DOWN
++      const int bx2[6] = {cx + 10, cx + 1, cx + 5, cx + 1, cx + 14, cx + 9};
++      const int by2[6] = {cy + 14, cy + 14, cy + 2, cy + 2, cy - 13, cy + 1};
++      r.fillPolygon(bx2, by2, 6, ink);
 +      break;
-+    case 3:  // Settings / Hardware Faders
-+      for (int row = -1; row <= 1; ++row) {
-+        const int sy = cy + row * 8;
-+        r.fillRect(cx - 14, sy - 1, 28, 2, ink);
-+        const int knobX = (row == 0) ? (cx + 6) : (row < 0 ? (cx - 7) : (cx - 1));
-+        r.fillRect(knobX - 3, sy - 3, 6, 6, ink);
-+      }
-+      break;
-+    case 4:  // InkCards / Stacked Flashcards
-+      r.drawRect(cx - 10, cy - 11, 24, 16, 2, ink);
-+      r.fillRect(cx - 14, cy - 6, 24, 18, !ink);
-+      r.drawRect(cx - 14, cy - 6, 24, 18, 2, ink);
-+      r.fillRect(cx - 9, cy, 14, 2, ink);
-+      r.fillRect(cx - 9, cy + 5, 9, 2, ink);
-+      break;
-+    case 5:  // Games / Precision Die (5 pips)
-+      r.drawRect(cx - 12, cy - 12, 24, 24, 2, ink);
-+      r.fillRect(cx - 7, cy - 7, 3, 3, ink);
-+      r.fillRect(cx + 4, cy - 7, 3, 3, ink);
-+      r.fillRect(cx - 1, cy - 1, 3, 3, ink);
-+      r.fillRect(cx - 7, cy + 4, 3, 3, ink);
-+      r.fillRect(cx + 4, cy + 4, 3, 3, ink);
-+      break;
-+    default:  // Plugins / OPDS Diamond
-+      r.drawLine(cx, cy - 12, cx + 12, cy, 2, ink);
-+      r.drawLine(cx + 12, cy, cx, cy + 12, 2, ink);
-+      r.drawLine(cx, cy + 12, cx - 12, cy, 2, ink);
-+      r.drawLine(cx - 12, cy, cx, cy - 12, 2, ink);
++    }
++    case 3: {  // 04 SETTINGS: Heavy industrial spiked cog / hex-nut
++      // 8 heavy outer spikes
++      r.fillRect(cx - 4, cy - 15, 8, 30, ink);
++      r.fillRect(cx - 15, cy - 4, 30, 8, ink);
++      const int d1x[4] = {cx - 12, cx - 7, cx + 12, cx + 7};
++      const int d1y[4] = {cy - 7, cy - 12, cy + 7, cy + 12};
++      r.fillPolygon(d1x, d1y, 4, ink);
++      const int d2x[4] = {cx + 7, cx + 12, cx - 7, cx - 12};
++      const int d2y[4] = {cy - 12, cy - 7, cy + 12, cy + 7};
++      r.fillPolygon(d2x, d2y, 4, ink);
++      // Solid octagonal nut core + hollow hex bore
++      r.fillRect(cx - 10, cy - 10, 20, 20, ink);
++      const int hx[6] = {cx - 5, cx + 5, cx + 7, cx + 5, cx - 5, cx - 7};
++      const int hy[6] = {cy - 6, cy - 6, cy, cy + 6, cy + 6, cy};
++      r.fillPolygon(hx, hy, 6, bg);
 +      r.fillRect(cx - 2, cy - 2, 4, 4, ink);
++      break;
++    }
++    case 4: {  // 05 INKCARDS: Fanned tilted flashcards stamped with bold X
++      // Rear fanned card tilted right
++      const int rx[4] = {cx - 6, cx + 15, cx + 11, cx - 10};
++      const int ry[4] = {cy - 13, cy - 9, cy + 9, cy + 5};
++      r.fillPolygon(rx, ry, 4, ink);
++      // Front card cut out clean with bold border
++      r.fillRect(cx - 15, cy - 6, 24, 19, bg);
++      r.drawRect(cx - 15, cy - 6, 24, 19, 2, ink);
++      // Punk X stamp inside front card
++      r.drawLine(cx - 8, cy - 1, cx + 2, cy + 8, 2, ink);
++      r.drawLine(cx + 2, cy - 1, cx - 8, cy + 8, 2, ink);
++      break;
++    }
++    case 5: {  // 06 GAMES: Stark geometric 1-bit vector skull
++      // Blocky cranium + notched bevels
++      r.fillRect(cx - 12, cy - 14, 24, 19, ink);
++      r.fillRect(cx - 12, cy - 14, 3, 3, bg);
++      r.fillRect(cx + 9, cy - 14, 3, 3, bg);
++      // Narrow jawblock
++      r.fillRect(cx - 8, cy + 4, 16, 10, ink);
++      // Hollow eye sockets
++      r.fillRect(cx - 9, cy - 7, 6, 6, bg);
++      r.fillRect(cx + 3, cy - 7, 6, 6, bg);
++      // Nose notch
++      r.fillRect(cx - 1, cy, 2, 4, bg);
++      // Notched teeth slits
++      r.fillRect(cx - 5, cy + 9, 2, 5, bg);
++      r.fillRect(cx - 1, cy + 9, 2, 5, bg);
++      r.fillRect(cx + 3, cy + 9, 2, 5, bg);
++      break;
++    }
++    default:  // Plugins / OPDS Diamond
++      r.drawLine(cx, cy - 13, cx + 13, cy, 2, ink);
++      r.drawLine(cx + 13, cy, cx, cy + 13, 2, ink);
++      r.drawLine(cx, cy + 13, cx - 13, cy, 2, ink);
++      r.drawLine(cx - 13, cy, cx, cy - 13, 2, ink);
++      r.fillRect(cx - 3, cy - 3, 6, 6, ink);
 +      break;
 +  }
 +}
@@ -8567,7 +8661,7 @@ index 2d8d7d5..e329878
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +860,230 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +860,249 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8625,14 +8719,7 @@ index 2d8d7d5..e329878
 +  const int leafCx = pageWidth / 2;
 +  const int leafCy = (pageHeight + x4c::kHeaderH + 220) / 2;
 +
-+  // Sparse continuous smoke trail drawn FIRST so leaf watermark and tile/text p.bg halos sit cleanly in front.
-+  x4c::drawSmokeTrail(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, p.ink);
-+
-+  // Quiet background-plate botanical leaf watermark centered behind the launcher matrix.
-+  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy,
-+                              std::min(pageWidth - 2 * pad, 340) / 2, p.ink, true);
-+
-+  // Full-screen Bookplate double-hairline border with corner diamonds & inward ticks (zero Flash bloat).
++  // Full-screen Bookplate double-hairline border with corner diamonds & inward ticks (LOCKED).
 +  x4c::drawBookplateFrame(renderer, pageWidth, pageHeight, frameMargin, frameGap, p.ink);
  
 +  // A. Instrument Status Bar aligned to the shared inner margin
@@ -8758,13 +8845,39 @@ index 2d8d7d5..e329878
 +  const int colW = innerW / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +
-+  // Single cohesive 2x3 (or 2x4) 1px hairline matrix — outer perimeter corner ticks only.
++  // Z-ORDER 1: Continuous outer 2x3 (or 2x4) border + outer perimeter corner ticks.
 +  renderer.drawRect(pad, gridTop, innerW, totalGridH, 1, p.ink);
-+  renderer.fillRect(pad + colW, gridTop, 1, totalGridH, p.ink);
-+  for (int rIdx = 1; rIdx < rows; ++rIdx) {
-+    renderer.fillRect(pad, gridTop + rIdx * tileH, innerW, 1, p.ink);
-+  }
 +  x4c::drawSoftTileFrame(renderer, pad - 3, gridTop - 3, innerW + 6, totalGridH + 6, p.ink);
++  // Interior dividers clipped outside an elliptical clearing around the leaf so ZERO lines slice the centerpiece.
++  const float leafRad = static_cast<float>(std::min(pageWidth - 2 * pad, 340) / 2);
++  const float clearRx = leafRad * 0.88f;
++  const float clearRy = leafRad * 0.88f;
++  const int clearCy = leafCy - 6;
++  // Top-only vertical stub (stays open at bottom so the smoke ribbon rises cleanly through center).
++  const int midDivX = pad + colW;
++  const int topStubEnd = std::max(gridTop, std::min(gridTop + 56, clearCy - static_cast<int>(clearRy)));
++  if (topStubEnd > gridTop + 4) {
++    renderer.fillRect(midDivX, gridTop, 1, topStubEnd - gridTop, p.ink);
++  }
++  for (int rIdx = 1; rIdx < rows; ++rIdx) {
++    const int dy = (gridTop + rIdx * tileH) - clearCy;
++    const float dyNorm = static_cast<float>(dy) / clearRy;
++    if (dyNorm * dyNorm >= 1.0f) {
++      renderer.fillRect(pad, gridTop + rIdx * tileH, innerW, 1, p.ink);
++    } else {
++      const int halfGap = static_cast<int>(clearRx * std::sqrt(1.0f - dyNorm * dyNorm));
++      const int leftEnd = std::min(pad + 64, leafCx - halfGap);
++      const int rightStart = std::max(pad + innerW - 64, leafCx + halfGap);
++      if (leftEnd > pad + 8) renderer.fillRect(pad, gridTop + rIdx * tileH, leftEnd - pad, 1, p.ink);
++      if (pad + innerW > rightStart + 8) renderer.fillRect(rightStart, gridTop + rIdx * tileH, (pad + innerW) - rightStart, 1, p.ink);
++    }
++  }
++
++  // Z-ORDER 2: Organic variable-width stippled smoke ribbon & loose spiral (below hero card).
++  x4c::drawSmokeRibbon(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, cardY + cardH + 24, p.ink);
++
++  // Z-ORDER 3: Full-weight botanical leaf watermark centerpiece (subtle = false).
++  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy, static_cast<int>(leafRad), p.ink, false);
 -  }
  
 -  GUI.drawButtonMenu(
@@ -8789,8 +8902,8 @@ index 2d8d7d5..e329878
 +      // Crisp inset inverted cell preserving the matrix hairline channel
 +      renderer.fillRect(tx + 2, ty + 2, cw - 4, tileH - 4, p.ink);
 +    }
-+    // Quiet marginalia 01..07 numeral with protective bg halo so stipples never touch strokes
-+    if (!sel) renderer.fillRect(tx + 8, ty + 6, 21, 15, p.bg);
++    // Quiet marginalia 01..07 numeral with generous +4px protective bg halo (keeps 04 & 06 spotless)
++    if (!sel) renderer.fillRect(tx + 4, ty + 2, 29, 22, p.bg);
 +    x4c::drawTinyTwoDigits(renderer, tx + 12, ty + 9, i + 1, fg);
 +    // Consistent vertical baseline for icon + uppercase label across every cell
 +    const int icx = tx + cw / 2;
