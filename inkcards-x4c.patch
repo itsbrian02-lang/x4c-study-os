@@ -3408,7 +3408,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,166 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -3535,7 +3535,8 @@ index 0000000..0000001
 +  void appendInboxNote(const char* tag);
 +  uint64_t diagSdFreeMB = 0u;
 +  bool diagSdFreeValid = false;
-+  void refreshDiagnosticsAssets();
++  bool diagAssetsLoaded = false;
++  void refreshDiagnosticsAssets(bool scanFreeSpace = false);
 +
 +  games::HighScoreData highScores;
 +  games::SudokuCore sudoku;
@@ -4171,7 +4172,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1637 @@
+@@ -0,0 +1,1645 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -4665,24 +4666,24 @@ index 0000000..0000001
 +  captureStatus = std::string("Saved: ") + tag;
 +}
 +
-+void GamesActivity::refreshDiagnosticsAssets() {
++void GamesActivity::refreshDiagnosticsAssets(bool scanFreeSpace) {
 +  diagSlotsOk = 0;
 +  diagLightSlotsOk = 0;
 +  for (int s = 1; s <= 10; ++s) {
 +    const std::string dp = "/screensavers/slot" + std::to_string(s) + ".bin";
 +    HalFile df;
-+    if (Storage.exists(dp.c_str()) && Storage.openFileForRead("DIAG", dp, df) && df && df.size() == 48000u) ++diagSlotsOk;
++    if (Storage.openFileForRead("DIAG", dp, df) && df && df.size() == 48000u) ++diagSlotsOk;
 +    safeClose(df);
 +    const std::string lp = "/screensavers/light/slot" + std::to_string(s) + ".bin";
 +    HalFile lf;
-+    if (Storage.exists(lp.c_str()) && Storage.openFileForRead("DIAG", lp, lf) && lf && lf.size() == 48000u) ++diagLightSlotsOk;
++    if (Storage.openFileForRead("DIAG", lp, lf) && lf && lf.size() == 48000u) ++diagLightSlotsOk;
 +    safeClose(lf);
 +  }
 +  diagRefsOk = 0;
 +  for (int r = 1; r <= 2; ++r) {
 +    const std::string rp = "/refsheets/ref" + std::to_string(r) + ".bin";
 +    HalFile rf;
-+    if (Storage.exists(rp.c_str()) && Storage.openFileForRead("DIAG", rp, rf) && rf && rf.size() == 48000u) ++diagRefsOk;
++    if (Storage.openFileForRead("DIAG", rp, rf) && rf && rf.size() == 48000u) ++diagRefsOk;
 +    safeClose(rf);
 +  }
 +  diagFontsCount = 0;
@@ -4705,15 +4706,20 @@ index 0000000..0000001
 +    }
 +  }
 +  safeClose(fdir);
-+  const uint64_t totalB = Storage.sdTotalBytes();
-+  uint64_t usedB = 0u;
-+  if (totalB > 0u && Storage.sdUsedBytes(usedB) && totalB >= usedB) {
-+    diagSdFreeMB = (totalB - usedB) / (1024u * 1024u);
-+    diagSdFreeValid = true;
-+  } else {
-+    diagSdFreeMB = 0u;
-+    diagSdFreeValid = false;
++  // Full FAT32 cluster walk (Storage.sdUsedBytes) freezes UI ~5-15s on entry;
++  // only run it when explicitly requested by the on-demand "Test SD" button.
++  if (scanFreeSpace) {
++    const uint64_t totalB = Storage.sdTotalBytes();
++    uint64_t usedB = 0u;
++    if (totalB > 0u && Storage.sdUsedBytes(usedB) && totalB >= usedB) {
++      diagSdFreeMB = (totalB - usedB) / (1024u * 1024u);
++      diagSdFreeValid = true;
++    } else {
++      diagSdFreeMB = 0u;
++      diagSdFreeValid = false;
++    }
 +  }
++  diagAssetsLoaded = true;
 +}
 +
 +void GamesActivity::runSelfTest() {
@@ -4734,6 +4740,7 @@ index 0000000..0000001
 +  const bool ok = readFileAll(kSelfTestTmp, back, 64u) && back.size() == probe.size() &&
 +                  games::crc32Bytes(back.data(), off) == games::readU32Le(&back[off]);
 +  Storage.remove(kSelfTestTmp);
++  if (ok) refreshDiagnosticsAssets(true);
 +  selfTestResult = ok ? "PASS: SD CRC32 round-trip OK" : "FAIL: CRC32 mismatch";
 +}
 +
@@ -4823,7 +4830,9 @@ index 0000000..0000001
 +      return show(Screen::Checklist);
 +    case 3: return show(Screen::WriterPrompt);
 +    case 4: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
-+    default: refreshDiagnosticsAssets(); return show(Screen::Diagnostics);
++    default:
++      if (!diagAssetsLoaded) refreshDiagnosticsAssets(false);
++      return show(Screen::Diagnostics);
 +  }
 +}
 +
@@ -5483,7 +5492,7 @@ index 0000000..0000001
 +      const std::string slotLine = "Dark: " + std::to_string(diagSlotsOk) + "/10 OK  Light: " +
 +                                   std::to_string(diagLightSlotsOk) + "/10 OK  Ref: " + std::to_string(diagRefsOk) + "/2";
 +      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 42, slotLine.c_str(), p.ink);
-+      std::string freeStr = "SD: --";
++      std::string freeStr = "SD: (Test)";
 +      if (diagSdFreeValid) {
 +        if (diagSdFreeMB >= 1024u) {
 +          freeStr = "SD: " + std::to_string(diagSdFreeMB / 1024u) + "." +
@@ -7535,7 +7544,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,676 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -8031,103 +8040,111 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Literal geometric Archimedean spiral (r = a + b*theta, 3.0 turns) unwinding past the leaf silhouette
-+// with a short, subtle stippled lead-in from the lit joint tip up to the leaf center (zero Flash arrays).
-+inline void drawSmokeSpiral(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
-+                            int minX, int minY, int maxX, int maxY, bool ink) {
++// Bold, organic wavy S-curve smoke ribbon with clustered 2x2 / multi-dot stipple strokes
++// (4-6px effective width, denser core, soft taper above the leaf tip, zero Flash arrays).
++inline void drawSmokeRibbon(const GfxRenderer& r, int startX, int startY, int centerCx, int leafTopY,
++                            int minTopY, bool ink) {
++  const int endY = std::max(minTopY, leafTopY - 56);
++  const float rise = static_cast<float>(startY - endY);
++  if (rise < 24.0f) return;
 +  const float sx = static_cast<float>(startX);
 +  const float sy = static_cast<float>(startY);
-+  const float cx = static_cast<float>(spiralCx);
-+  const float cy = static_cast<float>(spiralCy);
-+  // 1. Subtle stippled 1px lead-in rising from the lit ember tip to the leaf center.
-+  const float leadRise = sy - cy;
-+  if (leadRise > 8.0f) {
-+    float distAcc = 0.0f;
-+    float nextDot = 0.0f;
-+    float prevX = sx;
-+    float prevY = sy;
-+    constexpr int kLeadSteps = 120;
-+    for (int i = 0; i <= kLeadSteps; ++i) {
-+      const float t = static_cast<float>(i) / static_cast<float>(kLeadSteps);
-+      const float ease = t * t * (3.0f - 2.0f * t);
-+      const float px = sx + (cx - sx) * ease;
-+      const float py = sy - leadRise * t;
-+      if (i > 0) {
-+        const float dx = px - prevX;
-+        const float dy = py - prevY;
-+        distAcc += std::sqrt(dx * dx + dy * dy);
-+      }
-+      if (i == 0 || distAcc >= nextDot) {
-+        r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
-+        nextDot = distAcc + (3.2f + 2.4f * t);
-+      }
-+      prevX = px;
-+      prevY = py;
++  const float cx = static_cast<float>(centerCx);
++  constexpr float kTwoPi = 6.2831853f;
++  constexpr int kSteps = 220;
++  auto mixHash = [](uint32_t v) -> uint32_t {
++    v ^= v >> 16;
++    v *= 0x7feb352du;
++    v ^= v >> 15;
++    v *= 0x846ca68bu;
++    v ^= v >> 16;
++    return v;
++  };
++  auto evalCenter = [&](float t, float& outX, float& outY) {
++    const float pull = std::min(1.0f, t * 2.2f);
++    const float easePull = pull * pull * (3.0f - 2.0f * pull);
++    const float amp = 24.0f * std::pow(std::min(1.0f, t * 1.4f), 0.65f) * (1.0f - 0.22f * t);
++    outX = sx + (cx - sx) * easePull + std::sin(t * 2.25f * kTwoPi) * amp;
++    outY = sy - rise * t;
++  };
++  for (int i = 0; i <= kSteps; ++i) {
++    const float t = static_cast<float>(i) / static_cast<float>(kSteps);
++    float px = 0.0f, py = 0.0f;
++    evalCenter(t, px, py);
++    // Local tangent/normal for natural ribbon thickness across bends
++    float tx = 0.0f, ty = 0.0f;
++    evalCenter(std::min(1.0f, t + 0.01f), tx, ty);
++    float dx = tx - px;
++    float dy = ty - py;
++    const float len = std::sqrt(dx * dx + dy * dy);
++    float nx = 1.0f, ny = 0.0f;
++    if (len > 0.001f) {
++      nx = -dy / len;
++      ny = dx / len;
 +    }
-+  }
-+  // 2. True Archimedean spiral (r = a + b*theta): 3.0 full turns expanding to ~153px max radius.
-+  //    Gradually widens arc-length dot stride on the outer ring so it dissipates before the 2x3 border.
-+  constexpr float kA = 8.0f;
-+  constexpr float kB = 7.7f;
-+  constexpr float kMaxTheta = 18.8495559f;  // 3.0 * 2 * pi
-+  constexpr int kSpiralSteps = 720;
-+  float sDist = 0.0f;
-+  float sNext = 0.0f;
-+  float spPrevX = cx + kA;
-+  float spPrevY = cy;
-+  for (int i = 1; i <= kSpiralSteps; ++i) {
-+    const float u = static_cast<float>(i) / static_cast<float>(kSpiralSteps);
-+    const float theta = kMaxTheta * u;
-+    const float rad = kA + kB * theta;
-+    const float px = cx + std::cos(theta) * rad;
-+    const float py = cy + std::sin(theta) * rad;
-+    const float dx = px - spPrevX;
-+    const float dy = py - spPrevY;
-+    sDist += std::sqrt(dx * dx + dy * dy);
-+    if (sDist >= sNext) {
-+      const int ix = static_cast<int>(px);
-+      const int iy = static_cast<int>(py);
-+      if (ix >= minX && ix <= maxX && iy >= minY && iy <= maxY) {
-+        r.fillRect(ix, iy, 1, 1, ink);
-+      }
-+      const float stride = 3.0f + 7.5f * (u * u);  // crisp 3px inner -> airy 10.5px outer dissipation
-+      sNext = sDist + stride;
++    // Effective ribbon width: tight 4px near ember -> bold ~6.5px mid plume -> soft taper near top
++    const float taper = (t < 0.72f) ? 1.0f : std::max(0.25f, 1.0f - (t - 0.72f) * 2.68f);
++    const float hw = (2.0f + 1.4f * std::sin(t * 3.14159265f)) * taper;
++    const bool fadingTop = (t > 0.84f);
++    const uint32_t h0 = mixHash(static_cast<uint32_t>(i) * 31u + 17u);
++    // 1. Denser clustered core (2x2 blocks through lower/mid, 1x1 fade at very top)
++    const bool drawCore = fadingTop ? ((i % 3 == 0) || ((h0 & 3u) == 0u)) : ((i % 2 == 0) || ((h0 & 3u) != 0u));
++    if (drawCore) {
++      const int coreSz = (t > 0.78f) ? 1 : 2;
++      r.fillRect(static_cast<int>(px) - (coreSz / 2), static_cast<int>(py) - (coreSz / 2), coreSz, coreSz, ink);
 +    }
-+    spPrevX = px;
-+    spPrevY = py;
++    // 2. Feathered ribbon shoulders along local normal (zero solid connected stroke)
++    if (!fadingTop || (i % 2 == 0)) {
++      for (int side = -1; side <= 1; side += 2) {
++        const uint32_t hs = mixHash(static_cast<uint32_t>(i) * 97u + static_cast<uint32_t>(side + 2) * 53u);
++        const float frac = (side < 0 ? -1.0f : 1.0f) * (0.55f + 0.45f * static_cast<float>(hs & 7u) / 7.0f);
++        const uint32_t thresh = fadingTop ? 2u : ((t > 0.65f) ? 4u : 5u);
++        if ((hs >> 4 & 7u) < thresh) {
++          const int ex = static_cast<int>(px + nx * hw * frac);
++          const int ey = static_cast<int>(py + ny * hw * frac);
++          const int sz = (t < 0.60f && ((hs >> 8) & 3u) == 0u) ? 2 : 1;
++          r.fillRect(ex - (sz / 2), ey - (sz / 2), sz, sz, ink);
++        }
++      }
++    }
 +  }
 +}
 +
-+// Minimal, high-contrast 1-bit smoking joint colophon silhouette (smoke trail drawn separately behind leaf).
++// Scaled-up, high-contrast 1-bit smoking joint colophon silhouette (~1.5x longer, +2px thicker cone).
 +inline void drawJointAccent(const GfxRenderer& r, int cx, int cy, bool ink, bool bg) {
-+  // Flank with quiet balanced colophon hairline rules and 1px stop ticks.
-+  r.fillRect(cx - 56, cy, 22, 1, ink);
-+  r.fillRect(cx - 31, cy - 1, 1, 3, ink);
-+  r.fillRect(cx + 34, cy, 22, 1, ink);
-+  r.fillRect(cx + 30, cy - 1, 1, 3, ink);
++  // Wider symmetrical flanking colophon hairline rules and crisp 1px stop ticks.
++  r.fillRect(cx - 76, cy, 28, 1, ink);
++  r.fillRect(cx - 43, cy - 2, 1, 5, ink);
++  r.fillRect(cx + 48, cy, 28, 1, ink);
++  r.fillRect(cx + 43, cy - 2, 1, 5, ink);
 +
-+  // Horizontal tapered cone centered slightly left of smoke plume: crutch left -> ember tip right
-+  const int x0 = cx - 22;
-+  const int bodyLen = 38;
-+  // Crutch filter tip (solid slim band with crisp collar)
-+  r.fillRect(x0, cy - 1, 6, 3, ink);
-+  r.fillRect(x0 + 6, cy - 2, 1, 5, bg);
-+  // Tapered rolled-paper cone body
-+  for (int i = 7; i < bodyLen; ++i) {
-+    const int halfH = (i < 16) ? 1 : ((i < 29) ? 2 : 3);
++  // Horizontal tapered cone: crutch/filter left -> bold ember tip right
++  const int x0 = cx - 32;
++  const int bodyLen = 58;
++  // Distinct wider crutch filter band (10px wide, 5px tall) with internal fold notch + collar gap
++  r.fillRect(x0, cy - 2, 10, 5, ink);
++  r.fillRect(x0 + 4, cy - 1, 1, 3, bg);
++  r.fillRect(x0 + 10, cy - 3, 1, 7, bg);
++  // Tapered rolled-paper cone body (5px -> 7px -> 9px tall)
++  for (int i = 11; i < bodyLen; ++i) {
++    const int halfH = (i < 22) ? 2 : ((i < 38) ? 3 : 4);
 +    r.fillRect(x0 + i, cy - halfH, 1, halfH * 2 + 1, ink);
 +  }
-+  // Diagonal paper seam stripe (bg) so cone reads clearly on 1-bit e-ink
-+  for (int i = 10; i < bodyLen - 4; i += 6) {
-+    r.fillRect(x0 + i, cy - 1, 1, 1, bg);
-+    r.fillRect(x0 + i + 1, cy, 1, 1, bg);
++  // Crisp diagonal paper seam stripes (bg) for unmistakable rolled-cone silhouette
++  for (int i = 15; i < bodyLen - 5; i += 8) {
++    r.fillRect(x0 + i, cy - 2, 1, 1, bg);
++    r.fillRect(x0 + i + 1, cy - 1, 1, 1, bg);
++    r.fillRect(x0 + i + 2, cy, 1, 1, bg);
++    r.fillRect(x0 + i + 3, cy + 1, 1, 1, bg);
 +  }
-+  // Lit ember gap + crisp ash tip
++  // Bold burning ember gap + 3px ember tip + stippled ash edge
 +  const int tipX = x0 + bodyLen;
-+  r.fillRect(tipX, cy - 2, 1, 5, bg);
-+  r.fillRect(tipX + 1, cy - 2, 2, 5, ink);
-+  r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
-+
++  r.fillRect(tipX, cy - 4, 1, 9, bg);
++  r.fillRect(tipX + 1, cy - 4, 3, 9, ink);
++  r.fillRect(tipX + 4, cy - 3, 1, 2, ink);
++  r.fillRect(tipX + 4, cy, 1, 2, ink);
++  r.fillRect(tipX + 4, cy + 3, 1, 1, ink);
++  r.fillRect(tipX + 5, cy - 1, 1, 3, ink);
 +}
 +
 +// Tightened Home status bar inset cleanly inside the inner Bookplate frame.
@@ -8690,7 +8707,7 @@ index 2d8d7d5..e329878
 +  const int hintH = std::max(40, metrics.buttonHintsHeight);
 +  const int footY = pageHeight - (frameInset + 1) - hintH;
 +  const int jointCx = pageWidth / 2;
-+  const int jointCy = footY - 13;
++  const int jointCy = footY - 22;
 +  const int leafCx = pageWidth / 2;
 +  const int leafCy = (pageHeight + x4c::kHeaderH + 220) / 2;
 +
@@ -8848,9 +8865,9 @@ index 2d8d7d5..e329878
 +    }
 +  }
 +
-+  // Z-ORDER 2: Literal Archimedean spiral (r = a + b*theta) behind the leaf, clipped cleanly inside the 2x3 border.
-+  x4c::drawSmokeSpiral(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy,
-+                       pad + 8, gridTop + 8, pad + innerW - 8, gridTop + totalGridH - 8, p.ink);
++  // Z-ORDER 2: Bold organic wavy stippled smoke ribbon behind the leaf, fading below the hero card.
++  const int leafTopY = static_cast<int>(static_cast<float>(leafCy) + leafRad * 0.22f - leafRad);
++  x4c::drawSmokeRibbon(renderer, jointCx + 28, jointCy - 5, leafCx, leafTopY, cardY + cardH + 14, p.ink);
 +
 +  // Z-ORDER 3: Full-weight botanical leaf watermark centerpiece (subtle = false).
 +  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy, static_cast<int>(leafRad), p.ink, false);
