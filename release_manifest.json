@@ -1,22 +1,81 @@
 {
-  "generatedAt": "2026-12-26T01:55:58.662549+00:00",
-  "commit": "1e4b74d",
+  "version": "v9.0",
+  "generatedAt": "2026-12-26T14:43:55.149829+00:00",
+  "baseCommit": "1ebb25e",
   "patch": {
-    "files": 38,
-    "hunks": 44,
-    "safeCloseCalls": 29,
+    "files": 44,
+    "hunks": 68,
+    "safeCloseCalls": 45,
     "rawCloseCalls": 0,
-    "sha256": "b8e4685f6bbe0f55cfdd1cced0dabbaa833b0e6065d3125ca9044b72fe5414da"
+    "bytes": 307608,
+    "sha256": "1e81b969c511ecc215736f4432c140b938a4134bb2af48743bf90c8a280ef305"
   },
-  "cppHostTests": "skipped_no_gpp_in_host_env",
-  "decks": {
-    "macro_econ.deck": {
-      "bytes": 3583,
-      "sha256": "3668f3a627aa962933816d6035ffa33c7b7fbd468be3a5a908312cdde7d50ff5"
+  "sdScreensaversDark": {
+    "slot1.bin": {
+      "bytes": 48000,
+      "sha256": "cf43768e19e9bee4552ed3022038c67d9af5c98747ae9b3807a6a6c57c5cbbc9"
     },
-    "trivia.deck": {
-      "bytes": 349,
-      "sha256": "3f25a1145a57d975f49afdecaddd9c048b399295595d69c8ae931e5a509493be"
+    "slot2.bin": {
+      "bytes": 48000,
+      "sha256": "60f753066ebc75c5581f743fabe199535007b5a1281750bfcb2a46353e2f01c3"
+    },
+    "slot3.bin": {
+      "bytes": 48000,
+      "sha256": "6fa5b512beefabe9a9551529883ea562e69c01a14289aee0d5586c857bc7bacf"
+    },
+    "slot4.bin": {
+      "bytes": 48000,
+      "sha256": "137eb460a8d028eabef2e0f6523dec1343ffb48d0895e9f38a272d65eefa4b53"
+    },
+    "slot5.bin": {
+      "bytes": 48000,
+      "sha256": "449ac21a7d7c7c8bbe2de54ed0c242321eaa39d9f3ced4a412fa7a4e1632e66d"
+    },
+    "slot6.bin": {
+      "bytes": 48000,
+      "sha256": "98b880e22c2b66abaed5759ff255d8d8f6576c19aafa98d49f85a4066da0a58a"
+    },
+    "slot7.bin": {
+      "bytes": 48000,
+      "sha256": "5d12b947537e726f4be7209acf3e4d6b2c201f743a4efcbb0c69fcfe9317dd9a"
+    },
+    "slot8.bin": {
+      "bytes": 48000,
+      "sha256": "70685d37350580bce1733fc0c79b31dd7b18e40e0c3a83263a954a9860f28a88"
+    }
+  },
+  "sdScreensaversLight": {
+    "slot1.bin": {
+      "bytes": 48000,
+      "sha256": "32e27192b0744daaf27a7edeea1d4be5f0c5da10d846d8a8fec90414fe170ae2"
+    },
+    "slot2.bin": {
+      "bytes": 48000,
+      "sha256": "3da3a570007a3ea5274f9543c237076eae5bf846a65b77b6ea262c0a556a7c9e"
+    },
+    "slot3.bin": {
+      "bytes": 48000,
+      "sha256": "b69ee4072c06961e1d91ab019b2c4ba5b487126b41f283da02900dbe0e3de319"
+    },
+    "slot4.bin": {
+      "bytes": 48000,
+      "sha256": "821a4df1fc90eba21aaa3ee8b33fbb27d2474d98bdd8d2814cbf92a1dbd5f493"
+    },
+    "slot5.bin": {
+      "bytes": 48000,
+      "sha256": "fce9c73037f21d3bef8e822ab974081f9e0fa45fa6001dc5cfe5e5b252600545"
+    },
+    "slot6.bin": {
+      "bytes": 48000,
+      "sha256": "621c5a5c0d1febe6bc864adf1966ed9fe0f35d58cbff5547c2d4437c029a5fbf"
+    },
+    "slot7.bin": {
+      "bytes": 48000,
+      "sha256": "02859d44a86e59be052182059029c87730fa7b5586b0a377f5b62bdc4578a7f7"
+    },
+    "slot8.bin": {
+      "bytes": 48000,
+      "sha256": "d7b10c837bc351e98835a9350536177449dfa63b178ab2c476df5351350f699f"
     }
   },
   "previews": {
@@ -32,29 +91,79 @@
       "bytes": 1152054,
       "sha256": "ca2798076e34ddb15f80de7cc351e62f4d4bf00226a04605f7b5781fbc415723"
     },
-    "sleep_01_smoke_poster.bmp": {
+    "sleep_01_pine_squirrel.bmp": {
       "bytes": 1152054,
-      "sha256": "3e26461535b32ed6b3fa6632fbffe22b0a0818879509fd1c919c8fd7f1009ab2"
+      "sha256": "28eeed7d7d86d1883a02a88090264ac9941e33a0935893db9a9de2ab8c799e58"
     },
     "sleep_02_sonoran.bmp": {
       "bytes": 1152054,
-      "sha256": "4e97ddcffb68a5b0fd73be0c339ed564626770fe71cb84984ec1e6233a9f135f"
+      "sha256": "3fd754a5b9e695ce8ff1706c6fdd7aaf3ecd6e5ff025d0e5b735a91c6a49a634"
     },
-    "sleep_03_desert_moon.bmp": {
+    "sleep_03_smoke_dragon.bmp": {
       "bytes": 1152054,
-      "sha256": "6ff6734bb4a16daa94cba68c0ee3fd9a1b4445e6b25858fb7b9ad37b291ab9eb"
+      "sha256": "e9926c66b40e08f50b54bf8f67c2065e6044941528940bf7dbcdca7c98af1a97"
     },
-    "sleep_04_mountain_cabin.bmp": {
+    "sleep_04_desert_owl.bmp": {
       "bytes": 1152054,
-      "sha256": "82e67b642262db396268d776c392ceed918257e9c065b61f4ce679cd7b7b5cc0"
+      "sha256": "5557f5371031ac943eba784965826c19ba08db19fdd35461ccafc494324b4f73"
     },
     "sleep_05_botanica.bmp": {
       "bytes": 1152054,
-      "sha256": "057715e5f9065169af75d46841eaa919308df5980fc5b11c95fd25a0c3f63f1b"
+      "sha256": "048836aebe82d8ab94c96117a6dc8a1bd08aece489c77ab11c2c7e73560ae5da"
     },
-    "sleep_06_topo_map.bmp": {
+    "sleep_06_botanical_skull.bmp": {
       "bytes": 1152054,
-      "sha256": "66d687166861116635e7cbd703c0d28885885f2fb3dd81160d8112ed12eaae3c"
+      "sha256": "4060e69e8146bcea776d1a292639325b26357f8c783b34b470dbc4ca0939a9fa"
+    },
+    "sleep_07_incense_brass.bmp": {
+      "bytes": 1152054,
+      "sha256": "123976cb57b1c5a718e09eea77c71308a87e5e3c6d27eaffc7346ba932c45d8d"
+    },
+    "sleep_08_lowrider_herbarium.bmp": {
+      "bytes": 1152054,
+      "sha256": "bc00d5aa3a0a9459434a1a8004bf850be21b4e64ab63fecb108fc8813bd667a0"
+    },
+    "contact_dark.png": {
+      "bytes": 770226,
+      "sha256": "7df845c1214f13ed2b91245ba719f4dab36b36c68deebec35b0bc01c4a4b7544"
+    },
+    "contact_light.png": {
+      "bytes": 767842,
+      "sha256": "77040aecac40f1502389f6ab7795f09306893ecae9e7b2d28f4f07853d9bed3a"
+    }
+  },
+  "decks": {
+    "college_algebra.deck": {
+      "bytes": 6408,
+      "sha256": "ed38516b4f9f672dfc02773ba60ba4d57569f605d9233aef8bc90d89736eae0d"
+    },
+    "literature_philosophy.deck": {
+      "bytes": 6190,
+      "sha256": "3bd4172fdf8cf43b6b385a47e457a40c3cd93702cb0e9bb4875f169220bb381f"
+    },
+    "logic_fallacies_vocab.deck": {
+      "bytes": 6782,
+      "sha256": "0de43ce1874983c27e3e906ffb57ad39f3a7cb8f12c1fdf403cc8909a528e126"
+    },
+    "macro_econ.deck": {
+      "bytes": 3583,
+      "sha256": "3668f3a627aa962933816d6035ffa33c7b7fbd468be3a5a908312cdde7d50ff5"
+    },
+    "science_foundations.deck": {
+      "bytes": 6842,
+      "sha256": "731b7ddd754b727c98f0331791fbe97fcb405990bace13e0d24da1bc97110c14"
+    },
+    "trivia.deck": {
+      "bytes": 17962,
+      "sha256": "7ae4ffbba417d2cc20c126582b201396d3655499414adfb0f86cc0558c00688e"
+    },
+    "us_history.deck": {
+      "bytes": 8346,
+      "sha256": "bc51bce08c70bf8fd5be967fc48c67c10f08123c6d921d7a526f5874d6cd0d24"
+    },
+    "world_geography.deck": {
+      "bytes": 6773,
+      "sha256": "3d0061ec61b4601e7c9eeb4c1ab1d8eb9eef02a43945045591d89661e102317d"
     }
   }
 }

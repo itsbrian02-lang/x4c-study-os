@@ -178,11 +178,29 @@ void testChessAndHighScores() {
   hs.themeId = 2u;
   hs.sleepMask = 0x3Du;
   hs.pinnedSleep = 0xFFu;
+  for (uint8_t mode = 0u; mode <= 3u; ++mode) {
+    hs.sleepPolarityMode = mode;
+    std::vector<uint8_t> mb;
+    hs.serialize(mb);
+    games::HighScoreData mbBack;
+    assert(mbBack.deserialize(mb.data(), mb.size()));
+    assert(mbBack.sleepPolarityMode == mode);
+  }
+  // Out-of-range sleepPolarityMode (> 3) clamps cleanly to 0 (AUTO).
+  hs.sleepPolarityMode = 9u;
+  std::vector<uint8_t> clampBuf;
+  hs.serialize(clampBuf);
+  games::HighScoreData clampBack;
+  assert(clampBack.deserialize(clampBuf.data(), clampBuf.size()));
+  assert(clampBack.sleepPolarityMode == 0u);
+
+  hs.sleepPolarityMode = 2u;
   std::vector<uint8_t> buf;
   hs.serialize(buf);
   games::HighScoreData back;
   assert(back.deserialize(buf.data(), buf.size()));
-  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x3Du);
+  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x3Du &&
+         back.sleepPolarityMode == 2u);
   buf[10] ^= 0x55u;
   assert(!back.deserialize(buf.data(), buf.size()));
 }

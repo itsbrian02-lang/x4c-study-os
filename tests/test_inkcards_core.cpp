@@ -703,6 +703,23 @@ void testReadingStats() {
   inkcards::ReadingStats migrated;
   assert(migrated.load(lmr));
   assert(migrated.totalPages == 42u && migrated.totalMinutes == 35u && migrated.dailyGoalMinutes == 20u);
+
+  // booksFinished dedupe: exiting same finished book repeatedly only counts once.
+  inkcards::ReadingStats fin;
+  fin.recordSession(700u, 5u, 10u, "The Road", 99u, true);
+  assert(fin.booksFinished == 1u);
+  fin.recordSession(700u, 1u, 2u, "The Road", 100u, true);
+  assert(fin.booksFinished == 1u);
+  inkcards::MemoryWriter fmw;
+  assert(fin.save(fmw));
+  inkcards::MemoryReader fmr(fmw.bytes());
+  inkcards::ReadingStats finLoaded;
+  assert(finLoaded.load(fmr));
+  assert(finLoaded.booksFinished == 1u);
+  finLoaded.recordSession(701u, 0u, 5u, "The Road", 100u, true);
+  assert(finLoaded.booksFinished == 1u);
+  finLoaded.recordSession(701u, 10u, 12u, "Dune", 100u, true);
+  assert(finLoaded.booksFinished == 2u);
 }
 
 }  // namespace
