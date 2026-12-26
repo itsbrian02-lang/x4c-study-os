@@ -1,0 +1,41 @@
+front,back,hint,notes,tags
+What does Newton's First Law describe?,Inertia,Gravity|Momentum conservation|Action-reaction,Objects keep their velocity unless acted on by a net force.,physics
+What is Newton's Second Law equation?,F = ma,E = mc^2|P = mv|W = Fd,Net force equals mass times acceleration.,physics
+What SI unit measures electric current?,Ampere,Volt|Ohm|Watt,Named after French physicist Andre-Marie Ampere.,physics
+What SI unit measures electrical resistance?,Ohm,Watt|Volt|Joule,Defined by Ohm's Law: R = V / I.,physics
+What SI unit measures power (energy per second)?,Watt,Joule|Newton|Pascal,1 watt equals 1 joule per second.,physics
+What law links voltage current and resistance (V = IR)?,Ohm's Law,Coulomb's Law|Faraday's Law|Hooke's Law,Foundational rule of electrical circuits.,physics
+What phenomenon bends light as it enters a medium of different speed?,Refraction,Reflection|Diffraction|Polarization,Makes straws look bent in a glass of water.,physics
+What phenomenon shifts a wave's pitch as its source moves toward or away?,Doppler effect,Photoelectric effect|Coriolis effect|Compton effect,Causes siren pitch drops and cosmic redshift.,physics
+What particle has no electric charge and sits inside the atomic nucleus?,Neutron,Proton|Electron|Photon,Gives atoms different isotopes without changing element.,chemistry
+What number defines the identity of a chemical element?,Atomic number,Mass number|Atomic mass|Valence count,Equal to the number of protons in the nucleus.,chemistry
+What is the chemical symbol for Iron?,Fe,Ir|In|I,From Latin ferrum.,chemistry
+What is the chemical symbol for Sodium?,Na,So|Sd|S,From Latin natrium.,chemistry
+What is the chemical symbol for Potassium?,K,Po|Pt|P,From Neo-Latin kalium.,chemistry
+What is the chemical symbol for Silver?,Ag,Si|Sv|Au,From Latin argentum.,chemistry
+What group of elements on the far right of the periodic table rarely reacts?,Noble gases,Alkali metals|Halogens|Transition metals,Full outer electron shells (He Ne Ar Kr Xe Rn).,chemistry
+Which type of chemical bond involves sharing pairs of electrons?,Covalent bond,Ionic bond|Metallic bond|Hydrogen bond,Ionic bonds transfer electrons; covalent bonds share them.,chemistry
+What is the most electronegative element on the periodic table?,Fluorine,Oxygen|Chlorine|Nitrogen,Pulls bonding electrons more strongly than any other atom.,chemistry
+What does Avogadro's number (~6.022 x 10^23) count?,Particles per mole,Protons in uranium|Photons per watt|Meters per parsec,Links microscopic atoms to gram-scale chemistry.,chemistry
+What scale rates mineral scratch hardness from 1 (talc) to 10 (diamond)?,Mohs scale,Richter scale|Kelvin scale|Fujita scale,Created by German geologist Friedrich Mohs in 1812.,earth
+Which type of rock forms from cooled molten magma or lava?,Igneous,Sedimentary|Metamorphic|Alluvial,Examples include granite (intrusive) and basalt (extrusive).,earth
+Which rock type is built from compressed layers of sediment and fossils?,Sedimentary,Igneous|Metamorphic|Volcanic,Examples: limestone sandstone and shale.,earth
+Which rock type forms when heat and pressure alter existing rock?,Metamorphic,Sedimentary|Igneous|Basalt,Limestone becomes marble; shale becomes slate.,earth
+What apparent force curves winds right in the Northern Hemisphere?,Coriolis effect,Doppler effect|Centripetal force|Bernoulli effect,Driven by Earth's rotation; powers cyclone spin.,earth
+What is the energy currency molecule used inside living cells?,ATP,DNA|RNA|NADH,Adenosine triphosphate powers muscle contraction and enzymes.,biology
+Which cell division process creates two genetically identical daughter cells?,Mitosis,Meiosis|Binary fission|Transcription,Meiosis halves chromosomes to make gametes (sperm/egg).,biology
+Which process copies DNA into messenger RNA?,Transcription,Translation|Replication|Mutation,Translation then reads mRNA at ribosomes to make proteins.,biology
+What type of biological molecule acts as a catalyst to speed reactions?,Enzyme,Lipid|Carbohydrate|Nucleic acid,Lowers activation energy without being consumed.,biology
+What hormone made by the pancreas lowers blood glucose levels?,Insulin,Glucagon|Adrenaline|Cortisol,Glucagon does the opposite—raises blood glucose.,biology
+Which part of the eye contains rods and cones to sense light?,Retina,Cornea|Iris|Lens,Cones detect color; rods excel in dim light.,biology
+How many chambers does the human heart have?,4,2|3|6,Two upper atria and two lower ventricles.,biology
+Which vessel type carries blood away from the heart?,Arteries,Veins|Capillaries|Lymphatics,Memory aid: Arteries = Away.,biology
+Who formulated the theory of evolution by natural selection?,Charles Darwin,Gregor Mendel|Alfred Wallace|Jean-Baptiste Lamarck,Published On the Origin of Species in 1859.,biology
+Who is known as the father of modern genetics for pea-plant studies?,Gregor Mendel,Charles Darwin|Rosalind Franklin|Thomas Hunt Morgan,Discovered dominant and recessive inheritance ratios.,biology
+What is the closest star to Earth after the Sun?,Proxima Centauri,Sirius|Alpha Centauri A|Betelgeuse,About 4.24 light-years away.,space
+What unit equals the distance light travels in one year (~9.46 trillion km)?,Light-year,Astronomical unit|Parsec|Fathom,Measures distance not time.,space
+What equals the average distance from Earth to the Sun (~150 million km)?,Astronomical unit,Light-year|Parsec|Kelvin,1 AU is handy for solar-system scale distances.,space
+What giant black hole sits at the center of the Milky Way?,Sagittarius A*,Cygnus X-1|M87*|Andromeda Core,Directly imaged by the Event Horizon Telescope in 2022.,space
+What effect describes how fast fluid flow produces lower pressure?,Bernoulli's principle,Pascal's law|Archimedes' principle|Boyle's law,Helps explain aerodynamic lift and carburetors.,physics
+What principle says a submerged object feels upward force equal to displaced fluid?,Archimedes' principle,Pascal's law|Hooke's law|Bernoulli's principle,Why steel ships float while steel marbles sink.,physics
+What law states energy cannot be created or destroyed only transformed?,Conservation of energy,Second law of thermodynamics|Entropy law|Ideal gas law,First law of thermodynamics.,physics

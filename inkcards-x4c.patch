@@ -2084,12 +2084,15 @@ diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sl
 index 9e59ed5..b01bf5d
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
-@@ -1,21 +1,67 @@
+@@ -1,21 +1,122 @@
  #include "BootActivity.h"
  
  #include <GfxRenderer.h>
 -#include <I18n.h>
  
++#include <algorithm>
++#include <cmath>
++
 +#include "activities/boot_sleep/SleepActivity.h"
  #include "fontIds.h"
 -#include "images/Logo120.h"
@@ -2131,21 +2134,73 @@ index 9e59ed5..b01bf5d
 +  renderer.drawLine(rx, by, rx - tk, by, 2, true);
 +  renderer.drawLine(rx, by, rx, by - tk, 2, true);
 +
-+  // Crisp 1-bit geometric diamond/leaf emblem.
-+  const int ecY = cy - 72;
-+  const int er = 48;
-+  const int outerDiamondX[4] = {cx, cx + er, cx, cx - er};
-+  const int outerDiamondY[4] = {ecY - er, ecY, ecY + er, ecY};
-+  renderer.fillPolygon(outerDiamondX, outerDiamondY, 4, true);
-+  const int innerDiamondX[4] = {cx, cx + er - 14, cx, cx - (er - 14)};
-+  const int innerDiamondY[4] = {ecY - (er - 14), ecY, ecY + (er - 14), ecY};
-+  renderer.fillPolygon(innerDiamondX, innerDiamondY, 4, false);
-+  const int coreX[4] = {cx, cx + 14, cx, cx - 14};
-+  const int coreY[4] = {ecY - 22, ecY, ecY + 14, ecY};
-+  renderer.fillPolygon(coreX, coreY, 4, true);
-+  renderer.drawLine(cx, ecY - 12, cx, ecY + 26, 2, false);
-+  renderer.drawLine(cx, ecY - 2, cx - 9, ecY - 10, 1, false);
-+  renderer.drawLine(cx, ecY - 2, cx + 9, ecY - 10, 1, false);
++  // Compact 1-bit 7-leaflet cannabis leaf mark matching HomeActivity watermark weight.
++  // Strictly contained inside the prior diamond bounding box (radius=48 at cx, cy-72).
++  {
++    const int ecY = cy - 72;
++    const float radF = 44.0f;
++    const float baseX = static_cast<float>(cx);
++    const float baseY = static_cast<float>(ecY) + 12.0f;
++    const float degToRad = 0.0174532925f;
++    static constexpr float kAnglesDeg[7] = {-115.0f, -75.0f, -38.0f, 0.0f, 38.0f, 75.0f, 115.0f};
++    static constexpr float kLengths[7] = {0.42f, 0.68f, 0.88f, 1.00f, 0.88f, 0.68f, 0.42f};
++    static constexpr float kWidths[7] = {0.09f, 0.12f, 0.14f, 0.15f, 0.14f, 0.12f, 0.09f};
++    auto dot = [&](int px, int py, int sz) { renderer.fillRect(px - (sz / 2), py - (sz / 2), sz, sz, true); };
++    auto stippleLine = [&](int x0, int y0, int x1, int y1, int stride, int dotSz) {
++      const int dx = std::abs(x1 - x0);
++      const int dy = std::abs(y1 - y0);
++      const int steps = std::max(dx, dy);
++      if (steps <= 0) {
++        dot(x0, y0, dotSz);
++        return;
++      }
++      const int inc = std::max(1, stride);
++      for (int i = 0; i <= steps; i += inc) {
++        dot(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, dotSz);
++      }
++    };
++    for (int l = 0; l < 7; ++l) {
++      const float ang = (kAnglesDeg[l] - 90.0f) * degToRad;
++      const float ca = std::cos(ang);
++      const float sa = std::sin(ang);
++      const float nx = -sa;
++      const float ny = ca;
++      const float len = radF * kLengths[l];
++      const float maxW = radF * kWidths[l];
++      const int tipX = static_cast<int>(baseX + ca * len);
++      const int tipY = static_cast<int>(baseY + sa * len);
++      renderer.drawLine(static_cast<int>(baseX), static_cast<int>(baseY), tipX, tipY, (l == 3) ? 2 : 1, true);
++      int prevLX = static_cast<int>(baseX);
++      int prevLY = static_cast<int>(baseY);
++      int prevRX = prevLX;
++      int prevRY = prevLY;
++      constexpr int segs = 10;
++      for (int s = 1; s <= segs; ++s) {
++        const float t = static_cast<float>(s) / static_cast<float>(segs);
++        const float env = std::sin(t * 3.14159265f) * (1.0f - 0.18f * t);
++        const float tooth = (s % 2 == 0) ? 1.0f : 0.72f;
++        const float hw = maxW * env * tooth;
++        const float sx = baseX + ca * (len * t);
++        const float sy = baseY + sa * (len * t);
++        const int lx = static_cast<int>(sx + nx * hw);
++        const int ly = static_cast<int>(sy + ny * hw);
++        const int rx = static_cast<int>(sx - nx * hw);
++        const int ry = static_cast<int>(sy - ny * hw);
++        stippleLine(prevLX, prevLY, lx, ly, 2, 2);
++        stippleLine(prevRX, prevRY, rx, ry, 2, 2);
++        if (s % 2 == 0 && hw > 1.8f) {
++          stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, 3, 1);
++          stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, 3, 1);
++        }
++        prevLX = lx;
++        prevLY = ly;
++        prevRX = rx;
++        prevRY = ry;
++      }
++    }
++    renderer.drawLine(static_cast<int>(baseX), static_cast<int>(baseY),
++                      static_cast<int>(baseX) + 2, static_cast<int>(baseY) + 18, 2, true);
++  }
 +
 +  renderer.drawCenteredText(UI_12_FONT_ID, cy + 4, safeMode ? "X4C // SAFE MODE" : "X4C // STUDY OS", true,
 +                            EpdFontFamily::BOLD);
@@ -2415,7 +2470,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,395 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2453,6 +2508,16 @@ index 0000000..0000001
 +}
 +
 +size_t yearBucket(uint32_t day) { return static_cast<size_t>((day / 30u) % 12u); }
++
++bool truncatedTitleEquals(const char* stored, const char* incoming) {
++  for (size_t i = 0u; i + 1u < kReadingStatsTitleCap; ++i) {
++    const char a = stored[i];
++    const char b = incoming[i];
++    if (a != b) return false;
++    if (a == '\0') return true;
++  }
++  return stored[kReadingStatsTitleCap - 1u] == '\0';
++}
 +
 +uint32_t fnv1aTitleHash(const char* s) {
 +  if (s == nullptr || s[0] == '\0') return 0u;
@@ -2595,7 +2660,7 @@ index 0000000..0000001
 +                                        const char* bookTitle, uint8_t progressPercent,
 +                                        bool bookFinished) {
 +  const bool newBook = (bookTitle != nullptr && bookTitle[0] != '\0' &&
-+                        std::strncmp(lastBookTitle, bookTitle, kReadingStatsTitleCap) != 0);
++                        !truncatedTitleEquals(lastBookTitle, bookTitle));
 +  if (newBook) {
 +    if (booksStarted < 0xFFFFu) ++booksStarted;
 +    lastBookMinutes = 0u;
@@ -2614,7 +2679,8 @@ index 0000000..0000001
 +  }
 +
 +  const uint32_t prevMins = lastBookSeconds / 60u;
-+  lastBookSeconds += secondsRead;
++  const uint32_t maxU32 = 0xFFFFFFFFu;
++  lastBookSeconds = (secondsRead > maxU32 - lastBookSeconds) ? maxU32 : (lastBookSeconds + secondsRead);
 +  const uint32_t newMins = lastBookSeconds / 60u;
 +  lastBookMinutes = newMins;
 +  const uint32_t deltaMins = newMins > prevMins ? (newMins - prevMins) : 0u;
@@ -2627,10 +2693,10 @@ index 0000000..0000001
 +    const uint32_t prevTodayPages = todayPages;
 +    rolloverToDay(todayDay);
 +    if (pagesRead > 0u || deltaMins > 0u) {
-+      if (prevDay == 0u || prevDay + 1u < todayDay) {
++      if (prevDay == 0u || (todayDay > prevDay && (todayDay - prevDay) > 1u)) {
 +        streakDays = 1u;
-+      } else if (prevDay + 1u == todayDay) {
-+        streakDays += 1u;
++      } else if (todayDay > prevDay && (todayDay - prevDay) == 1u) {
++        if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
 +      } else if (prevTodayPages == 0u && streakDays == 0u) {
 +        streakDays = 1u;
 +      }
@@ -2656,7 +2722,8 @@ index 0000000..0000001
 +void ReadingStats::recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
 +                                 const char* bookTitle, uint8_t progressPercent,
 +                                 bool bookFinished) {
-+  recordSessionSeconds(todayDay, pagesRead, minutesRead * 60u, bookTitle, progressPercent, bookFinished);
++  const uint32_t cappedMins = minutesRead > (0xFFFFFFFFu / 60u) ? (0xFFFFFFFFu / 60u) : minutesRead;
++  recordSessionSeconds(todayDay, pagesRead, cappedMins * 60u, bookTitle, progressPercent, bookFinished);
 +}
 +
 +bool ReadingStats::verifyCrc(ByteReader& r) {
@@ -2711,7 +2778,8 @@ index 0000000..0000001
 +  lastBookMinutes = readU32Le(&buf[110]);
 +  lastBookSeconds = readU32Le(&buf[114]);
 +  if (lastBookSeconds == 0u && lastBookMinutes > 0u) {
-+    lastBookSeconds = lastBookMinutes * 60u;
++    const uint32_t capped = lastBookMinutes > (0xFFFFFFFFu / 60u) ? (0xFFFFFFFFu / 60u) : lastBookMinutes;
++    lastBookSeconds = capped * 60u;
 +  }
 +
 +  if (isV1) {
@@ -2908,7 +2976,7 @@ index 3ca7e52..6da0a2c
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +59,299 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +59,312 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -3003,10 +3071,18 @@ index 3ca7e52..6da0a2c
 +    }
 +    rf = HalFile{};
 +  }
-+  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
++  const bool needNl = (!existing.empty() && existing.back() != '\n');
 +  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
 +  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
 +                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
++  const size_t nextSize = existing.size() + (needNl ? 1u : 0u) + entry.size();
++  if (nextSize > 32768u) {
++    s_hlPillText = "HL FULL";
++    s_hlBannerUntilMs = millis() + 2200u;
++    LOG_ERR("HL", "highlights.md would exceed 32KB cap (%u B); skipping write", static_cast<unsigned>(nextSize));
++    return false;
++  }
++  if (needNl) existing.push_back('\n');
 +  existing += entry;
 +  HalFile wf;
 +  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
@@ -3105,7 +3181,9 @@ index 3ca7e52..6da0a2c
 +  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +}
 +
-+uint32_t flushReadingStats(const char* title, uint8_t pct, inkcards::ReadingStats* outStats = nullptr) {
++uint32_t flushReadingStats(const char* title, uint8_t pct, inkcards::ReadingStats* outStats = nullptr,
++                           bool* outValid = nullptr) {
++  if (outValid != nullptr) *outValid = false;
 +  const uint32_t pages = s_readSessionPages;
 +  const uint32_t elapsedMs = s_readStartMs > 0u ? (millis() - s_readStartMs) : 0u;
 +  const uint32_t seconds = elapsedMs / 1000u;
@@ -3135,6 +3213,8 @@ index 3ca7e52..6da0a2c
 +
 +  const bool finished = pct >= 99u;
 +  st.recordSessionSeconds(readerTodayDay(), pages, seconds, title, pct, finished);
++  if (outStats != nullptr) *outStats = st;
++  if (outValid != nullptr) *outValid = true;
 +
 +  ReaderStatsWriter wr;
 +  if (!Storage.openFileForWrite("RDST", kReadingStatsTmp, wr.file) || !wr.file) {
@@ -3155,13 +3235,14 @@ index 3ca7e52..6da0a2c
 +    Storage.remove(kReadingStatsTmp);
 +    return st.streakDays;
 +  }
++  bool rotatedBak = false;
 +  if (Storage.exists(kReadingStatsPath)) {
-+    Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
++    rotatedBak = Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
 +  }
 +  if (!Storage.replaceFile(kReadingStatsTmp, kReadingStatsPath)) {
++    if (rotatedBak) (void)Storage.replaceFile(kReadingStatsBak, kReadingStatsPath);
 +    Storage.remove(kReadingStatsTmp);
 +  }
-+  if (outStats != nullptr) *outStats = st;
 +  return st.streakDays;
 +}
 +}  // namespace
@@ -3218,7 +3299,7 @@ index 3ca7e52..6da0a2c
  
    requestUpdate();
  }
-@@ -115,6 +417,19 @@ void ReaderActivity::onExit() {
+@@ -115,6 +417,20 @@ void ReaderActivity::onExit() {
    // Flush BEFORE the ReaderExit event: the session's final progress must be
    // durable before a subscriber can act on the exit notification.
    flushReaderSession();
@@ -3226,8 +3307,9 @@ index 3ca7e52..6da0a2c
 +  const uint32_t rsPages = s_readSessionPages;
 +  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
 +  inkcards::ReadingStats rsSnap;
-+  const uint32_t rsStreak = flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap);
-+  if (rsMins >= 2u) {
++  bool rsOk = false;
++  const uint32_t rsStreak = flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
++  if (rsMins >= 2u && rsOk) {
 +    drawSessionSnapshot(renderer, rsSnap, rsMins);
 +    delay(1500);
 +  }
@@ -3238,7 +3320,7 @@ index 3ca7e52..6da0a2c
  
    if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
      const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +449,17 @@ void ReaderActivity::onExit() {
+@@ -134,7 +449,18 @@ void ReaderActivity::onExit() {
    endOfBookOptionsReady.store(false, std::memory_order_release);
  }
  
@@ -3248,8 +3330,9 @@ index 3ca7e52..6da0a2c
 +  const ScreenshotInfo rsInfo = getScreenshotInfo();
 +  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
 +  inkcards::ReadingStats rsSnap;
-+  (void)flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap);
-+  if (rsMins >= 2u) {
++  bool rsOk = false;
++  (void)flushReadingStats(getBookTitle().c_str(), static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
++  if (rsMins >= 2u && rsOk) {
 +    drawSessionSnapshot(renderer, rsSnap, rsMins);
 +    delay(1200);
 +  }
@@ -3288,7 +3371,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,165 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -3339,6 +3422,8 @@ index 0000000..0000001
 +  int sleepMgrSel = 0;
 +  int refSheetIdx = 0;
 +  int movesSinceFullRefresh = 0;
++  bool forceFullRefreshNext = false;
++  bool highScoresDirty = false;
 +  uint32_t partialRefreshes = 0u;
 +  uint32_t fullRefreshes = 0u;
 +  uint32_t seedCounter = 1u;
@@ -3874,7 +3959,7 @@ index 7d974c2..6a3747a
    }
    // Under the popup, before the sleep screen replaces it (see above). Quick
    // Resume keeps its frame, so it never measures.
-@@ -878,25 +901,147 @@ void SleepActivity::renderCustomSleepScreen() const {
+@@ -878,25 +901,154 @@ void SleepActivity::renderCustomSleepScreen() const {
  // Sleep screens paint with kSleepClean: HALF, not
  // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
  // complaint), except on Metalio.
@@ -3944,20 +4029,27 @@ index 7d974c2..6a3747a
 +    uint8_t themeId = 1u;
 +    uint8_t polMode = s_sleepPolarityMode;
 +    uint8_t pinned = s_sleepArtPinned;
-+    HalFile hf;
-+    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("SLP", "/games/highscores.sav", hf) && hf) {
-+      uint8_t hsBuf[games::HighScoreData::kTotalSize] = {};
-+      if (hf.size() == sizeof(hsBuf) && hf.read(hsBuf, sizeof(hsBuf)) == static_cast<int>(sizeof(hsBuf))) {
-+        games::HighScoreData hs;
-+        if (hs.deserialize(hsBuf, sizeof(hsBuf))) {
-+          themeId = hs.themeId;
-+          polMode = hs.sleepPolarityMode;
-+          pinned = hs.pinnedSleep;
-+          s_sleepPolarityMode = polMode;
++    const char* const kHsPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
++    for (const char* hp : kHsPaths) {
++      HalFile hf;
++      if (Storage.exists(hp) && Storage.openFileForRead("SLP", hp, hf) && hf) {
++        uint8_t hsBuf[games::HighScoreData::kTotalSize] = {};
++        if (hf.size() == sizeof(hsBuf) && hf.read(hsBuf, sizeof(hsBuf)) == static_cast<int>(sizeof(hsBuf))) {
++          games::HighScoreData hs;
++          if (hs.deserialize(hsBuf, sizeof(hsBuf))) {
++            themeId = hs.themeId;
++            polMode = hs.sleepPolarityMode;
++            pinned = hs.pinnedSleep;
++            s_sleepPolarityMode = polMode;
++            s_sleepArtMask = hs.sleepMask;
++            s_sleepArtPinned = hs.pinnedSleep;
++            hf = HalFile{};
++            break;
++          }
 +        }
 +      }
++      hf = HalFile{};
 +    }
-+    hf = HalFile{};
 +    if (polMode == 3u && pinned < kSleepArtCount) slot = pinned;
 +    const bool useLight = (polMode == 2u) || ((polMode == 0u || polMode == 3u) && themeId != 1u);
 +    if (useLight) {
@@ -4040,7 +4132,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1590 @@
+@@ -0,0 +1,1642 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -4202,6 +4294,7 @@ index 0000000..0000001
 +  loadHighScores();
 +  SleepActivity::setSleepMask(highScores.sleepMask);
 +  SleepActivity::setPinnedArt(highScores.pinnedSleep);
++  SleepActivity::setSleepPolarityMode(highScores.sleepPolarityMode);
 +  sleepPreviewIdx = static_cast<int>(SleepActivity::currentArtIndex());
 +  quoteIdx = static_cast<int>(esp_random() % static_cast<uint32_t>(kQuoteCount));
 +  promptIdx = static_cast<int>(esp_random() % static_cast<uint32_t>(kPromptCount));
@@ -4224,7 +4317,7 @@ index 0000000..0000001
 +void GamesActivity::onExit() {
 +  if (screen == Screen::Sudoku) saveSudoku();
 +  if (screen == Screen::Game2048) save2048();
-+  saveHighScores();
++  if (highScoresDirty) saveHighScores();
 +  Activity::onExit();
 +}
 +
@@ -4262,16 +4355,51 @@ index 0000000..0000001
 +}
 +
 +void GamesActivity::loadHighScores() {
++  highScoresDirty = false;
 +  std::vector<uint8_t> data;
-+  if (!readFileAll(kHighScoreSave, data, 128u) || !highScores.deserialize(data.data(), data.size())) {
-+    highScores = games::HighScoreData{};
++  const char* const kPaths[2] = {kHighScoreSave, "/games/highscores.sav.bak"};
++  for (const char* path : kPaths) {
++    if (readFileAll(path, data, 128u) && highScores.deserialize(data.data(), data.size())) {
++      return;
++    }
 +  }
++  highScores = games::HighScoreData{};
 +}
 +
 +void GamesActivity::saveHighScores() {
++  highScoresDirty = true;
++  if (powerManager.getBatteryPercentage() < 10u) return;
 +  std::vector<uint8_t> data;
 +  highScores.serialize(data);
-+  (void)writeAtomic(kHighScoreSave, data);
++  const std::string temp = std::string(kHighScoreSave) + ".tmp";
++  const std::string bak = std::string(kHighScoreSave) + ".bak";
++  HalFile wf;
++  if (!Storage.openFileForWrite("GAM", temp, wf) || !wf) {
++    safeClose(wf);
++    return;
++  }
++  const size_t wrote = wf.write(data.data(), data.size());
++  safeClose(wf);
++  if (wrote != data.size()) {
++    Storage.remove(temp.c_str());
++    return;
++  }
++  std::vector<uint8_t> back;
++  games::HighScoreData verifyHs;
++  if (!readFileAll(temp.c_str(), back, 128u) || !verifyHs.deserialize(back.data(), back.size())) {
++    Storage.remove(temp.c_str());
++    return;
++  }
++  bool rotatedBak = false;
++  if (Storage.exists(kHighScoreSave)) {
++    rotatedBak = Storage.replaceFile(kHighScoreSave, bak.c_str());
++  }
++  if (!Storage.replaceFile(temp.c_str(), kHighScoreSave)) {
++    if (rotatedBak) (void)Storage.replaceFile(bak.c_str(), kHighScoreSave);
++    Storage.remove(temp.c_str());
++    return;
++  }
++  highScoresDirty = false;
 +}
 +
 +void GamesActivity::loadSudoku() {
@@ -4387,13 +4515,18 @@ index 0000000..0000001
 +  std::string lastTitle;
 +  uint32_t lastMins = 0u;
 +  {
-+    std::vector<uint8_t> raw;
-+    if (readFileAll("/inkcards/state/reading_stats.rev", raw, 512u) ||
-+        readFileAll("/inkcards/state/reading_stats.rev.bak", raw, 512u)) {
-+      if (raw.size() >= 114u && raw[0] == 'R' && raw[1] == 'D' && raw[2] == 'S' && raw[3] == 'T') {
-+        lastTitle.assign(reinterpret_cast<const char*>(&raw[46]), strnlen(reinterpret_cast<const char*>(&raw[46]), 64u));
-+        lastMins = games::readU32Le(&raw[110]);
-+      }
++    const char* const kRsPaths[2] = {"/inkcards/state/reading_stats.rev", "/inkcards/state/reading_stats.rev.bak"};
++    for (const char* rp : kRsPaths) {
++      std::vector<uint8_t> raw;
++      if (!readFileAll(rp, raw, 512u)) continue;
++      const bool isV1 = (raw.size() == 128u && raw[4] == 1u);
++      const bool isV2 = (raw.size() == 256u && raw[4] == 2u);
++      if ((!isV1 && !isV2) || raw[0] != 'R' || raw[1] != 'D' || raw[2] != 'S' || raw[3] != 'T') continue;
++      const size_t pl = isV1 ? 124u : 252u;
++      if (games::crc32Bytes(raw.data(), pl) != games::readU32Le(&raw[pl])) continue;
++      lastTitle.assign(reinterpret_cast<const char*>(&raw[46]), strnlen(reinterpret_cast<const char*>(&raw[46]), 64u));
++      lastMins = games::readU32Le(&raw[110]);
++      break;
 +    }
 +  }
 +  for (const auto& bk : RECENT_BOOKS.getBooks()) {
@@ -4472,8 +4605,14 @@ index 0000000..0000001
 +    }
 +    safeClose(rf);
 +  }
-+  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
-+  existing += "[" + std::string(tag) + "] " + formatHhMmSs(millis() / 1000u) + "\n";
++  const bool needNl = (!existing.empty() && existing.back() != '\n');
++  const std::string entry = "[" + std::string(tag) + "] " + formatHhMmSs(millis() / 1000u) + "\n";
++  if (existing.size() + (needNl ? 1u : 0u) + entry.size() > 16384u) {
++    captureStatus = "Inbox >16KB; skipped";
++    return;
++  }
++  if (needNl) existing.push_back('\n');
++  existing += entry;
 +  HalFile wf;
 +  if (!Storage.openFileForWrite("NOTE", "/sync/inbox_notes.txt.tmp", wf) || !wf) {
 +    safeClose(wf);
@@ -4543,6 +4682,10 @@ index 0000000..0000001
 +}
 +
 +void GamesActivity::runSelfTest() {
++  if (powerManager.getBatteryPercentage() < 10u) {
++    selfTestResult = "SKIP: Low batt (<10%)";
++    return;
++  }
 +  std::vector<uint8_t> probe = {'X', '4', 'C', 'T', 1, 2, 3, 4};
 +  const uint32_t crc = games::crc32Bytes(probe.data(), probe.size());
 +  const size_t off = probe.size();
@@ -4885,9 +5028,9 @@ index 0000000..0000001
 +      } else if (slot == 2) {
 +        highScores.themeId = static_cast<uint8_t>((highScores.themeId + 1u) % 3u);
 +        saveHighScores();
-+        movesSinceFullRefresh = kFullRefreshEvery;  // clean polarity switch
++        forceFullRefreshNext = true;  // clean polarity switch even when cadence is OFF
 +      } else {
-+        movesSinceFullRefresh = kFullRefreshEvery;  // full-refresh ghosting scrub
++        forceFullRefreshNext = true;  // explicit full-refresh ghosting scrub
 +      }
 +      return requestUpdate();
 +    case Screen::SleepManager: {
@@ -4970,7 +5113,7 @@ index 0000000..0000001
 +        return show(Screen::ChillHub);
 +      }
 +      sleepPreviewIdx = (sleepPreviewIdx + (slot == 2 ? n - 1 : 1)) % n;
-+      movesSinceFullRefresh = kFullRefreshEvery;
++      forceFullRefreshNext = true;
 +      return requestUpdate();
 +    }
 +    case Screen::SmokeLounge:
@@ -5621,7 +5764,8 @@ index 0000000..0000001
 +  const uint16_t baseCad = games::HighScoreData::cadenceTurns(highScores.refreshCadenceIdx);
 +  // Tighter anti-ghosting cadence for inverted Retro Terminal blocks.
 +  const int effCad = baseCad == 0u ? 0 : (highScores.themeId == 2u ? std::max(4, static_cast<int>(baseCad / 2u)) : static_cast<int>(baseCad));
-+  if (effCad > 0 && movesSinceFullRefresh >= effCad) {
++  if (forceFullRefreshNext || (effCad > 0 && movesSinceFullRefresh >= effCad)) {
++    forceFullRefreshNext = false;
 +    movesSinceFullRefresh = 0;
 +    ++fullRefreshes;
 +    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
@@ -5905,12 +6049,13 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1423 @@
+@@ -0,0 +1,1449 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
 +#include <HalClock.h>
 +#include <Arduino.h>
++#include <HalPowerManager.h>
 +#include <HalStorage.h>
 +#include <Logging.h>
 +#include <TimeUtil.h>
@@ -6137,19 +6282,29 @@ index 0000000..0000001
 +void InkCardsActivity::openReadingStatsNext() { s_openReadingStatsNext = true; }
 +
 +namespace {
-+void saveDeckShuffleSetting(bool shuffleOn) {
-+  games::HighScoreData hs;
-+  HalFile rf;
-+  if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("INK", "/games/highscores.sav", rf) && rf) {
-+    const size_t sz = rf.size();
-+    if (sz == games::HighScoreData::kTotalSize) {
-+      std::vector<uint8_t> buf(sz);
-+      if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
-+        (void)hs.deserialize(buf.data(), buf.size());
++bool loadInkHighScores(games::HighScoreData& hs) {
++  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
++  for (const char* path : kPaths) {
++    HalFile tf;
++    if (Storage.exists(path) && Storage.openFileForRead("INK", path, tf) && tf) {
++      const size_t sz = tf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        std::vector<uint8_t> buf(sz);
++        if (tf.read(buf.data(), sz) == static_cast<int>(sz) && hs.deserialize(buf.data(), buf.size())) {
++          safeClose(tf);
++          return true;
++        }
 +      }
 +    }
++    safeClose(tf);
 +  }
-+  safeClose(rf);
++  return false;
++}
++
++void saveDeckShuffleSetting(bool shuffleOn) {
++  if (powerManager.getBatteryPercentage() < 10u) return;
++  games::HighScoreData hs;
++  (void)loadInkHighScores(hs);
 +  hs.deckShuffle = shuffleOn;
 +  Storage.mkdir("/games");
 +  std::vector<uint8_t> out;
@@ -6165,7 +6320,28 @@ index 0000000..0000001
 +    Storage.remove("/games/highscores.sav.tmp");
 +    return;
 +  }
-+  Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav");
++  HalFile vf;
++  bool verified = false;
++  if (Storage.openFileForRead("INK", "/games/highscores.sav.tmp", vf) && vf &&
++      vf.size() == games::HighScoreData::kTotalSize) {
++    std::vector<uint8_t> vbuf(games::HighScoreData::kTotalSize);
++    games::HighScoreData tmpHs;
++    verified = (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) &&
++                tmpHs.deserialize(vbuf.data(), vbuf.size()));
++  }
++  safeClose(vf);
++  if (!verified) {
++    Storage.remove("/games/highscores.sav.tmp");
++    return;
++  }
++  bool rotatedBak = false;
++  if (Storage.exists("/games/highscores.sav")) {
++    rotatedBak = Storage.replaceFile("/games/highscores.sav", "/games/highscores.sav.bak");
++  }
++  if (!Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav")) {
++    if (rotatedBak) (void)Storage.replaceFile("/games/highscores.sav.bak", "/games/highscores.sav");
++    Storage.remove("/games/highscores.sav.tmp");
++  }
 +}
 +}  // namespace
 +
@@ -6178,22 +6354,12 @@ index 0000000..0000001
 +  // Load persisted UI theme (defaults to Night Ink = 1).
 +  uiThemeId = 1u;
 +  {
-+    HalFile tf;
-+    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("INK", "/games/highscores.sav", tf) && tf) {
-+      const size_t sz = tf.size();
-+      if (sz == games::HighScoreData::kTotalSize) {
-+        std::vector<uint8_t> buf(sz);
-+        if (tf.read(buf.data(), sz) == static_cast<int>(sz)) {
-+          games::HighScoreData hs;
-+          if (hs.deserialize(buf.data(), buf.size())) {
-+            uiThemeId = hs.themeId;
-+            deckShuffle = hs.deckShuffle;
-+            refreshCadenceIdx = hs.refreshCadenceIdx;
-+          }
-+        }
-+      }
++    games::HighScoreData hs;
++    if (loadInkHighScores(hs)) {
++      uiThemeId = hs.themeId;
++      deckShuffle = hs.deckShuffle;
++      refreshCadenceIdx = hs.refreshCadenceIdx;
 +    }
-+    safeClose(tf);
 +  }
 +  LOG_INF("INK", "onEnter mkdir");
 +  Storage.mkdir(kRoot);
@@ -6526,10 +6692,12 @@ index 0000000..0000001
 +    Storage.remove(temp.c_str());
 +    return false;
 +  }
++  bool rotatedBak = false;
 +  if (Storage.exists(path.c_str())) {
-+    Storage.replaceFile(path.c_str(), bak.c_str());
++    rotatedBak = Storage.replaceFile(path.c_str(), bak.c_str());
 +  }
 +  if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
++    if (rotatedBak) (void)Storage.replaceFile(bak.c_str(), path.c_str());
 +    Storage.remove(temp.c_str());
 +    return false;
 +  }
@@ -7317,8 +7485,10 @@ index 0000000..0000001
 +
 +  x4c::drawFooterBar(renderer, screenW, screenH, footerH, hint, p, SMALL_FONT_ID);
 +  const uint16_t cfgCad = games::HighScoreData::cadenceTurns(refreshCadenceIdx);
-+  const int refreshEvery = cfgCad > 0u ? (uiThemeId == 2u ? std::max(4, static_cast<int>(cfgCad / 2u)) : static_cast<int>(cfgCad))
-+                                       : (config.fullRefreshEvery > 0 ? config.fullRefreshEvery : 0);
++  const int refreshEvery = (refreshCadenceIdx == 3u)
++                               ? 0
++                               : (cfgCad > 0u ? (uiThemeId == 2u ? std::max(4, static_cast<int>(cfgCad / 2u)) : static_cast<int>(cfgCad))
++                                              : 0);
 +  const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != uiThemeId);
 +  lastRenderedThemeId = uiThemeId;
 +  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged) {
@@ -7889,14 +8059,14 @@ index 0000000..0000001
 +  const int boldY = topY + std::max(2, (barH - boldLh) / 2);
 +  const int smallY = topY + std::max(2, (barH - smallLh) / 2);
 +  int lx = kEdgeMargin + 2;
-+  if (leftBold && leftBold[0] != ' ') {
++  if (leftBold && leftBold[0] != '\0') {
 +    r.drawText(fontBold, lx, boldY, leftBold, p.ink, EpdFontFamily::BOLD);
 +    lx += r.getTextWidth(fontBold, leftBold, EpdFontFamily::BOLD) + 4;
 +  }
-+  if (leftMuted && leftMuted[0] != ' ') {
++  if (leftMuted && leftMuted[0] != '\0') {
 +    r.drawText(fontSmall, lx, smallY, leftMuted, p.ink, EpdFontFamily::REGULAR);
 +  }
-+  if (centerBadge && centerBadge[0] != ' ') {
++  if (centerBadge && centerBadge[0] != '\0') {
 +    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
 +    const int pillH = smallLh + 2;
 +    const int pillY = topY + std::max(2, (barH - pillH) / 2);
@@ -7904,7 +8074,7 @@ index 0000000..0000001
 +    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 6, 1);
 +  }
 +  int rx = width - kEdgeMargin - 2;
-+  if (rightText && rightText[0] != ' ') {
++  if (rightText && rightText[0] != '\0') {
 +    const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
 +    rx -= rw;
 +    r.drawText(fontSmall, rx, smallY, rightText, p.ink, EpdFontFamily::REGULAR);
@@ -7935,7 +8105,7 @@ index 0000000..0000001
 +      r.fillRect(inX + i * cellW, divY, 1, divH, p.ink);
 +    }
 +    const char* lbl = labels[i];
-+    if (!lbl || lbl[0] == ' ') continue;
++    if (!lbl || lbl[0] == '\0') continue;
 +    const int cx = inX + i * cellW + cellW / 2;
 +    if (i == 0 && pillFirst) {
 +      const int lw = r.getTextWidth(fontId, lbl, EpdFontFamily::BOLD);
@@ -7967,7 +8137,7 @@ index 2d8d7d5..e329878
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,189 @@
+@@ -25,18 +29,216 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -7995,19 +8165,29 @@ index 2d8d7d5..e329878
 +  return "AUTO";
 +}
 +
-+void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
-+  games::HighScoreData hs;
-+  HalFile rf;
-+  if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", rf) && rf) {
-+    const size_t sz = rf.size();
-+    if (sz == games::HighScoreData::kTotalSize) {
-+      std::vector<uint8_t> buf(sz);
-+      if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
-+        (void)hs.deserialize(buf.data(), buf.size());
++bool loadHomeHighScores(games::HighScoreData& hs) {
++  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
++  for (const char* path : kPaths) {
++    HalFile rf;
++    if (Storage.exists(path) && Storage.openFileForRead("HOME", path, rf) && rf) {
++      const size_t sz = rf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        std::vector<uint8_t> buf(sz);
++        if (rf.read(buf.data(), sz) == static_cast<int>(sz) && hs.deserialize(buf.data(), buf.size())) {
++          homeSafeClose(rf);
++          return true;
++        }
 +      }
 +    }
++    homeSafeClose(rf);
 +  }
-+  homeSafeClose(rf);
++  return false;
++}
++
++void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
++  if (powerManager.getBatteryPercentage() < 10u) return;
++  games::HighScoreData hs;
++  (void)loadHomeHighScores(hs);
 +  hs.themeId = newThemeId;
 +  hs.sleepPolarityMode = newSleepMode <= 3u ? newSleepMode : 0u;
 +  Storage.mkdir("/games");
@@ -8024,11 +8204,28 @@ index 2d8d7d5..e329878
 +    Storage.remove("/games/highscores.sav.tmp");
 +    return;
 +  }
-+  if (Storage.exists("/games/highscores.sav")) {
-+    Storage.remove("/games/highscores.sav.bak");
-+    Storage.rename("/games/highscores.sav", "/games/highscores.sav.bak");
++  HalFile vf;
++  bool verified = false;
++  if (Storage.openFileForRead("HOME", "/games/highscores.sav.tmp", vf) && vf &&
++      vf.size() == games::HighScoreData::kTotalSize) {
++    std::vector<uint8_t> vbuf(games::HighScoreData::kTotalSize);
++    games::HighScoreData tmpHs;
++    verified = (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) &&
++                tmpHs.deserialize(vbuf.data(), vbuf.size()));
 +  }
-+  Storage.rename("/games/highscores.sav.tmp", "/games/highscores.sav");
++  homeSafeClose(vf);
++  if (!verified) {
++    Storage.remove("/games/highscores.sav.tmp");
++    return;
++  }
++  bool rotatedBak = false;
++  if (Storage.exists("/games/highscores.sav")) {
++    rotatedBak = Storage.replaceFile("/games/highscores.sav", "/games/highscores.sav.bak");
++  }
++  if (!Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav")) {
++    if (rotatedBak) (void)Storage.replaceFile("/games/highscores.sav.bak", "/games/highscores.sav");
++    Storage.remove("/games/highscores.sav.tmp");
++  }
 +}
 +
 +class HomeByteReader final : public inkcards::ByteReader {

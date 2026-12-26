@@ -12,7 +12,7 @@ jobs:
       - name: Verify CSV-to-deck round-trip and build torture deck
         run: |
           python3 tools/csv2deck.py --verify decks/trivia.deck
-          python3 tools/csv2deck.py decks/trivia.csv -o /tmp/trivia_rt.deck --name "Trivia"
+          python3 tools/csv2deck.py decks/trivia.csv -o /tmp/trivia_rt.deck --name "World Trivia" --description "100 Jeopardy-style world knowledge questions across 10 categories"
           cmp -l decks/trivia.deck /tmp/trivia_rt.deck
           python3 - <<'PY'
           import csv
@@ -63,7 +63,8 @@ jobs:
             --suppress=missingIncludeSystem \
             -I/tmp/core_build/inkcards -I/tmp/core_build/games -Itools/sim \
             /tmp/core_build/inkcards /tmp/core_build/games tools/sim
-          CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined"
+          CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
+          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
           g++ $CXXFLAGS -I/tmp/core_build/inkcards \
             /tmp/core_build/inkcards/*.cpp tests/test_inkcards_core.cpp \
             -o /tmp/test_inkcards_core
@@ -85,6 +86,11 @@ jobs:
             -o /tmp/x4c_sim
           /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
           python3 tools/sim/verify_bmps.py /tmp/sim_out
+      - name: Verify sync bridge self-test and manifest integrity
+        run: |
+          python3 -m py_compile tools/sync_x4.py tools/import_art.py
+          python3 tools/sync_x4.py --self-test
+          python3 tools/sync_x4.py --verify
 
   build:
     needs: host-tests

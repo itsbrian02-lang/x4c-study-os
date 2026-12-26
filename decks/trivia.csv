@@ -1,6 +1,101 @@
-front,back,hint,notes
-Largest planet?,Jupiter,Saturn|Neptune|Uranus,
-Year of the first Moon landing?,1969,1965|1971|1973,Apollo 11
-Chemical symbol for gold?,Au,Ag|Gd|Go,
-Longest bone in the human body?,Femur,Tibia|Humerus|Fibula,
-Capital of Australia?,Canberra,Sydney|Melbourne|Perth,
+front,back,hint,notes,tags
+Capital of Australia?,Canberra,Sydney|Melbourne|Perth,Chosen in 1908 as a compromise between Sydney and Melbourne.,geography
+"Which country has the most time zones, including overseas territories?",France,Russia|United States|United Kingdom,France spans 12 time zones due to overseas territories like French Polynesia.,geography
+This narrow strait separates Spain from Morocco and links the Atlantic to the Mediterranean.,Strait of Gibraltar,Bosphorus|Strait of Hormuz|Strait of Malacca,Only about 9 miles wide at its narrowest point.,geography
+Which African nation remained uncolonized and defeated Italy at Adwa in 1896?,Ethiopia,Ghana|Kenya|Senegal,Victory at the Battle of Adwa preserved Ethiopian sovereignty.,geography
+"World's deepest freshwater lake, holding ~20% of unfrozen surface freshwater?",Lake Baikal,Lake Superior|Lake Tanganyika|Lake Victoria,"Located in Siberia; reaches 1,642 m deep.",geography
+Which desert is the largest non-polar desert on Earth?,Sahara,Gobi|Arabian|Kalahari,Antarctica and the Arctic are larger polar deserts.,geography
+"This South American seat of government sits near 3,650 m, the world's highest.",La Paz,Quito|Bogota|Lima,Sucre is Bolivia's constitutional capital; La Paz houses the government.,geography
+Which river flows through the most countries (ten)?,Danube,Nile|Amazon|Mekong,Runs from Germany's Black Forest to the Black Sea.,geography
+The landlocked kingdom between India and China whose capital is Thimphu?,Bhutan,Nepal|Laos|Mongolia,Famous for measuring progress with Gross National Happiness.,geography
+What line of longitude at 0 degrees passes through Greenwich England?,Prime Meridian,International Date Line|Tropic of Cancer|Equator,Anchor for Coordinated Universal Time (UTC).,geography
+This 1215 English charter limited King John's power and seeded the rule of law.,Magna Carta,Treaty of Westphalia|Peace of Augsburg|Edict of Nantes,Established that even the monarch is subject to the law.,history
+In what year did the Western Roman Empire traditionally fall?,476 CE,313 CE|527 CE|622 CE,Last emperor Romulus Augustulus was deposed by Odoacer.,history
+Which 1440s German goldsmith pioneered movable-type printing in Europe?,Johannes Gutenberg,Martin Luther|Albrecht Durer|Francis Bacon,The Gutenberg Bible sparked mass literacy and the Reformation.,history
+This 1799 discovery in Egypt unlocked the translation of hieroglyphics.,Rosetta Stone,Behistun Inscription|Dead Sea Scrolls|Hammurabi Stele,Carved in three scripts: hieroglyphic Demotic and Greek.,history
+The 1919 treaty that formally ended World War I with Germany?,Treaty of Versailles,Treaty of Tordesillas|Treaty of Ghent|Congress of Vienna,Imposed heavy reparations and redrew European borders.,history
+Which ancient empire built Machu Picchu in the 15th century?,Inca,Maya|Aztec|Olmec,Built high in the Andes without iron tools or wheeled vehicles.,history
+"In 1868, this restoration transformed Japan into a modern industrial power.",Meiji Restoration,Tokugawa Shogunate|Taika Reforms|Boxer Rebellion,Ended over 260 years of feudal isolation.,history
+Which medieval epidemic killed roughly a third to half of Europe in the 1340s?,Black Death,Justinian Plague|Antonine Plague|Sweating Sickness,Caused by the bacterium Yersinia pestis.,history
+Who led the 1930 Salt March protesting British colonial monopoly in India?,Mahatma Gandhi,Jawaharlal Nehru|Nelson Mandela|Ho Chi Minh,A 240-mile act of nonviolent civil disobedience.,history
+The fall of which wall in November 1989 symbolized the end of the Cold War?,Berlin Wall,Hadrian's Wall|Great Wall|Antonine Wall,Germany reunified less than a year later in October 1990.,history
+Chemical symbol for gold?,Au,Ag|Gd|Go,From Latin aurum meaning shining dawn.,science
+Which element has atomic number 1 and is the most abundant in the universe?,Hydrogen,Helium|Carbon|Oxygen,Makes up about 75% of normal matter by mass.,science
+The only metal that is liquid at standard room temperature and pressure?,Mercury,Gallium|Cesium|Lead,Symbol Hg from Greek hydrargyrum (liquid silver).,science
+Approximately how fast does light travel in a vacuum?,"300,000 km/s","30,000 km/s|3,000 km/s|3,000,000 km/s","Exact speed: 299,792,458 meters per second.",science
+Which subatomic particle carries a negative electric charge?,Electron,Proton|Neutron|Positron,Determines an atom's chemical bonding behavior.,science
+"On the pH scale, what value represents a completely neutral solution?",7,0|5|14,Below 7 is acidic; above 7 is basic (alkaline).,science
+Newton's Third Law states every action has an equal and opposite what?,Reaction,Acceleration|Inertia|Momentum,Explains how rockets accelerate in the vacuum of space.,science
+Which gas makes up roughly 78% of Earth's atmosphere?,Nitrogen,Oxygen|Argon|Carbon dioxide,Oxygen is about 21%; argon is nearly 1%.,science
+What absolute temperature scale starts at zero with no negative values?,Kelvin,Celsius|Fahrenheit|Reaumur,0 K (-273.15 C) is absolute zero.,science
+Which element forms the backbone of organic life plus diamond and graphite?,Carbon,Silicon|Nitrogen|Phosphorus,Forms four covalent bonds enabling complex molecules.,science
+Largest planet?,Jupiter,Saturn|Neptune|Uranus,Mass is more than twice all other planets combined.,space
+Year of the first Moon landing?,1969,1965|1971|1973,Apollo 11 touched down July 20 1969.,space
+Which planet rotates backward and is the hottest in our solar system?,Venus,Mercury|Mars|Jupiter,Thick CO2 atmosphere drives a runaway greenhouse effect.,space
+This giant volcano on Mars is the tallest mountain in the solar system.,Olympus Mons,Mauna Kea|Valles Marineris|Maxwell Montes,"Roughly 22 km tall, nearly three times Mount Everest.",space
+What is the name of the galaxy that contains our solar system?,Milky Way,Andromeda|Triangulum|Whirlpool,"Barred spiral galaxy about 105,000 light-years across.",space
+Which boundary separates Earth's crust from the hotter mantle beneath it?,Mohorovicic discontinuity,Kuiper Belt|Ozone layer|Troposphere,Nicknamed the Moho; discovered via seismic waves in 1909.,space
+The logarithmic scale traditionally used to rank earthquake magnitude?,Richter scale,Beaufort scale|Fujita scale|Mohs scale,Each whole step releases ~31.6x more energy.,space
+Which atmospheric layer absorbs most harmful solar ultraviolet radiation?,Stratosphere,Troposphere|Mesosphere|Thermosphere,Contains Earth's protective ozone layer.,space
+What event occurs when the Moon passes directly between Earth and the Sun?,Solar eclipse,Lunar eclipse|Solstice|Equinox,Total solar eclipses only occur during a new moon.,space
+What supercontinent existed roughly 300 million years ago?,Pangaea,Gondwana|Laurasia|Rodinia,Alfred Wegener proposed continental drift in 1912.,space
+Longest bone in the human body?,Femur,Tibia|Humerus|Fibula,The thigh bone can support over 30 times body weight.,biology
+Which organelle generates ATP and is nicknamed the powerhouse of the cell?,Mitochondrion,Ribosome|Lysosome|Golgi apparatus,Carries its own small ring of maternally inherited DNA.,biology
+What double-helix molecule carries genetic instructions in living organisms?,DNA,RNA|Protein|Lipid,Structure described in 1953 by Watson Crick Franklin and Wilkins.,biology
+Which blood type is known as the universal red-blood-cell donor?,O negative,AB positive|A negative|O positive,Lacks A B and Rh antigens on red cell surfaces.,biology
+This organ produces bile to digest fats and detoxifies blood.,Liver,Pancreas|Spleen|Kidney,Largest internal organ and able to regenerate tissue.,biology
+"Who discovered penicillin in 1928, launching the antibiotic era?",Alexander Fleming,Louis Pasteur|Robert Koch|Edward Jenner,Noticed mold killing bacteria on a forgotten petri dish.,biology
+What protein in red blood cells binds and transports oxygen?,Hemoglobin,Insulin|Collagen|Keratin,Contains iron giving oxygenated blood its red color.,biology
+Which brain region primarily coordinates balance and fine motor control?,Cerebellum,Hippocampus|Amygdala|Medulla,Latin for little brain; sits beneath the cerebrum.,biology
+Approximately how many chromosomes are in a typical human body cell?,46,23|48|44,Organized into 23 pairs (one set from each parent).,biology
+The process plants use to turn sunlight water and CO2 into glucose?,Photosynthesis,Respiration|Fermentation|Osmosis,Takes place inside chloroplasts using chlorophyll.,biology
+Who composed the ancient Greek epics the Iliad and the Odyssey?,Homer,Virgil|Sophocles|Hesiod,Oral epics composed around the 8th century BCE.,literature
+This Shakespeare play centers on a Danish prince avenging his father.,Hamlet,Macbeth|Othello|King Lear,Source of the soliloquy To be or not to be.,literature
+Which Mary Shelley novel is hailed as the first science-fiction story?,Frankenstein,Dracula|The Time Machine|Dorian Gray,Published anonymously in 1818 when Shelley was 20.,literature
+"In Greek myth, who stole fire from the gods to give to humanity?",Prometheus,Hermes|Perseus|Odysseus,Punished by Zeus on a remote mountain.,literature
+Who wrote the 1949 dystopian novel 1984?,George Orwell,Aldous Huxley|Ray Bradbury|Franz Kafka,Coined terms like Big Brother and doublethink.,literature
+This ancient Chinese thinker emphasized ethics duty and filial piety.,Confucius,Laozi|Sun Tzu|Mencius,Teachings compiled by disciples in the Analects.,literature
+Which 1960 Harper Lee novel follows Scout Finch amid racial injustice?,To Kill a Mockingbird,The Great Gatsby|Of Mice and Men|East of Eden,Won the 1961 Pulitzer Prize for Fiction.,literature
+"Who wrote The Art of War, an enduring treatise on strategy?",Sun Tzu,Machiavelli|Clausewitz|Cicero,Famous maxim: all warfare is based on deception.,literature
+"In Norse mythology, what is the name of Thor's hammer?",Mjolnir,Gungnir|Excalibur|Aegis,Forged by dwarves to strike lightning.,literature
+Which French philosopher wrote I think therefore I am?,Rene Descartes,Voltaire|Jean-Paul Sartre|Blaise Pascal,Foundational axiom of modern Western rationalism.,literature
+Who painted the ceiling of the Sistine Chapel between 1508 and 1512?,Michelangelo,Raphael|Leonardo da Vinci|Caravaggio,Includes the iconic panel The Creation of Adam.,arts
+This 1889 Van Gogh canvas swirls with stars above a French village.,The Starry Night,The Scream|Impression Sunrise|Guernica,Painted from his asylum window in Saint-Remy.,arts
+What ancient Athenian temple was dedicated to the goddess Athena?,Parthenon,Pantheon|Colosseum|Delphi,Completed 432 BCE; Pantheon is the domed temple in Rome.,arts
+Which composer wrote the Ninth Symphony (Ode to Joy) while deaf?,Beethoven,Mozart|Bach|Chopin,Premiered in Vienna in 1824 to wild applause.,arts
+Which Paris museum houses the Mona Lisa and the Venus de Milo?,Louvre,Musee d'Orsay|Prado|Uffizi,World's most-visited art museum and former royal palace.,arts
+"In architecture, what triangular gable tops classical temple columns?",Pediment,Buttress|Minaret|Cupola,Often decorated with carved mythological sculptures.,arts
+"Who painted Guernica (1937), depicting the horror of the Spanish Civil War?",Pablo Picasso,Salvador Dali|Francisco Goya|Henri Matisse,Executed in stark black white and gray.,arts
+How many keys are on a standard modern full-size piano?,88,76|61|96,52 white keys and 36 black keys across 7+ octaves.,arts
+Which Japanese woodblock artist created The Great Wave off Kanagawa?,Hokusai,Hiroshige|Utamaro|Kuniyoshi,Part of Thirty-Six Views of Mount Fuji.,arts
+A musical piece for a solo instrument backed by an orchestra?,Concerto,Sonata|Fugue|Nocturne,Typically arranged in three movements: fast slow fast.,arts
+Who wrote The Wealth of Nations (1776) founding modern economics?,Adam Smith,Karl Marx|John Maynard Keynes|David Ricardo,Introduced the metaphor of the invisible hand.,economics
+Total value of all final goods and services produced inside a country in a year?,GDP,CPI|GNP|FDI,Gross Domestic Product measures domestic output.,economics
+Which international court in The Hague settles disputes between nations?,ICJ,ICC|WTO|IMF,International Court of Justice is the UN's principal court.,economics
+What legal rule bars trying a person twice for the same offense?,Double jeopardy,Habeas corpus|Due process|Eminent domain,Protects citizens from repeated state prosecution.,economics
+A sustained broad rise in prices that erodes purchasing power?,Inflation,Deflation|Stagflation|Recession,Commonly tracked via CPI or the GDP deflator.,economics
+Which US central bank sets benchmark rates and monetary policy?,Federal Reserve,US Treasury|World Bank|SEC,Created in 1913; operates independently of Congress.,economics
+What is the next-best alternative given up when making any choice?,Opportunity cost,Sunk cost|Marginal cost|Fixed cost,Core idea behind every trade-off in economics.,economics
+Which 1992 treaty created the modern European Union?,Maastricht Treaty,Treaty of Rome|Schengen Agreement|Lisbon Treaty,Paved the way for the euro currency.,economics
+What Latin writ demands a detainee be brought before a court?,Habeas corpus,Stare decisis|Subpoena|Pro bono,Literally produce the body; checks unlawful detention.,economics
+Who transformed macroeconomics with his 1936 General Theory?,John Maynard Keynes,Milton Friedman|Friedrich Hayek|Alfred Marshall,Advocated fiscal stimulus during severe recessions.,economics
+Who invented the World Wide Web in 1989 while at CERN?,Tim Berners-Lee,Vint Cerf|Bill Gates|Alan Turing,Created HTTP HTML and the first web browser.,tech
+What is the ratio of a circle's circumference to its diameter?,Pi,Phi|Euler's number|Tau,Irrational constant starting 3.14159.,tech
+Which British thinker is called the father of theoretical computer science?,Alan Turing,Charles Babbage|Ada Lovelace|John von Neumann,Formalized the Turing machine and helped break Enigma.,tech
+Who published the first computer algorithm in 1843?,Ada Lovelace,Grace Hopper|Alan Turing|Katherine Johnson,Wrote notes for Babbage's mechanical Analytical Engine.,tech
+"In binary, what decimal number does 1010 represent?",10,8|12|6,1*8 + 0*4 + 1*2 + 0*1 = 10.,tech
+Who patented the practical incandescent light bulb system in 1879?,Thomas Edison,Nikola Tesla|James Watt|Michael Faraday,Built the first commercial electric power grid.,tech
+Which theorem links the sides of a right triangle via a^2 + b^2 = c^2?,Pythagorean theorem,Fermat's Last Theorem|Binomial theorem|Bayes' theorem,Named after the ancient Greek mathematician Pythagoras.,tech
+What does HTTP stand for in web addresses?,Hypertext Transfer Protocol,High Tech Text Program|Host Transfer Type Port|Hybrid Transmission Text Path,HTTPS adds TLS encryption on top of HTTP.,tech
+Who created the 1955 polio vaccine and declined to patent it?,Jonas Salk,Edward Jenner|Louis Pasteur|Marie Curie,Asked who owned it he replied: the people.,tech
+"What base system did Babylonians use, still seen in 60-minute hours?",Base 60,Base 12|Base 20|Base 16,"Sexagesimal; 60 has twelve divisors (1,2,3,4,5,6,10...).",tech
+Where did the ancient Olympic Games originate around 776 BCE?,Greece,Italy|Egypt|Turkey,Modern Olympics were revived in Athens in 1896.,culture
+What is the most widely spoken native language in the world?,Mandarin Chinese,English|Spanish|Hindi,English leads in total speakers including second-language learners.,culture
+From which grain is traditional Japanese sake brewed?,Rice,Barley|Wheat|Millet,Uses polished rice and koji mold to ferment starches.,culture
+Which city hosted the 2024 Summer Olympics?,Paris,Tokyo|Los Angeles|London,Third time Paris hosted after 1900 and 1924.,culture
+"In chess, which piece is the only one that can jump over others?",Knight,Bishop|Rook|Queen,Moves in an L-shape: two squares then one perpendicular.,culture
+"Which spice, harvested from crocus stigmas, is the costliest by weight?",Saffron,Cardamom|Vanilla|Turmeric,"Requires ~75,000 blossoms to yield a single pound.",culture
+"Which ancient phonetic alphabet seeded Greek, Latin, and English?",Phoenician,Cyrillic|Arabic|Devanagari,Developed around 1050 BCE by Mediterranean traders.,culture
+How many minutes are in a regulation soccer match before stoppage time?,90,60|80|100,Two 45-minute halves with a continuously running clock.,culture
+Which Nobel Prize is awarded in Oslo rather than Stockholm?,Peace,Physics|Literature|Medicine,Alfred Nobel assigned it to a Norwegian Parliament committee.,culture
+Which continent has no permanent human population and no native land reptiles?,Antarctica,Australia|South America|Europe,Reserved for science under the 1959 Antarctic Treaty.,culture

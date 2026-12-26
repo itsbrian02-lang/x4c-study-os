@@ -1,0 +1,36 @@
+front,back,hint,notes,tags
+"What is the slope formula between points (x1,y1) and (x2,y2)?",(y2-y1)/(x2-x1),(x2-x1)/(y2-y1)|(y2+y1)/(x2+x1)|x2*y2-x1*y1,Rise over run; undefined when x2 = x1 (vertical line).,linear
+In y = mx + b what does b represent?,y-intercept,x-intercept|Slope|Discriminant,The point (0 b) where the line crosses the y-axis.,linear
+Two non-vertical lines are parallel when their slopes are what?,Equal,Negative reciprocals|Opposites|Zero,Example: y = 2x + 1 and y = 2x - 5 never intersect.,linear
+Two non-vertical lines are perpendicular when their slopes are what?,Negative reciprocals,Equal|Reciprocals|Both positive,Their product is -1 (m1 * m2 = -1).,linear
+What is the point-slope form of a linear equation?,y - y1 = m(x - x1),y = mx + b|ax + by = c|x - x1 = m(y - y1),Ideal when you know one point and the slope.,linear
+"What is the quadratic formula for ax^2 + bx + c = 0?",(-b +- sqrt(b^2-4ac))/2a,(-b +- sqrt(b^2+4ac))/2a|(b +- sqrt(b^2-4ac))/2a|(-b +- sqrt(4ac-b^2))/2a,Gives exact real or complex roots of any quadratic.,quadratics
+If the discriminant b^2 - 4ac is positive how many real roots exist?,2 distinct real roots,1 repeated real root|No real roots|3 real roots,Zero gives 1 double root; negative gives 2 complex roots.,quadratics
+If the discriminant b^2 - 4ac equals 0 how many real roots exist?,1 repeated real root,2 distinct real roots|No real roots|Infinitely many,The parabola's vertex sits directly on the x-axis.,quadratics
+"For f(x) = ax^2 + bx + c, what is the x-coordinate of the vertex?",-b / (2a),b / (2a)|-b / a|-c / (2a),Also gives the vertical axis of symmetry.,quadratics
+What is the vertex form of a quadratic function?,a(x - h)^2 + k,ax^2 + bx + c|a(x + h)^2 - k|a(x - h)(x - k),Vertex is located at (h k); opens up when a > 0.,quadratics
+What is the difference of squares factorization of a^2 - b^2?,(a - b)(a + b),(a - b)^2|(a + b)^2|a^2 + 2ab + b^2,Classic shortcut; note a^2 + b^2 does not factor over reals.,factoring
+Factor x^2 + 5x + 6.,(x + 2)(x + 3),(x + 1)(x + 6)|(x - 2)(x - 3)|(x + 2)(x - 3),Find two numbers multiplying to 6 and adding to 5.,factoring
+"What is the product rule for exponents, a^m * a^n?",a^(m + n),a^(m * n)|a^(m - n)|(2a)^(m + n),Same base: add the exponents.,exponents
+"What is the power rule for exponents, (a^m)^n?",a^(m * n),a^(m + n)|a^(m - n)|n * a^m,Power raised to a power: multiply the exponents.,exponents
+"For any nonzero a, what does a^0 equal?",1,0|a|-1,Follows from a^n / a^n = a^(n-n) = 1.,exponents
+What does a negative exponent a^(-n) mean (a != 0)?,1 / a^n,-a^n|a^(1/n)|-1 / a^n,Reciprocates the base without making it negative.,exponents
+What does the fractional exponent a^(1/2) represent (a >= 0)?,sqrt(a),a / 2|1 / a^2|a^2,In general a^(m/n) = nth root of (a^m).,exponents
+Convert log_b(y) = x into exponential form.,b^x = y,x^b = y|y^x = b|b^y = x,A logarithm answers: what exponent turns base b into y?,logs
+What is the logarithm product rule log_b(MN)?,log_b(M) + log_b(N),log_b(M) * log_b(N)|log_b(M) - log_b(N)|N * log_b(M),Logs turn multiplication into addition.,logs
+What is the logarithm quotient rule log_b(M/N)?,log_b(M) - log_b(N),log_b(M) / log_b(N)|log_b(M) + log_b(N)|log_b(N - M),Logs turn division into subtraction.,logs
+What is the logarithm power rule log_b(M^k)?,k * log_b(M),log_b(kM)|[log_b(M)]^k|log_b(M) + k,Pull exponents down in front as a multiplier.,logs
+What is the change-of-base formula for log_b(x)?,ln(x) / ln(b),ln(b) / ln(x)|ln(x - b)|ln(x) * ln(b),Works identically with log base 10: log(x)/log(b).,logs
+What is the approximate value of Euler's number e?,2.718,3.142|1.618|1.414,Base of the natural logarithm ln(x) and continuous growth.,logs
+Which test checks whether a graph represents a function?,Vertical line test,Horizontal line test|Ratio test|Discriminant test,Every x-input may have at most one y-output.,functions
+Which test checks whether a function is one-to-one (invertible)?,Horizontal line test,Vertical line test|Root test|Midpoint test,Ensures each output corresponds to a unique input.,functions
+What does f(-x) = f(x) mean for a function's symmetry?,Even function,Odd function|Inverse function|Linear function,Symmetric across the y-axis (example: x^2 and cos x).,functions
+What does f(-x) = -f(x) mean for a function's symmetry?,Odd function,Even function|Constant function|Periodic function,Symmetric about the origin (example: x^3 and sin x).,functions
+How does y = f(x - 3) shift the graph of y = f(x)?,3 units right,3 units left|3 units up|3 units down,Inside changes act opposite to intuition: x - h moves right.,functions
+How does y = f(x) + 4 shift the graph of y = f(x)?,4 units up,4 units down|4 units right|4 units left,Outside additions shift vertically in the same direction.,functions
+What is the standard equation of a circle centered at (h k) with radius r?,(x-h)^2 + (y-k)^2 = r^2,(x+h)^2 + (y+k)^2 = r|(x-h)^2 - (y-k)^2 = r^2|x^2 + y^2 = 2r,Derived directly from the distance formula.,conics
+"What is the distance formula between (x1,y1) and (x2,y2)?",sqrt((x2-x1)^2+(y2-y1)^2),((x1+x2)/2 (y1+y2)/2)|(x2-x1)+(y2-y1)|abs(x2-x1)*abs(y2-y1),Application of the Pythagorean theorem.,conics
+"What is the midpoint of the segment joining (x1,y1) and (x2,y2)?",((x1+x2)/2 (y1+y2)/2),((x2-x1)/2 (y2-y1)/2)|(x1+x2 y1+y2)|sqrt(x1*x2+y1*y2),Just average the x-values and average the y-values.,conics
+What is the imaginary unit i^2 equal to?,-1,1|0|sqrt(-1),Allows roots of negative numbers in complex algebra.,complex
+What is the nth term of an arithmetic sequence with first term a1 and diff d?,a1 + (n - 1)d,a1 * d^(n - 1)|a1 + n*d|a1 * n + d,Adds a constant difference d each step.,sequences
+What is the nth term of a geometric sequence with first term a1 and ratio r?,a1 * r^(n - 1),a1 + (n - 1)r|a1 * r^n|a1 / r^(n - 1),Multiplies by a constant ratio r each step.,sequences

@@ -1,0 +1,36 @@
+front,back,hint,notes,tags
+Attacking a person's character instead of addressing their argument?,Ad hominem,Straw man|Red herring|Slippery slope,Latin for to the person.,fallacies
+Misrepresenting an opponent's position to knock it down easily?,Straw man,Ad hominem|False dilemma|Tu quoque,Always steel-man the real claim first.,fallacies
+Presenting only two options when valid alternatives exist?,False dilemma,Slippery slope|Hasty generalization|Circular reasoning,Also called false dichotomy or black-and-white thinking.,fallacies
+Claiming a small first step inevitably triggers an extreme chain reaction?,Slippery slope,Post hoc|Bandwagon|Red herring,Invalid unless every link in the chain is supported.,fallacies
+Assuming that because B followed A then A caused B?,Post hoc,Ad hominem|Equivocation|Appeal to ignorance,Full Latin: post hoc ergo propter hoc.,fallacies
+Introducing an irrelevant topic to distract from the real issue?,Red herring,Straw man|Tu quoque|Appeal to authority,Named after smoked fish used to confuse scent hounds.,fallacies
+Arguing something is true solely because no one has disproved it?,Appeal to ignorance,Circular reasoning|Bandwagon|False cause,Absence of evidence is not automatically proof.,fallacies
+Using the conclusion itself as a premise inside the proof?,Circular reasoning,False dilemma|Ad hominem|Slippery slope,Also known as begging the question.,fallacies
+Arguing a claim is true because it is widely popular?,Bandwagon fallacy,Straw man|Hasty generalization|Equivocation,Popularity reflects consensus not necessarily truth.,fallacies
+Deflecting criticism by pointing out the critic's own hypocrisy?,Tu quoque,Ad hominem|Red herring|No true Scotsman,Latin for you too; hypocrisy doesn't make the claim false.,fallacies
+Shifting a group definition to exclude any counterexample?,No true Scotsman,False dilemma|Post hoc|Circular reasoning,Protects a sweeping claim by moving the goalposts.,fallacies
+Drawing a sweeping conclusion from a tiny unrepresentative sample?,Hasty generalization,Slippery slope|Equivocation|Red herring,Example: meeting two rude tourists and judging a nation.,fallacies
+Tendency to seek and remember evidence that confirms existing beliefs?,Confirmation bias,Anchoring bias|Sunk cost fallacy|Survivorship bias,Best antidote: actively look for disconfirming facts.,biases
+Over-relying on the first number or piece of info encountered?,Anchoring bias,Availability heuristic|Hindsight bias|Dunning-Kruger,Explains why retail MSRP tags skew perceived value.,biases
+Continuing a failing project solely because of past investments?,Sunk cost fallacy,Anchoring bias|Confirmation bias|Framing effect,Only future costs and benefits matter for rational choices.,biases
+Judging probability by how easily vivid examples come to mind?,Availability heuristic,Confirmation bias|Base rate neglect|Status quo bias,Plane crashes feel riskier than car trips due to vividness.,biases
+Focusing only on winners while overlooking hidden failures?,Survivorship bias,Selection bias|Hindsight bias|Optimism bias,Classic WWII bullet-hole airplane armor lesson (Abraham Wald).,biases
+Believing after an event that you knew it all along?,Hindsight bias,Anchoring bias|Availability heuristic|Sunk cost fallacy,Creates illusion of predictability in complex systems.,biases
+When low-skill novices overestimate their own competence?,Dunning-Kruger effect,Impostor syndrome|Spotlight effect|Halo effect,Real expertise breeds calibrated humility about unknowns.,biases
+Overestimating how much other people notice your appearance or mistakes?,Spotlight effect,Halo effect|Dunning-Kruger|Bystander effect,Most people are far too busy thinking about themselves.,biases
+Letting one strong positive trait color your view of everything else?,Halo effect,Confirmation bias|Framing effect|Recency bias,Attractive or charismatic speakers get unearned credibility.,biases
+Preferring the default state simply because change feels costly?,Status quo bias,Sunk cost fallacy|Anchoring bias|Loss aversion,Often pairs with loss aversion.,biases
+Feeling the pain of a loss roughly twice as strongly as an equal gain?,Loss aversion,Status quo bias|Sunk cost fallacy|Availability heuristic,Core finding of Kahneman and Tversky's Prospect Theory.,biases
+Principle that the simplest sufficient explanation should be preferred?,Occam's razor,Hanlon's razor|Goodhart's law|Pareto principle,Don't multiply unnecessary assumptions.,models
+Rule: never attribute to malice what is adequately explained by stupidity?,Hanlon's razor,Occam's razor|Murphy's law|Sturgeon's law,Saves enormous energy in everyday conflicts.,models
+Maxim: when a measure becomes a target it ceases to be a good measure?,Goodhart's law,Occam's razor|Pareto principle|Campbell's law,Explains gaming of school test scores and corporate KPIs.,models
+Observation that ~80% of results often stem from ~20% of inputs?,Pareto principle,Goodhart's law|Zipf's law|Benford's law,Useful for prioritizing highest-leverage work.,models
+Arguing against the strongest version of someone's claim before responding?,Steel-manning,Straw-manning|Gaslighting|Equivocation,The opposite of a straw man; builds trust and truth.,models
+Word meaning: brief and clearly expressed using few words?,Laconic,Verbose|Obtuse|Esoteric,Named after Laconia (Sparta's homeland).,vocab
+Word meaning: present appearing or found everywhere?,Ubiquitous,Ephemeral|Esoteric|Dormant,From Latin ubique meaning everywhere.,vocab
+Word meaning: lasting for only a very short time?,Ephemeral,Perennial|Ubiquitous|Immutable,Cherry blossoms and viral trends are ephemeral.,vocab
+Word meaning: intended for or understood by only a small group?,Esoteric,Pedantic|Mundane|Ubiquitous,Opposite of accessible or mainstream.,vocab
+Word meaning: overly concerned with minor rules or tiny details?,Pedantic,Pragmatic|Laconic|Tactful,Useful for editors; annoying at dinner parties.,vocab
+Word meaning: practical and focused on real-world results?,Pragmatic,Dogmatic|Pedantic|Ephemeral,Judges ideas by what works in practice.,vocab
+Word meaning: asserting opinions as absolute truth without evidence?,Dogmatic,Skeptical|Pragmatic|Ambivalent,Rigid certainty closed to new information.,vocab

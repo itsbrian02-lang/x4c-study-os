@@ -108,28 +108,32 @@ bool storesEqual(const inkcards::ReviewStore& a, const inkcards::ReviewStore& b)
 
 void testTriviaDeck(const char* deckPath) {
   auto bytes = readFileBytes(deckPath);
-  assert(bytes.size() == 349);
+  assert(bytes.size() == 17962u);
 
   inkcards::MemoryReader mr(bytes);
   inkcards::DeckReader dr(mr);
   assert(dr.open());
   assert(dr.isOpen());
-  assert(dr.header().name == "Trivia");
-  assert(dr.header().fieldMask == 0x0033);
-  assert(dr.header().offsetTablePos == 29);
-  assert(dr.header().cardDataPos == 49);
-  assert(dr.cardCount() == 5);
+  assert(dr.header().name == "World Trivia");
+  assert(dr.header().fieldMask == 0x0073);
+  assert(dr.header().offsetTablePos == 100);
+  assert(dr.header().cardDataPos == 500);
+  assert(dr.cardCount() == 100);
 
   inkcards::DeckCard c;
   assert(dr.readCard(0, c));
-  assert(c.cardId == 1 && c.front == "Largest planet?" && c.back == "Jupiter" &&
-         c.hint == "Saturn|Neptune|Uranus" && c.notes.empty());
+  assert(c.cardId == 1 && c.front == "Capital of Australia?" && c.back == "Canberra" &&
+         c.hint == "Sydney|Melbourne|Perth" &&
+         c.notes == "Chosen in 1908 as a compromise between Sydney and Melbourne.");
   assert(dr.readCard(1, c));
-  assert(c.cardId == 2 && c.front == "Year of the first Moon landing?" && c.back == "1969" &&
-         c.notes == "Apollo 11" && c.hint == "1965|1971|1973");
-  assert(dr.readCard(4, c));
-  assert(c.cardId == 5 && c.front == "Capital of Australia?" && c.back == "Canberra");
-  assert(!dr.readCard(5, c));
+  assert(c.cardId == 2 &&
+         c.front == "Which country has the most time zones, including overseas territories?" &&
+         c.back == "France" && c.hint == "Russia|United States|United Kingdom");
+  assert(dr.readCard(99, c));
+  assert(c.cardId == 100 &&
+         c.front == "Which continent has no permanent human population and no native land reptiles?" &&
+         c.back == "Antarctica");
+  assert(!dr.readCard(100, c));
 }
 
 void testMalformedDecksAndVarints() {
@@ -752,6 +756,16 @@ void testReadingStats() {
   assert(finLoaded.booksFinished == 1u);
   finLoaded.recordSession(701u, 10u, 12u, "Dune", 100u, true);
   assert(finLoaded.booksFinished == 2u);
+
+  // Titles >= 64 bytes must match their stored 63-byte prefix without resetting duration or bumping booksStarted.
+  const std::string longTitle =
+      "A Very Long Book Title That Deliberately Exceeds Sixty Four Characters In Total Length";
+  assert(longTitle.size() > inkcards::kReadingStatsTitleCap);
+  inkcards::ReadingStats lt;
+  lt.recordSessionSeconds(800u, 5u, 120u, longTitle.c_str(), 10u, false);
+  assert(lt.booksStarted == 1u && lt.lastBookMinutes == 2u && lt.lastBookSeconds == 120u);
+  lt.recordSessionSeconds(800u, 8u, 180u, longTitle.c_str(), 20u, false);
+  assert(lt.booksStarted == 1u && lt.lastBookMinutes == 5u && lt.lastBookSeconds == 300u);
 }
 
 void testSeededDeckShuffle() {
