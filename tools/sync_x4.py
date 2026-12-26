@@ -177,15 +177,16 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
 
 
 def parse_reading_stats(rev_path: Path) -> dict | None:
-    """Parse RDST v1 binary reading telemetry store (128 bytes + CRC32)."""
+    """Parse RDST v1 (128 B) or v2 (256 B) binary reading telemetry store (+ CRC32)."""
     data = rev_path.read_bytes()
-    if len(data) != 128 or data[:4] != b"RDST":
+    if len(data) not in (128, 256) or data[:4] != b"RDST":
         return None
     version = data[4]
-    if version != 1:
+    if (len(data) == 128 and version != 1) or (len(data) == 256 and version != 2):
         return None
-    actual_crc = zlib.crc32(data[:124]) & 0xFFFFFFFF
-    (stored_crc,) = struct.unpack_from("<I", data, 124)
+    payload_len = 124 if version == 1 else 252
+    actual_crc = zlib.crc32(data[:payload_len]) & 0xFFFFFFFF
+    (stored_crc,) = struct.unpack_from("<I", data, payload_len)
     if actual_crc != stored_crc:
         return {"file": rev_path.name, "error": "crc_mismatch"}
     last_pct = data[5]
@@ -203,6 +204,31 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         last_book_dur = f"{last_book_mins // 60}h"
     else:
         last_book_dur = f"{last_book_mins // 60}h {last_book_mins % 60}m"
+
+    weekly_pages = sum(pages_7d)
+    weekly_minutes = 0
+    monthly_pages = weekly_pages
+    monthly_minutes = total_minutes
+    yearly_pages = total_pages
+    yearly_minutes = total_minutes
+    daily_goal_minutes = 20
+    today_minutes = 0
+
+    if version == 2:
+        (daily_goal_minutes,) = struct.unpack_from("<H", data, 118)
+        if daily_goal_minutes == 0:
+            daily_goal_minutes = 20
+        (today_minutes,) = struct.unpack_from("<I", data, 120)
+        mins_7d = list(struct.unpack_from("<7H", data, 124))
+        pages_30d = list(struct.unpack_from("<30H", data, 138))
+        yr_pages_12 = list(struct.unpack_from("<12H", data, 198))
+        yr_mins_12 = list(struct.unpack_from("<12H", data, 222))
+        (monthly_minutes,) = struct.unpack_from("<I", data, 246)
+        weekly_minutes = sum(mins_7d)
+        monthly_pages = sum(pages_30d)
+        yearly_pages = sum(yr_pages_12)
+        yearly_minutes = sum(yr_mins_12)
+
     return {
         "file": rev_path.name,
         "version": version,
@@ -212,8 +238,16 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "totalPages": total_pages,
         "totalMinutes": total_minutes,
         "todayPages": today_pages,
+        "todayMinutes": today_minutes,
+        "dailyGoalMinutes": daily_goal_minutes,
         "lastReadDay": last_day,
         "streakDays": streak_days,
+        "weeklyPages": weekly_pages,
+        "weeklyMinutes": weekly_minutes,
+        "monthlyPages": monthly_pages,
+        "monthlyMinutes": monthly_minutes,
+        "yearlyPages": yearly_pages,
+        "yearlyMinutes": yearly_minutes,
         "pagesPerDay7": pages_7d,
         "lastBookTitle": title,
         "lastBookPercent": last_pct,
@@ -332,6 +366,34 @@ def pull_inbox_notes(base_url: str, out_path: Path, dry_run: bool) -> int:
     return len(added)
 
 
+def pull_highlights(base_url: str, out_path: Path, dry_run: bool) -> int:
+    """Append unique Markdown bullets from /sync/highlights.md without clobbering local notes."""
+    remote = list_remote_files(base_url, "/sync") or {}
+    if "highlights.md" not in remote:
+        print("No remote /sync/highlights.md found.")
+        return 0
+    if dry_run:
+        print(f"WOULD PULL /sync/highlights.md ({remote['highlights.md']:,} B) -> {out_path} (append unique lines)")
+        return 1
+    raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': '/sync/highlights.md'})}")
+    incoming = [ln.rstrip("\r\n") for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    existing: list[str] = []
+    seen: set[str] = set()
+    if out_path.is_file():
+        for ln in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            clean = ln.rstrip("\r\n")
+            if clean.strip():
+                existing.append(clean)
+                seen.add(clean)
+    added = [ln for ln in incoming if ln not in seen]
+    if added:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        merged = existing + added
+        out_path.write_text("\n".join(merged) + "\n", encoding="utf-8", newline="\n")
+    print(f"HIGHLIGHTS /sync/highlights.md -> {out_path}: +{len(added)} new bullet(s) ({len(existing)} preserved)")
+    return len(added)
+
+
 def pull_reading_progress(base_url: str, out_path: Path, dry_run: bool) -> int:
     """Scan /.crosspoint/epub_* cache folders for progress/bookmark metadata."""
     dirs = list_remote_dirs(base_url, "/.crosspoint")
@@ -406,6 +468,7 @@ def main() -> int:
     parser.add_argument("--pull-state", action="store_true", help="Pull /inkcards/state/*.rev -> sync/state/ & study_status.json")
     parser.add_argument("--pull-reading", action="store_true", help="Export CrossPoint reading progress -> sync/reading_progress.json")
     parser.add_argument("--pull-inbox", action="store_true", help="Merge /sync/inbox_notes.txt -> sync/inbox_notes.txt (non-destructive)")
+    parser.add_argument("--pull-highlights", action="store_true", help="Merge /sync/highlights.md -> sync/highlights.md (non-destructive)")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
@@ -420,8 +483,8 @@ def main() -> int:
     if not args.ip:
         parser.error("--ip is required unless using --summarize-local alone")
 
-    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or args.pull_inbox):
-        parser.error("Specify at least one of --decks, --books, --pull-state, --pull-reading, or --pull-inbox")
+    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or args.pull_inbox or args.pull_highlights):
+        parser.error("Specify at least one of --decks, --books, --pull-state, --pull-reading, --pull-inbox, or --pull-highlights")
 
     base_url = f"http://{args.ip}:{args.port}"
     total_up = total_skip = total_fail = total_bytes = 0
@@ -451,6 +514,9 @@ def main() -> int:
 
     if args.pull_inbox:
         pull_inbox_notes(base_url, Path("sync/inbox_notes.txt"), args.dry_run)
+
+    if args.pull_highlights:
+        pull_highlights(base_url, Path("sync/highlights.md"), args.dry_run)
 
     print(f"\nSummary: uploaded={total_up} ({total_bytes:,} B), skipped={total_skip}, failed={total_fail}")
     return 1 if total_fail > 0 else 0

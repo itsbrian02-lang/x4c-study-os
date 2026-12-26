@@ -34,3 +34,6 @@ python tools/import_art.py --light
 ## Reference Sheets (`/refsheets/`)
 - `ref1.bin` — Macroeconomics Formulas (`800×480` landscape, auto-inverts under `Night Ink`)
 - `ref2.bin` — College Algebra Identities (`800×480` landscape, auto-inverts under `Night Ink`)
+
+## Extra SD Fonts (`/Fonts/`)
+Place additional `.xtf` e-ink font packs directly in `D:\Fonts\` (FAT32 case-insensitive; CrossPoint's `SdCardFontSystem` loads them on demand with safe fallback to the built-in Flash font if missing). See `dist/sd_assets/fonts/README.md` for details.

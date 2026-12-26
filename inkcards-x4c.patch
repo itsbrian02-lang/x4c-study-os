@@ -2503,373 +2503,6 @@ index 0000000..0000001
 +    "Macro Formulas",
 +    "Algebra Identities",
 +};
-diff --git a/lib/games_core/HighScoreStore.h b/lib/games_core/HighScoreStore.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/games_core/HighScoreStore.h
-@@ -0,0 +1,62 @@
-+// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
-+#pragma once
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <vector>
-+
-+#include "GamesPrng.h"
-+
-+namespace games {
-+
-+struct HighScoreData {
-+  uint32_t sudokuSolved = 0u;
-+  uint32_t best2048 = 0u;
-+  uint32_t minesWon = 0u;
-+  uint32_t chessSolved = 0u;
-+  uint32_t maxInkStreak = 0u;
-+  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default), 2=Retro Terminal
-+  uint8_t sleepMask = 0xFFu;    // 8-bit enable mask for sleep slots 1..8
-+  uint8_t pinnedSleep = 0xFFu;  // 0xFF = rotate enabled slots, 0..7 = pinned
-+  uint8_t reserved = 0u;
-+
-+  static constexpr size_t kPayloadSize = 4u + 20u + 4u;  // magic + 5*u32 + 4*u8
-+  static constexpr size_t kTotalSize = kPayloadSize + 4u;  // + CRC32
-+
-+  void serialize(std::vector<uint8_t>& out) const {
-+    out.assign(kTotalSize, 0u);
-+    out[0] = 'G';
-+    out[1] = 'H';
-+    out[2] = 'S';
-+    out[3] = 'C';
-+    appendU32Le(&out[4], sudokuSolved);
-+    appendU32Le(&out[8], best2048);
-+    appendU32Le(&out[12], minesWon);
-+    appendU32Le(&out[16], chessSolved);
-+    appendU32Le(&out[20], maxInkStreak);
-+    out[24] = themeId;
-+    out[25] = sleepMask;
-+    out[26] = pinnedSleep;
-+    out[27] = reserved;
-+    appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
-+  }
-+
-+  bool deserialize(const uint8_t* data, size_t len) {
-+    if (data == nullptr || len != kTotalSize) return false;
-+    if (data[0] != 'G' || data[1] != 'H' || data[2] != 'S' || data[3] != 'C') return false;
-+    if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
-+    if (data[24] > 2u) return false;
-+    sudokuSolved = readU32Le(&data[4]);
-+    best2048 = readU32Le(&data[8]);
-+    minesWon = readU32Le(&data[12]);
-+    chessSolved = readU32Le(&data[16]);
-+    maxInkStreak = readU32Le(&data[20]);
-+    themeId = data[24];
-+    sleepMask = data[25] == 0u ? 0xFFu : data[25];
-+    pinnedSleep = (data[26] < 8u || data[26] == 0xFFu) ? data[26] : 0xFFu;
-+    reserved = 0u;
-+    return true;
-+  }
-+};
-+
-+}  // namespace games
-diff --git a/lib/inkcards_core/ReadingStats.h b/lib/inkcards_core/ReadingStats.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/inkcards_core/ReadingStats.h
-@@ -0,0 +1,70 @@
-+// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
-+// Binary wire format (little-endian, fixed size = 128 bytes):
-+//   [0..3]    magic "RDST"
-+//   [4]       version = 1
-+//   [5]       lastBookPercent (0..100)
-+//   [6..7]    booksStarted (u16)
-+//   [8..9]    booksFinished (u16)
-+//   [10..11]  reserved (u16 = 0)
-+//   [12..15]  totalPages (u32)
-+//   [16..19]  totalMinutes (u32)
-+//   [20..23]  lastReadDay (u32)
-+//   [24..27]  streakDays (u32)
-+//   [28..31]  todayPages (u32)
-+//   [32..45]  pagesPerDay[7] (7 * u16, [6] = today, [0] = 6 days ago)
-+//   [46..109] lastBookTitle[64] (NUL-terminated ASCII/UTF-8, fixed buffer)
-+//   [110..113] lastBookMinutes (u32, backward-compatible reserved slot)
-+//   [114..117] lastBookSeconds (u32, sub-minute accumulator for active book)
-+//   [118..123] reserved zeros (6 bytes)
-+//   [124..127] IEEE 802.3 CRC32 over bytes [0..123]
-+#pragma once
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <cstring>
-+#include <string>
-+
-+#include "ByteStream.h"
-+
-+namespace inkcards {
-+
-+constexpr uint8_t kReadingStatsMagic[4] = {'R', 'D', 'S', 'T'};
-+constexpr uint8_t kReadingStatsVersion = 1u;
-+constexpr size_t kReadingStatsTitleCap = 64u;
-+constexpr size_t kReadingStatsPayloadSize = 124u;
-+constexpr size_t kReadingStatsTotalSize = 128u;
-+
-+struct ReadingStats {
-+  uint16_t booksStarted = 0u;
-+  uint16_t booksFinished = 0u;
-+  uint32_t totalPages = 0u;
-+  uint32_t totalMinutes = 0u;
-+  uint32_t lastReadDay = 0u;
-+  uint32_t streakDays = 0u;
-+  uint32_t todayPages = 0u;
-+  uint16_t pagesPerDay[7] = {};
-+  uint8_t lastBookPercent = 0u;
-+  char lastBookTitle[kReadingStatsTitleCap] = {};
-+  uint32_t lastBookMinutes = 0u;
-+  uint32_t lastBookSeconds = 0u;
-+
-+  void reset();
-+  void setLastBookTitle(const char* title);
-+  void rolloverToDay(uint32_t todayDay);
-+  void recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
-+                     const char* bookTitle, uint8_t progressPercent,
-+                     bool bookFinished);
-+  void recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
-+                            const char* bookTitle, uint8_t progressPercent,
-+                            bool bookFinished);
-+
-+  static std::string formatDuration(uint32_t totalMinutes);
-+  static size_t expectedSerializedSize() { return kReadingStatsTotalSize; }
-+  static bool verifyCrc(ByteReader& r);
-+
-+  bool load(ByteReader& r);
-+  static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup);
-+  bool save(ByteWriter& w) const;
-+};
-+
-+}  // namespace inkcards
-diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,217 @@
-+#include "ReadingStats.h"
-+
-+#include <algorithm>
-+
-+#include "InkCardsSerialization.h"
-+
-+namespace inkcards {
-+
-+namespace {
-+
-+uint32_t readU32Le(const uint8_t* p) {
-+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-+}
-+
-+uint16_t readU16Le(const uint8_t* p) {
-+  return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
-+}
-+
-+void writeU32Le(uint8_t* p, uint32_t v) {
-+  p[0] = static_cast<uint8_t>(v & 0xFFu);
-+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-+  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
-+  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
-+}
-+
-+void writeU16Le(uint8_t* p, uint16_t v) {
-+  p[0] = static_cast<uint8_t>(v & 0xFFu);
-+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-+}
-+
-+}  // namespace
-+
-+void ReadingStats::reset() { *this = ReadingStats{}; }
-+
-+void ReadingStats::setLastBookTitle(const char* title) {
-+  std::memset(lastBookTitle, 0, sizeof(lastBookTitle));
-+  if (title == nullptr) return;
-+  size_t i = 0u;
-+  while (i + 1u < kReadingStatsTitleCap && title[i] != '\0') {
-+    lastBookTitle[i] = title[i];
-+    ++i;
-+  }
-+  lastBookTitle[i] = '\0';
-+}
-+
-+std::string ReadingStats::formatDuration(uint32_t totalMinutes) {
-+  if (totalMinutes == 0u) return "";
-+  if (totalMinutes < 60u) return std::to_string(totalMinutes) + "m";
-+  const uint32_t hrs = totalMinutes / 60u;
-+  const uint32_t rem = totalMinutes % 60u;
-+  if (rem == 0u) return std::to_string(hrs) + "h";
-+  return std::to_string(hrs) + "h " + std::to_string(rem) + "m";
-+}
-+
-+void ReadingStats::rolloverToDay(uint32_t todayDay) {
-+  if (todayDay == 0u) return;
-+  if (lastReadDay == 0u) {
-+    lastReadDay = todayDay;
-+    todayPages = 0u;
-+    return;
-+  }
-+  if (todayDay <= lastReadDay) return;
-+
-+  const uint32_t delta = todayDay - lastReadDay;
-+  if (delta >= 7u) {
-+    for (size_t i = 0u; i < 7u; ++i) pagesPerDay[i] = 0u;
-+  } else {
-+    for (size_t i = 0u; i + static_cast<size_t>(delta) < 7u; ++i) {
-+      pagesPerDay[i] = pagesPerDay[i + static_cast<size_t>(delta)];
-+    }
-+    for (size_t i = 7u - static_cast<size_t>(delta); i < 7u; ++i) {
-+      pagesPerDay[i] = 0u;
-+    }
-+  }
-+  if (delta > 1u) {
-+    streakDays = 0u;
-+  }
-+  lastReadDay = todayDay;
-+  todayPages = 0u;
-+}
-+
-+void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
-+                                        const char* bookTitle, uint8_t progressPercent,
-+                                        bool bookFinished) {
-+  const bool newBook = (bookTitle != nullptr && bookTitle[0] != '\0' &&
-+                        std::strncmp(lastBookTitle, bookTitle, kReadingStatsTitleCap) != 0);
-+  if (newBook) {
-+    if (booksStarted < 0xFFFFu) ++booksStarted;
-+    lastBookMinutes = 0u;
-+    lastBookSeconds = 0u;
-+  }
-+  if (bookTitle != nullptr && bookTitle[0] != '\0') {
-+    setLastBookTitle(bookTitle);
-+  }
-+  lastBookPercent = progressPercent > 100u ? 100u : progressPercent;
-+  if (bookFinished && booksFinished < 0xFFFFu) {
-+    ++booksFinished;
-+  }
-+
-+  const uint32_t prevMins = lastBookSeconds / 60u;
-+  lastBookSeconds += secondsRead;
-+  const uint32_t newMins = lastBookSeconds / 60u;
-+  lastBookMinutes = newMins;
-+  if (newMins > prevMins) {
-+    totalMinutes += (newMins - prevMins);
-+  }
-+
-+  if (pagesRead == 0u) return;
-+
-+  if (todayDay != 0u) {
-+    const uint32_t prevDay = lastReadDay;
-+    const uint32_t prevTodayPages = todayPages;
-+    rolloverToDay(todayDay);
-+    if (prevDay == 0u || prevDay + 1u < todayDay) {
-+      streakDays = 1u;
-+    } else if (prevDay + 1u == todayDay) {
-+      streakDays += 1u;
-+    } else if (prevTodayPages == 0u && streakDays == 0u) {
-+      streakDays = 1u;
-+    }
-+  }
-+
-+  totalPages += pagesRead;
-+  todayPages += pagesRead;
-+  const uint32_t updated = static_cast<uint32_t>(pagesPerDay[6]) + pagesRead;
-+  pagesPerDay[6] = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, updated));
-+}
-+
-+void ReadingStats::recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
-+                                 const char* bookTitle, uint8_t progressPercent,
-+                                 bool bookFinished) {
-+  recordSessionSeconds(todayDay, pagesRead, minutesRead * 60u, bookTitle, progressPercent, bookFinished);
-+}
-+
-+bool ReadingStats::verifyCrc(ByteReader& r) {
-+  if (r.size() != kReadingStatsTotalSize || !r.seek(0u)) return false;
-+  uint8_t buf[kReadingStatsTotalSize] = {};
-+  if (r.read(buf, kReadingStatsTotalSize) != kReadingStatsTotalSize) return false;
-+  for (size_t i = 0u; i < 4u; ++i) {
-+    if (buf[i] != kReadingStatsMagic[i]) return false;
-+  }
-+  if (buf[4] != kReadingStatsVersion) return false;
-+  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
-+  const uint32_t stored = readU32Le(&buf[kReadingStatsPayloadSize]);
-+  return actual == stored;
-+}
-+
-+bool ReadingStats::load(ByteReader& r) {
-+  reset();
-+  if (r.size() != kReadingStatsTotalSize || !r.seek(0u)) return false;
-+  uint8_t buf[kReadingStatsTotalSize] = {};
-+  if (r.read(buf, kReadingStatsTotalSize) != kReadingStatsTotalSize) return false;
-+  for (size_t i = 0u; i < 4u; ++i) {
-+    if (buf[i] != kReadingStatsMagic[i]) return false;
-+  }
-+  if (buf[4] != kReadingStatsVersion) return false;
-+  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
-+  if (actual != readU32Le(&buf[kReadingStatsPayloadSize])) return false;
-+
-+  lastBookPercent = buf[5] > 100u ? 100u : buf[5];
-+  booksStarted = readU16Le(&buf[6]);
-+  booksFinished = readU16Le(&buf[8]);
-+  totalPages = readU32Le(&buf[12]);
-+  totalMinutes = readU32Le(&buf[16]);
-+  lastReadDay = readU32Le(&buf[20]);
-+  streakDays = readU32Le(&buf[24]);
-+  todayPages = readU32Le(&buf[28]);
-+  for (size_t i = 0u; i < 7u; ++i) {
-+    pagesPerDay[i] = readU16Le(&buf[32u + i * 2u]);
-+  }
-+  std::memcpy(lastBookTitle, &buf[46], kReadingStatsTitleCap);
-+  lastBookTitle[kReadingStatsTitleCap - 1u] = '\0';
-+  lastBookMinutes = readU32Le(&buf[110]);
-+  lastBookSeconds = readU32Le(&buf[114]);
-+  if (lastBookSeconds == 0u && lastBookMinutes > 0u) {
-+    lastBookSeconds = lastBookMinutes * 60u;
-+  }
-+  return true;
-+}
-+
-+bool ReadingStats::loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup) {
-+  usedBackup = false;
-+  if (out.load(primary)) return true;
-+  if (backup != nullptr && out.load(*backup)) {
-+    usedBackup = true;
-+    return true;
-+  }
-+  out.reset();
-+  return false;
-+}
-+
-+bool ReadingStats::save(ByteWriter& w) const {
-+  uint8_t buf[kReadingStatsTotalSize] = {};
-+  for (size_t i = 0u; i < 4u; ++i) buf[i] = kReadingStatsMagic[i];
-+  buf[4] = kReadingStatsVersion;
-+  buf[5] = lastBookPercent > 100u ? 100u : lastBookPercent;
-+  writeU16Le(&buf[6], booksStarted);
-+  writeU16Le(&buf[8], booksFinished);
-+  writeU32Le(&buf[12], totalPages);
-+  writeU32Le(&buf[16], totalMinutes);
-+  writeU32Le(&buf[20], lastReadDay);
-+  writeU32Le(&buf[24], streakDays);
-+  writeU32Le(&buf[28], todayPages);
-+  for (size_t i = 0u; i < 7u; ++i) {
-+    writeU16Le(&buf[32u + i * 2u], pagesPerDay[i]);
-+  }
-+  std::memcpy(&buf[46], lastBookTitle, kReadingStatsTitleCap);
-+  buf[46u + kReadingStatsTitleCap - 1u] = '\0';
-+  writeU32Le(&buf[110], lastBookMinutes);
-+  writeU32Le(&buf[114], lastBookSeconds);
-+  const uint32_t crc = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
-+  writeU32Le(&buf[kReadingStatsPayloadSize], crc);
-+  return w.write(buf, kReadingStatsTotalSize) == kReadingStatsTotalSize;
-+}
-+
-+}  // namespace inkcards
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
 index 0000000..0000001
@@ -3242,11 +2875,643 @@ index 0000000..0000001
 +}
 +
 +}  // namespace x4c
+diff --git a/src/activities/home/FileBrowserActivity.cpp b/src/activities/home/FileBrowserActivity.cpp
+index 4b691b6..41f076f
+--- a/src/activities/home/FileBrowserActivity.cpp
++++ b/src/activities/home/FileBrowserActivity.cpp
+@@ -89,6 +89,16 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
+       mode(mode),
+       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
+ 
++namespace {
++uint8_t s_fbSortMode = 0u;  // 0=NAME, 1=SIZE, 2=FLAT
++const char* fbSortTag() {
++  if (s_fbSortMode == 1u) return " [SIZE]";
++  if (s_fbSortMode == 2u) return " [FLAT]";
++  return " [NAME]";
++}
++}  // namespace
++uint8_t x4cFileBrowserSortMode() { return s_fbSortMode; }
++
+ void FileBrowserActivity::loadFiles() {
+   files.clear();
+   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
+@@ -138,8 +148,39 @@ void FileBrowserActivity::loadFiles() {
+       }
+     }
+   }
+-  root.close();
+-  FsHelpers::sortFileList(files);
++  root = HalFile{};
++  // Cycleable X4C File Browser sort: 0=NAME (folders first), 1=SIZE (desc, folders first), 2=FLAT (A-Z)
++  extern uint8_t x4cFileBrowserSortMode();
++  const uint8_t sortMode = x4cFileBrowserSortMode();
++  if (sortMode == 0u) {
++    FsHelpers::sortFileList(files);
++  } else if (sortMode == 2u) {
++    std::sort(files.begin(), files.end(), [](const std::string& a, const std::string& b) { return a < b; });
++  } else {
++    std::vector<std::pair<std::string, uint32_t>> sized;
++    sized.reserve(files.size());
++    for (const auto& name : files) {
++      uint32_t sz = 0u;
++      if (!name.empty() && name.back() != '/') {
++        std::string full = basepath;
++        if (full.back() != '/') full += '/';
++        full += name;
++        HalFile sf;
++        if (Storage.openFileForRead("FB", full, sf) && sf) sz = static_cast<uint32_t>(sf.size());
++        sf = HalFile{};
++      }
++      sized.emplace_back(name, sz);
++    }
++    std::sort(sized.begin(), sized.end(), [](const auto& a, const auto& b) {
++      const bool ad = !a.first.empty() && a.first.back() == '/';
++      const bool bd = !b.first.empty() && b.first.back() == '/';
++      if (ad != bd) return ad;
++      if (!ad && a.second != b.second) return a.second > b.second;
++      return a.first < b.first;
++    });
++    files.clear();
++    for (auto& p : sized) files.push_back(std::move(p.first));
++  }
+ }
+ 
+ // fui::ListProps::rowProvider — formats row `index` from files[index] into the
+@@ -555,6 +596,19 @@ bool FileBrowserActivity::handleCustomInput() {
+ }
+ 
+ bool FileBrowserActivity::handleButtons() {
++  // Long-press Up cycles sort mode: NAME -> SIZE -> FLAT.
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
++    s_fbSortMode = static_cast<uint8_t>((s_fbSortMode + 1u) % 3u);
++    {
++      RenderLock lock(*this);
++      loadFiles();
++      nav.selected = 0;
++      nav.top = 0;
++      nav.follow(listCount());
++    }
++    requestUpdate(true);
++    return true;
++  }
+   if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {
+     app.clearTapFlash();
+     showEntryActions();
+@@ -690,7 +744,8 @@ void FileBrowserActivity::drawChrome() {
+   std::string folderName =
+       (mode == Mode::PickFirmware)
+           ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
+-          : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
++          : (((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1)) +
++             fbSortTag());
+   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
+   // indicator; the rest of the screen renders through the app.
+   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
+diff --git a/lib/inkcards_core/ReadingStats.h b/lib/inkcards_core/ReadingStats.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/inkcards_core/ReadingStats.h
+@@ -0,0 +1,96 @@
++// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
++// Supports reading legacy v1 (128 bytes) and writing v2 (256 bytes) seamlessly.
++// v2 binary layout (little-endian, fixed size = 256 bytes):
++//   [0..3]     magic "RDST"
++//   [4]        version = 2
++//   [5]        lastBookPercent (0..100)
++//   [6..7]     booksStarted (u16)
++//   [8..9]     booksFinished (u16)
++//   [10..11]   reserved (u16 = 0)
++//   [12..15]   totalPages (u32)
++//   [16..19]   totalMinutes (u32)
++//   [20..23]   lastReadDay (u32)
++//   [24..27]   streakDays (u32)
++//   [28..31]   todayPages (u32)
++//   [32..45]   pagesPerDay[7] (7 * u16, [6] = today, [0] = 6 days ago)
++//   [46..109]  lastBookTitle[64] (NUL-terminated ASCII/UTF-8, fixed buffer)
++//   [110..113] lastBookMinutes (u32)
++//   [114..117] lastBookSeconds (u32, sub-minute accumulator for active book)
++//   [118..119] dailyGoalMinutes (u16, default 20)
++//   [120..123] todayMinutes (u32)
++//   [124..137] minsPerDay[7] (7 * u16, [6] = today)
++//   [138..197] pagesPerDay30[30] (30 * u16, [29] = today)
++//   [198..221] yearlyPages[12] (12 * u16, bucket = day / 30 % 12)
++//   [222..245] yearlyMinutes[12] (12 * u16, bucket = day / 30 % 12)
++//   [246..249] monthlyMinutes (u32, rolling 30-day active minutes)
++//   [250..251] reserved (u16 = 0)
++//   [252..255] IEEE 802.3 CRC32 over bytes [0..251]
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <string>
++
++#include "ByteStream.h"
++
++namespace inkcards {
++
++constexpr uint8_t kReadingStatsMagic[4] = {'R', 'D', 'S', 'T'};
++constexpr uint8_t kReadingStatsVersionV1 = 1u;
++constexpr uint8_t kReadingStatsVersion = 2u;
++constexpr size_t kReadingStatsTitleCap = 64u;
++constexpr size_t kReadingStatsV1PayloadSize = 124u;
++constexpr size_t kReadingStatsV1TotalSize = 128u;
++constexpr size_t kReadingStatsPayloadSize = 252u;
++constexpr size_t kReadingStatsTotalSize = 256u;
++constexpr uint16_t kDefaultDailyGoalMinutes = 20u;
++
++struct ReadingStats {
++  uint16_t booksStarted = 0u;
++  uint16_t booksFinished = 0u;
++  uint32_t totalPages = 0u;
++  uint32_t totalMinutes = 0u;
++  uint32_t lastReadDay = 0u;
++  uint32_t streakDays = 0u;
++  uint32_t todayPages = 0u;
++  uint32_t todayMinutes = 0u;
++  uint16_t dailyGoalMinutes = kDefaultDailyGoalMinutes;
++  uint16_t pagesPerDay[7] = {};
++  uint16_t minsPerDay[7] = {};
++  uint16_t pagesPerDay30[30] = {};
++  uint16_t yearlyPages[12] = {};
++  uint16_t yearlyMinutes[12] = {};
++  uint32_t monthlyMinutes = 0u;
++  uint8_t lastBookPercent = 0u;
++  char lastBookTitle[kReadingStatsTitleCap] = {};
++  uint32_t lastBookMinutes = 0u;
++  uint32_t lastBookSeconds = 0u;
++
++  void reset();
++  void setLastBookTitle(const char* title);
++  void rolloverToDay(uint32_t todayDay);
++  void recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
++                     const char* bookTitle, uint8_t progressPercent,
++                     bool bookFinished);
++  void recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
++                            const char* bookTitle, uint8_t progressPercent,
++                            bool bookFinished);
++
++  uint32_t weeklyPages() const;
++  uint32_t weeklyMinutes() const;
++  uint32_t monthlyPages() const;
++  uint32_t yearlyPagesSum() const;
++  uint32_t yearlyMinutesSum() const;
++  uint8_t goalProgressPercent() const;
++
++  static std::string formatDuration(uint32_t totalMinutes);
++  static size_t expectedSerializedSize() { return kReadingStatsTotalSize; }
++  static bool verifyCrc(ByteReader& r);
++
++  bool load(ByteReader& r);
++  static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup);
++  bool save(ByteWriter& w) const;
++};
++
++}  // namespace inkcards
+diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/inkcards_core/ReadingStats.cpp
+@@ -0,0 +1,363 @@
++#include "ReadingStats.h"
++
++#include <algorithm>
++
++#include "InkCardsSerialization.h"
++
++namespace inkcards {
++
++namespace {
++
++uint32_t readU32Le(const uint8_t* p) {
++  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
++         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
++}
++
++uint16_t readU16Le(const uint8_t* p) {
++  return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
++}
++
++void writeU32Le(uint8_t* p, uint32_t v) {
++  p[0] = static_cast<uint8_t>(v & 0xFFu);
++  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
++  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
++  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
++}
++
++void writeU16Le(uint8_t* p, uint16_t v) {
++  p[0] = static_cast<uint8_t>(v & 0xFFu);
++  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
++}
++
++uint16_t satAddU16(uint16_t cur, uint32_t add) {
++  const uint32_t sum = static_cast<uint32_t>(cur) + add;
++  return static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, sum));
++}
++
++size_t yearBucket(uint32_t day) { return static_cast<size_t>((day / 30u) % 12u); }
++
++}  // namespace
++
++void ReadingStats::reset() { *this = ReadingStats{}; }
++
++void ReadingStats::setLastBookTitle(const char* title) {
++  std::memset(lastBookTitle, 0, sizeof(lastBookTitle));
++  if (title == nullptr) return;
++  size_t i = 0u;
++  while (i + 1u < kReadingStatsTitleCap && title[i] != '\0') {
++    lastBookTitle[i] = title[i];
++    ++i;
++  }
++  lastBookTitle[i] = '\0';
++}
++
++std::string ReadingStats::formatDuration(uint32_t totalMinutes) {
++  if (totalMinutes == 0u) return "";
++  if (totalMinutes < 60u) return std::to_string(totalMinutes) + "m";
++  const uint32_t hrs = totalMinutes / 60u;
++  const uint32_t rem = totalMinutes % 60u;
++  if (rem == 0u) return std::to_string(hrs) + "h";
++  return std::to_string(hrs) + "h " + std::to_string(rem) + "m";
++}
++
++uint32_t ReadingStats::weeklyPages() const {
++  uint32_t sum = 0u;
++  for (size_t i = 0u; i < 7u; ++i) sum += pagesPerDay[i];
++  return sum;
++}
++
++uint32_t ReadingStats::weeklyMinutes() const {
++  uint32_t sum = 0u;
++  for (size_t i = 0u; i < 7u; ++i) sum += minsPerDay[i];
++  return sum;
++}
++
++uint32_t ReadingStats::monthlyPages() const {
++  uint32_t sum = 0u;
++  for (size_t i = 0u; i < 30u; ++i) sum += pagesPerDay30[i];
++  return sum;
++}
++
++uint32_t ReadingStats::yearlyPagesSum() const {
++  uint32_t sum = 0u;
++  for (size_t i = 0u; i < 12u; ++i) sum += yearlyPages[i];
++  return sum;
++}
++
++uint32_t ReadingStats::yearlyMinutesSum() const {
++  uint32_t sum = 0u;
++  for (size_t i = 0u; i < 12u; ++i) sum += yearlyMinutes[i];
++  return sum;
++}
++
++uint8_t ReadingStats::goalProgressPercent() const {
++  if (dailyGoalMinutes == 0u) return 0u;
++  const uint32_t pct = (todayMinutes * 100u) / static_cast<uint32_t>(dailyGoalMinutes);
++  return static_cast<uint8_t>(std::min<uint32_t>(100u, pct));
++}
++
++void ReadingStats::rolloverToDay(uint32_t todayDay) {
++  if (todayDay == 0u) return;
++  if (lastReadDay == 0u) {
++    lastReadDay = todayDay;
++    todayPages = 0u;
++    todayMinutes = 0u;
++    return;
++  }
++  if (todayDay <= lastReadDay) return;
++
++  const uint32_t delta = todayDay - lastReadDay;
++
++  // Shift 7-day rolling arrays
++  if (delta >= 7u) {
++    for (size_t i = 0u; i < 7u; ++i) {
++      pagesPerDay[i] = 0u;
++      minsPerDay[i] = 0u;
++    }
++  } else {
++    const size_t d = static_cast<size_t>(delta);
++    for (size_t i = 0u; i + d < 7u; ++i) {
++      pagesPerDay[i] = pagesPerDay[i + d];
++      minsPerDay[i] = minsPerDay[i + d];
++    }
++    for (size_t i = 7u - d; i < 7u; ++i) {
++      pagesPerDay[i] = 0u;
++      minsPerDay[i] = 0u;
++    }
++  }
++
++  // Shift 30-day rolling pages array
++  if (delta >= 30u) {
++    for (size_t i = 0u; i < 30u; ++i) pagesPerDay30[i] = 0u;
++    monthlyMinutes = 0u;
++  } else {
++    const size_t d = static_cast<size_t>(delta);
++    for (size_t i = 0u; i + d < 30u; ++i) {
++      pagesPerDay30[i] = pagesPerDay30[i + d];
++    }
++    for (size_t i = 30u - d; i < 30u; ++i) {
++      pagesPerDay30[i] = 0u;
++    }
++  }
++
++  // Clear elapsed monthly buckets for yearly rollup
++  const uint32_t monthsElapsed = (todayDay / 30u) - (lastReadDay / 30u);
++  if (monthsElapsed >= 12u) {
++    for (size_t i = 0u; i < 12u; ++i) {
++      yearlyPages[i] = 0u;
++      yearlyMinutes[i] = 0u;
++    }
++  } else {
++    for (uint32_t m = 1u; m <= monthsElapsed; ++m) {
++      const size_t b = yearBucket(lastReadDay + m * 30u);
++      yearlyPages[b] = 0u;
++      yearlyMinutes[b] = 0u;
++    }
++  }
++
++  if (delta > 1u) {
++    streakDays = 0u;
++  }
++  lastReadDay = todayDay;
++  todayPages = 0u;
++  todayMinutes = 0u;
++}
++
++void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
++                                        const char* bookTitle, uint8_t progressPercent,
++                                        bool bookFinished) {
++  const bool newBook = (bookTitle != nullptr && bookTitle[0] != '\0' &&
++                        std::strncmp(lastBookTitle, bookTitle, kReadingStatsTitleCap) != 0);
++  if (newBook) {
++    if (booksStarted < 0xFFFFu) ++booksStarted;
++    lastBookMinutes = 0u;
++    lastBookSeconds = 0u;
++  }
++  if (bookTitle != nullptr && bookTitle[0] != '\0') {
++    setLastBookTitle(bookTitle);
++  }
++  lastBookPercent = progressPercent > 100u ? 100u : progressPercent;
++  if (bookFinished && booksFinished < 0xFFFFu) {
++    ++booksFinished;
++  }
++
++  const uint32_t prevMins = lastBookSeconds / 60u;
++  lastBookSeconds += secondsRead;
++  const uint32_t newMins = lastBookSeconds / 60u;
++  lastBookMinutes = newMins;
++  const uint32_t deltaMins = newMins > prevMins ? (newMins - prevMins) : 0u;
++  totalMinutes += deltaMins;
++
++  if (pagesRead == 0u && deltaMins == 0u) return;
++
++  if (todayDay != 0u) {
++    const uint32_t prevDay = lastReadDay;
++    const uint32_t prevTodayPages = todayPages;
++    rolloverToDay(todayDay);
++    if (pagesRead > 0u || deltaMins > 0u) {
++      if (prevDay == 0u || prevDay + 1u < todayDay) {
++        streakDays = 1u;
++      } else if (prevDay + 1u == todayDay) {
++        streakDays += 1u;
++      } else if (prevTodayPages == 0u && streakDays == 0u) {
++        streakDays = 1u;
++      }
++    }
++  }
++
++  const size_t yb = todayDay != 0u ? yearBucket(todayDay) : 0u;
++  if (deltaMins > 0u) {
++    todayMinutes += deltaMins;
++    monthlyMinutes += deltaMins;
++    minsPerDay[6] = satAddU16(minsPerDay[6], deltaMins);
++    yearlyMinutes[yb] = satAddU16(yearlyMinutes[yb], deltaMins);
++  }
++  if (pagesRead > 0u) {
++    totalPages += pagesRead;
++    todayPages += pagesRead;
++    pagesPerDay[6] = satAddU16(pagesPerDay[6], pagesRead);
++    pagesPerDay30[29] = satAddU16(pagesPerDay30[29], pagesRead);
++    yearlyPages[yb] = satAddU16(yearlyPages[yb], pagesRead);
++  }
++}
++
++void ReadingStats::recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
++                                 const char* bookTitle, uint8_t progressPercent,
++                                 bool bookFinished) {
++  recordSessionSeconds(todayDay, pagesRead, minutesRead * 60u, bookTitle, progressPercent, bookFinished);
++}
++
++bool ReadingStats::verifyCrc(ByteReader& r) {
++  const uint32_t sz = r.size();
++  if ((sz != kReadingStatsV1TotalSize && sz != kReadingStatsTotalSize) || !r.seek(0u)) return false;
++  uint8_t buf[kReadingStatsTotalSize] = {};
++  if (r.read(buf, sz) != sz) return false;
++  for (size_t i = 0u; i < 4u; ++i) {
++    if (buf[i] != kReadingStatsMagic[i]) return false;
++  }
++  if (sz == kReadingStatsV1TotalSize) {
++    if (buf[4] != kReadingStatsVersionV1) return false;
++    const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsV1PayloadSize));
++    return actual == readU32Le(&buf[kReadingStatsV1PayloadSize]);
++  }
++  if (buf[4] != kReadingStatsVersion) return false;
++  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
++  return actual == readU32Le(&buf[kReadingStatsPayloadSize]);
++}
++
++bool ReadingStats::load(ByteReader& r) {
++  reset();
++  const uint32_t sz = r.size();
++  if ((sz != kReadingStatsV1TotalSize && sz != kReadingStatsTotalSize) || !r.seek(0u)) return false;
++  uint8_t buf[kReadingStatsTotalSize] = {};
++  if (r.read(buf, sz) != sz) return false;
++  for (size_t i = 0u; i < 4u; ++i) {
++    if (buf[i] != kReadingStatsMagic[i]) return false;
++  }
++
++  const bool isV1 = (sz == kReadingStatsV1TotalSize && buf[4] == kReadingStatsVersionV1);
++  const bool isV2 = (sz == kReadingStatsTotalSize && buf[4] == kReadingStatsVersion);
++  if (!isV1 && !isV2) return false;
++
++  const size_t payloadLen = isV1 ? kReadingStatsV1PayloadSize : kReadingStatsPayloadSize;
++  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, payloadLen));
++  if (actual != readU32Le(&buf[payloadLen])) return false;
++
++  lastBookPercent = buf[5] > 100u ? 100u : buf[5];
++  booksStarted = readU16Le(&buf[6]);
++  booksFinished = readU16Le(&buf[8]);
++  totalPages = readU32Le(&buf[12]);
++  totalMinutes = readU32Le(&buf[16]);
++  lastReadDay = readU32Le(&buf[20]);
++  streakDays = readU32Le(&buf[24]);
++  todayPages = readU32Le(&buf[28]);
++  for (size_t i = 0u; i < 7u; ++i) {
++    pagesPerDay[i] = readU16Le(&buf[32u + i * 2u]);
++  }
++  std::memcpy(lastBookTitle, &buf[46], kReadingStatsTitleCap);
++  lastBookTitle[kReadingStatsTitleCap - 1u] = '\0';
++  lastBookMinutes = readU32Le(&buf[110]);
++  lastBookSeconds = readU32Le(&buf[114]);
++  if (lastBookSeconds == 0u && lastBookMinutes > 0u) {
++    lastBookSeconds = lastBookMinutes * 60u;
++  }
++
++  if (isV1) {
++    // Seamless v1 -> v2 migration in RAM
++    dailyGoalMinutes = kDefaultDailyGoalMinutes;
++    for (size_t i = 0u; i < 7u; ++i) {
++      pagesPerDay30[23u + i] = pagesPerDay[i];
++    }
++    const size_t yb = lastReadDay != 0u ? yearBucket(lastReadDay) : 0u;
++    yearlyPages[yb] = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, totalPages));
++    yearlyMinutes[yb] = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, totalMinutes));
++    monthlyMinutes = totalMinutes;
++    return true;
++  }
++
++  const uint16_t goal = readU16Le(&buf[118]);
++  dailyGoalMinutes = goal == 0u ? kDefaultDailyGoalMinutes : goal;
++  todayMinutes = readU32Le(&buf[120]);
++  for (size_t i = 0u; i < 7u; ++i) {
++    minsPerDay[i] = readU16Le(&buf[124u + i * 2u]);
++  }
++  for (size_t i = 0u; i < 30u; ++i) {
++    pagesPerDay30[i] = readU16Le(&buf[138u + i * 2u]);
++  }
++  for (size_t i = 0u; i < 12u; ++i) {
++    yearlyPages[i] = readU16Le(&buf[198u + i * 2u]);
++    yearlyMinutes[i] = readU16Le(&buf[222u + i * 2u]);
++  }
++  monthlyMinutes = readU32Le(&buf[246]);
++  return true;
++}
++
++bool ReadingStats::loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup) {
++  usedBackup = false;
++  if (out.load(primary)) return true;
++  if (backup != nullptr && out.load(*backup)) {
++    usedBackup = true;
++    return true;
++  }
++  out.reset();
++  return false;
++}
++
++bool ReadingStats::save(ByteWriter& w) const {
++  uint8_t buf[kReadingStatsTotalSize] = {};
++  for (size_t i = 0u; i < 4u; ++i) buf[i] = kReadingStatsMagic[i];
++  buf[4] = kReadingStatsVersion;
++  buf[5] = lastBookPercent > 100u ? 100u : lastBookPercent;
++  writeU16Le(&buf[6], booksStarted);
++  writeU16Le(&buf[8], booksFinished);
++  writeU32Le(&buf[12], totalPages);
++  writeU32Le(&buf[16], totalMinutes);
++  writeU32Le(&buf[20], lastReadDay);
++  writeU32Le(&buf[24], streakDays);
++  writeU32Le(&buf[28], todayPages);
++  for (size_t i = 0u; i < 7u; ++i) {
++    writeU16Le(&buf[32u + i * 2u], pagesPerDay[i]);
++  }
++  std::memcpy(&buf[46], lastBookTitle, kReadingStatsTitleCap);
++  buf[46u + kReadingStatsTitleCap - 1u] = '\0';
++  writeU32Le(&buf[110], lastBookMinutes);
++  writeU32Le(&buf[114], lastBookSeconds);
++  writeU16Le(&buf[118], dailyGoalMinutes);
++  writeU32Le(&buf[120], todayMinutes);
++  for (size_t i = 0u; i < 7u; ++i) {
++    writeU16Le(&buf[124u + i * 2u], minsPerDay[i]);
++  }
++  for (size_t i = 0u; i < 30u; ++i) {
++    writeU16Le(&buf[138u + i * 2u], pagesPerDay30[i]);
++  }
++  for (size_t i = 0u; i < 12u; ++i) {
++    writeU16Le(&buf[198u + i * 2u], yearlyPages[i]);
++    writeU16Le(&buf[222u + i * 2u], yearlyMinutes[i]);
++  }
++  writeU32Le(&buf[246], monthlyMinutes);
++  const uint32_t crc = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
++  writeU32Le(&buf[kReadingStatsPayloadSize], crc);
++  return w.write(buf, kReadingStatsTotalSize) == kReadingStatsTotalSize;
++}
++
++}  // namespace inkcards
+diff --git a/lib/games_core/HighScoreStore.h b/lib/games_core/HighScoreStore.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/games_core/HighScoreStore.h
+@@ -0,0 +1,62 @@
++// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "GamesPrng.h"
++
++namespace games {
++
++struct HighScoreData {
++  uint32_t sudokuSolved = 0u;
++  uint32_t best2048 = 0u;
++  uint32_t minesWon = 0u;
++  uint32_t chessSolved = 0u;
++  uint32_t maxInkStreak = 0u;
++  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default), 2=Retro Terminal
++  uint8_t sleepMask = 0xFFu;    // 8-bit enable mask for sleep slots 1..8
++  uint8_t pinnedSleep = 0xFFu;  // 0xFF = rotate enabled slots, 0..7 = pinned
++  uint8_t sleepPolarityMode = 0u;  // 0=AUTO (Theme), 1=DARK ONLY, 2=LIGHT ONLY, 3=PIN SLOT
++
++  static constexpr size_t kPayloadSize = 4u + 20u + 4u;  // magic + 5*u32 + 4*u8
++  static constexpr size_t kTotalSize = kPayloadSize + 4u;  // + CRC32
++
++  void serialize(std::vector<uint8_t>& out) const {
++    out.assign(kTotalSize, 0u);
++    out[0] = 'G';
++    out[1] = 'H';
++    out[2] = 'S';
++    out[3] = 'C';
++    appendU32Le(&out[4], sudokuSolved);
++    appendU32Le(&out[8], best2048);
++    appendU32Le(&out[12], minesWon);
++    appendU32Le(&out[16], chessSolved);
++    appendU32Le(&out[20], maxInkStreak);
++    out[24] = themeId;
++    out[25] = sleepMask;
++    out[26] = pinnedSleep;
++    out[27] = sleepPolarityMode;
++    appendU32Le(&out[kPayloadSize], crc32Bytes(out.data(), kPayloadSize));
++  }
++
++  bool deserialize(const uint8_t* data, size_t len) {
++    if (data == nullptr || len != kTotalSize) return false;
++    if (data[0] != 'G' || data[1] != 'H' || data[2] != 'S' || data[3] != 'C') return false;
++    if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
++    if (data[24] > 2u) return false;
++    sudokuSolved = readU32Le(&data[4]);
++    best2048 = readU32Le(&data[8]);
++    minesWon = readU32Le(&data[12]);
++    chessSolved = readU32Le(&data[16]);
++    maxInkStreak = readU32Le(&data[20]);
++    themeId = data[24];
++    sleepMask = data[25] == 0u ? 0xFFu : data[25];
++    pinnedSleep = (data[26] < 8u || data[26] == 0xFFu) ? data[26] : 0xFFu;
++    sleepPolarityMode = data[27] <= 3u ? data[27] : 0u;
++    return true;
++  }
++};
++
++}  // namespace games
 diff --git a/src/activities/boot_sleep/SleepActivity.h b/src/activities/boot_sleep/SleepActivity.h
-index 83a9f4c..6bd05ad
+index 83a9f4c..e27f34a
 --- a/src/activities/boot_sleep/SleepActivity.h
 +++ b/src/activities/boot_sleep/SleepActivity.h
-@@ -12,6 +12,21 @@ class SleepActivity final : public Activity {
+@@ -12,6 +12,23 @@ class SleepActivity final : public Activity {
        : Activity("Sleep", renderer, mappedInput), fromTimeout(fromTimeout) {}
    void onEnter() override;
  
@@ -3258,6 +3523,8 @@ index 83a9f4c..6bd05ad
 +  static uint8_t getSleepMask();
 +  static void setPinnedArt(uint8_t idx);
 +  static uint8_t getPinnedArt();
++  static void setSleepPolarityMode(uint8_t mode);
++  static uint8_t getSleepPolarityMode();
 +  static void setSafeMode(bool on);
 +  static bool isSafeMode();
 +  static int16_t lastSleepBattDelta();
@@ -3269,7 +3536,7 @@ index 83a9f4c..6bd05ad
    void renderDefaultSleepScreen() const;
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
-index 7d974c2..466c9cf
+index 7d974c2..c161ab9
 --- a/src/activities/boot_sleep/SleepActivity.cpp
 +++ b/src/activities/boot_sleep/SleepActivity.cpp
 @@ -1,4 +1,5 @@
@@ -3288,7 +3555,7 @@ index 7d974c2..466c9cf
  #include <I18n.h>
  #include <Memory.h>
  #include <PNGdec.h>
-@@ -26,13 +29,23 @@
+@@ -26,13 +29,24 @@
  
  #include "CrossPointSettings.h"
  #include "CrossPointState.h"
@@ -3307,12 +3574,13 @@ index 7d974c2..466c9cf
 +RTC_DATA_ATTR uint16_t s_prevSleepBattPct = 0xFFFFu;
 +RTC_DATA_ATTR int16_t s_lastSleepBattDelta = 0;
 +RTC_DATA_ATTR uint8_t s_sleepArtPinned = 0xFFu;
++RTC_DATA_ATTR uint8_t s_sleepPolarityMode = 0u;  // 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
 +RTC_DATA_ATTR bool s_safeMode = false;
 +
  // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
  // 0xFC partials), matching the clean pass before absolute gray below.
  #if FREEINK_DEVICE_METALIO_EINK4
-@@ -734,6 +747,11 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
+@@ -734,6 +748,11 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
  
  void SleepActivity::onEnter() {
    Activity::onEnter();
@@ -3324,7 +3592,7 @@ index 7d974c2..466c9cf
  
    const bool renderQuickResume =
        SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
-@@ -780,13 +798,14 @@ void SleepActivity::onEnter() {
+@@ -780,13 +799,14 @@ void SleepActivity::onEnter() {
      return renderTransparentCustomSleepScreen();
    }
  
@@ -3342,7 +3610,7 @@ index 7d974c2..466c9cf
    }
    // Under the popup, before the sleep screen replaces it (see above). Quick
    // Resume keeps its frame, so it never measures.
-@@ -878,25 +897,121 @@ void SleepActivity::renderCustomSleepScreen() const {
+@@ -878,25 +898,132 @@ void SleepActivity::renderCustomSleepScreen() const {
  // Sleep screens paint with kSleepClean: HALF, not
  // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
  // complaint), except on Metalio.
@@ -3371,6 +3639,8 @@ index 7d974c2..466c9cf
 +uint8_t SleepActivity::getSleepMask() { return s_sleepArtMask; }
 +void SleepActivity::setPinnedArt(uint8_t idx) { s_sleepArtPinned = idx < kSleepArtCount ? idx : 0xFFu; }
 +uint8_t SleepActivity::getPinnedArt() { return s_sleepArtPinned; }
++void SleepActivity::setSleepPolarityMode(uint8_t mode) { s_sleepPolarityMode = mode <= 3u ? mode : 0u; }
++uint8_t SleepActivity::getSleepPolarityMode() { return s_sleepPolarityMode; }
 +void SleepActivity::setSafeMode(bool on) { s_safeMode = on; }
 +bool SleepActivity::isSafeMode() { return s_safeMode; }
 +int16_t SleepActivity::lastSleepBattDelta() { return s_lastSleepBattDelta; }
@@ -3378,22 +3648,31 @@ index 7d974c2..466c9cf
 +const char* SleepActivity::artName(uint8_t idx) { return kSleepArtNames[idx % kSleepArtCount]; }
 +
 +void SleepActivity::drawArt(GfxRenderer& renderer, uint8_t idx) {
-+  const uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
++  uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
 +  uint8_t* fb = renderer.getFrameBuffer();
 +  if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
 +      renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
-+    // Route Paper Classic (0) & Retro Terminal (2) to /screensavers/light/slot{N}.bin; Night Ink (1) uses dark.
++    // Polarity modes: 0=AUTO (Paper+Retro light, Night dark), 1=DARK ONLY, 2=LIGHT ONLY, 3=PIN SLOT (theme polarity).
 +    uint8_t themeId = 1u;
++    uint8_t polMode = s_sleepPolarityMode;
++    uint8_t pinned = s_sleepArtPinned;
 +    HalFile hf;
 +    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("SLP", "/games/highscores.sav", hf) && hf) {
 +      uint8_t hsBuf[games::HighScoreData::kTotalSize] = {};
 +      if (hf.size() == sizeof(hsBuf) && hf.read(hsBuf, sizeof(hsBuf)) == static_cast<int>(sizeof(hsBuf))) {
 +        games::HighScoreData hs;
-+        if (hs.deserialize(hsBuf, sizeof(hsBuf))) themeId = hs.themeId;
++        if (hs.deserialize(hsBuf, sizeof(hsBuf))) {
++          themeId = hs.themeId;
++          polMode = hs.sleepPolarityMode;
++          pinned = hs.pinnedSleep;
++          s_sleepPolarityMode = polMode;
++        }
 +      }
 +    }
 +    hf = HalFile{};
-+    if (themeId != 1u) {
++    if (polMode == 3u && pinned < kSleepArtCount) slot = pinned;
++    const bool useLight = (polMode == 2u) || ((polMode == 0u || polMode == 3u) && themeId != 1u);
++    if (useLight) {
 +      HalFile lf;
 +      if (Storage.exists(kSleepArtLightFiles[slot]) &&
 +          Storage.openFileForRead("SLP", kSleepArtLightFiles[slot], lf) && lf) {
@@ -3475,7 +3754,7 @@ index 7d974c2..466c9cf
  }
  
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
-index 3ca7e52..756c06a
+index 3ca7e52..99df5e7
 --- a/src/activities/reader/ReaderActivity.cpp
 +++ b/src/activities/reader/ReaderActivity.cpp
 @@ -2,7 +2,12 @@
@@ -3500,7 +3779,7 @@ index 3ca7e52..756c06a
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +58,121 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +58,158 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -3508,11 +3787,48 @@ index 3ca7e52..756c06a
 +constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
 +constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
 +constexpr char kReadingStatsTmp[] = "/inkcards/state/reading_stats.rev.tmp";
++constexpr char kHighlightsPath[] = "/sync/highlights.md";
++constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
 +
 +uint32_t s_readStartMs = 0u;
 +uint32_t s_readSessionPages = 0u;
 +int32_t s_readStartBp = -1;
 +bool s_focusMode = false;
++uint32_t s_hlBannerUntilMs = 0u;
++
++void appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
++  Storage.mkdir("/sync");
++  std::string existing;
++  HalFile rf;
++  if (Storage.exists(kHighlightsPath) && Storage.openFileForRead("HL", kHighlightsPath, rf) && rf) {
++    const size_t sz = rf.size();
++    if (sz > 0u && sz <= 32768u) {
++      existing.resize(sz);
++      const int got = rf.read(existing.data(), sz);
++      if (got > 0) existing.resize(static_cast<size_t>(got));
++      else existing.clear();
++    }
++  }
++  rf = HalFile{};
++  if (!existing.empty() && existing.back() != '\n') existing.push_back('\n');
++  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
++  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
++                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
++  existing += entry;
++  HalFile wf;
++  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
++    wf = HalFile{};
++    return;
++  }
++  const size_t wrote = wf.write(existing.data(), existing.size());
++  wf = HalFile{};
++  if (wrote != existing.size()) {
++    Storage.remove(kHighlightsTmp);
++    return;
++  }
++  Storage.replaceFile(kHighlightsTmp, kHighlightsPath);
++  s_hlBannerUntilMs = millis() + 2500u;
++}
 +
 +class ReaderStatsWriter final : public inkcards::ByteWriter {
 + public:
@@ -3622,7 +3938,7 @@ index 3ca7e52..756c06a
    readerSession.noteTurn(forward, succeeded);
  }
  
-@@ -85,6 +205,9 @@ void ReaderActivity::onEnter() {
+@@ -85,6 +242,9 @@ void ReaderActivity::onEnter() {
      if (!handleLoadFailure()) finish();
      return;
    }
@@ -3632,7 +3948,7 @@ index 3ca7e52..756c06a
  
    requestUpdate();
  }
-@@ -115,6 +238,14 @@ void ReaderActivity::onExit() {
+@@ -115,6 +275,14 @@ void ReaderActivity::onExit() {
    // Flush BEFORE the ReaderExit event: the session's final progress must be
    // durable before a subscriber can act on the exit notification.
    flushReaderSession();
@@ -3647,7 +3963,7 @@ index 3ca7e52..756c06a
  
    if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
      const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +265,11 @@ void ReaderActivity::onExit() {
+@@ -134,7 +302,11 @@ void ReaderActivity::onExit() {
    endOfBookOptionsReady.store(false, std::memory_order_release);
  }
  
@@ -3660,10 +3976,18 @@ index 3ca7e52..756c06a
  
  void ReaderActivity::flushReaderSession() {
    if (!readerSession.isEmitWorthy()) {
-@@ -313,6 +448,12 @@ void ReaderActivity::loop() {
+@@ -313,6 +485,20 @@ void ReaderActivity::loop() {
    if (!prevTriggered && !nextTriggered) return;
    if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
  
++  // Long-press Left saves a quick Markdown bookmark/highlight to /sync/highlights.md (zero writes on normal turns).
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) {
++    const ScreenshotInfo hi = getScreenshotInfo();
++    const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
++    appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
++    requestUpdate();
++    return;
++  }
 +  // Long-press Confirm toggles Focus Mode (hides corner time/pace HUD cleanly).
 +  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
 +    s_focusMode = !s_focusMode;
@@ -3673,7 +3997,7 @@ index 3ca7e52..756c06a
    const unsigned long heldMs = (touch.prev || touch.next) ? touch.heldMs : mappedInput.getHeldTime();
    const bool skip =
        !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
-@@ -348,6 +489,29 @@ void ReaderActivity::render(RenderLock&&) {
+@@ -348,6 +534,29 @@ void ReaderActivity::render(RenderLock&&) {
    }
  
    renderBook();
@@ -3683,7 +4007,7 @@ index 3ca7e52..756c06a
 +    const uint32_t elapsedSec = (millis() - s_readStartMs) / 1000u;
 +    const uint32_t elapsedMins = elapsedSec / 60u;
 +    const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
-+    std::string pill = dur.empty() ? "0m" : dur;
++    std::string pill = (s_hlBannerUntilMs > millis()) ? "SAVED" : (dur.empty() ? "0m" : dur);
 +    // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
 +    if (s_readSessionPages >= 3u && elapsedSec >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
 +      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
@@ -3703,105 +4027,12 @@ index 3ca7e52..756c06a
    bool fromChip = false;
    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
    readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
-diff --git a/src/activities/home/FileBrowserActivity.cpp b/src/activities/home/FileBrowserActivity.cpp
-index 4b691b6..41f076f
---- a/src/activities/home/FileBrowserActivity.cpp
-+++ b/src/activities/home/FileBrowserActivity.cpp
-@@ -89,6 +89,16 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
-       mode(mode),
-       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
- 
-+namespace {
-+uint8_t s_fbSortMode = 0u;  // 0=NAME, 1=SIZE, 2=FLAT
-+const char* fbSortTag() {
-+  if (s_fbSortMode == 1u) return " [SIZE]";
-+  if (s_fbSortMode == 2u) return " [FLAT]";
-+  return " [NAME]";
-+}
-+}  // namespace
-+uint8_t x4cFileBrowserSortMode() { return s_fbSortMode; }
-+
- void FileBrowserActivity::loadFiles() {
-   files.clear();
-   prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
-@@ -138,8 +148,39 @@ void FileBrowserActivity::loadFiles() {
-       }
-     }
-   }
--  root.close();
--  FsHelpers::sortFileList(files);
-+  root = HalFile{};
-+  // Cycleable X4C File Browser sort: 0=NAME (folders first), 1=SIZE (desc, folders first), 2=FLAT (A-Z)
-+  extern uint8_t x4cFileBrowserSortMode();
-+  const uint8_t sortMode = x4cFileBrowserSortMode();
-+  if (sortMode == 0u) {
-+    FsHelpers::sortFileList(files);
-+  } else if (sortMode == 2u) {
-+    std::sort(files.begin(), files.end(), [](const std::string& a, const std::string& b) { return a < b; });
-+  } else {
-+    std::vector<std::pair<std::string, uint32_t>> sized;
-+    sized.reserve(files.size());
-+    for (const auto& name : files) {
-+      uint32_t sz = 0u;
-+      if (!name.empty() && name.back() != '/') {
-+        std::string full = basepath;
-+        if (full.back() != '/') full += '/';
-+        full += name;
-+        HalFile sf;
-+        if (Storage.openFileForRead("FB", full, sf) && sf) sz = static_cast<uint32_t>(sf.size());
-+        sf = HalFile{};
-+      }
-+      sized.emplace_back(name, sz);
-+    }
-+    std::sort(sized.begin(), sized.end(), [](const auto& a, const auto& b) {
-+      const bool ad = !a.first.empty() && a.first.back() == '/';
-+      const bool bd = !b.first.empty() && b.first.back() == '/';
-+      if (ad != bd) return ad;
-+      if (!ad && a.second != b.second) return a.second > b.second;
-+      return a.first < b.first;
-+    });
-+    files.clear();
-+    for (auto& p : sized) files.push_back(std::move(p.first));
-+  }
- }
- 
- // fui::ListProps::rowProvider — formats row `index` from files[index] into the
-@@ -555,6 +596,19 @@ bool FileBrowserActivity::handleCustomInput() {
- }
- 
- bool FileBrowserActivity::handleButtons() {
-+  // Long-press Up cycles sort mode: NAME -> SIZE -> FLAT.
-+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
-+    s_fbSortMode = static_cast<uint8_t>((s_fbSortMode + 1u) % 3u);
-+    {
-+      RenderLock lock(*this);
-+      loadFiles();
-+      nav.selected = 0;
-+      nav.top = 0;
-+      nav.follow(listCount());
-+    }
-+    requestUpdate(true);
-+    return true;
-+  }
-   if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {
-     app.clearTapFlash();
-     showEntryActions();
-@@ -690,7 +744,8 @@ void FileBrowserActivity::drawChrome() {
-   std::string folderName =
-       (mode == Mode::PickFirmware)
-           ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
--          : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
-+          : (((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1)) +
-+             fbSortTag());
-   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-   // indicator; the rest of the screen renders through the app.
-   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
 new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,158 @@
 +#pragma once
 +#include <DeckReader.h>
 +#include <ReadingStats.h>
@@ -3890,6 +4121,7 @@ index 0000000..0000001
 +  GlobalStats globalStats;
 +  inkcards::ReadingStats readingStats;
 +  bool statsShowReading = false;
++  uint8_t statsWindowMode = 0u;  // 0=W (7d), 1=M (30d), 2=Y (12mo)
 +  uint8_t deckSortMode = 0u;  // 0=DUE, 1=A-Z, 2=LAST
 +  void sortDecks();
 +  uint8_t uiThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
@@ -3964,7 +4196,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1358 @@
+@@ -0,0 +1,1374 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -4700,7 +4932,8 @@ index 0000000..0000001
 +      return show(Screen::Stats);
 +    }
 +    if (screen == Screen::Stats) {
-+      statsShowReading = !statsShowReading;
++      if (statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++      else statsShowReading = true;
 +      return requestUpdate();
 +    }
 +    if (screen == Screen::Settings) {
@@ -4764,7 +4997,8 @@ index 0000000..0000001
 +    }
 +    case Screen::Stats:
 +      if (slot == 0) return show(Screen::Decks);
-+      statsShowReading = !statsShowReading;
++      if (slot == 1 && statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++      else statsShowReading = !statsShowReading;
 +      return requestUpdate();
 +    case Screen::Modes: {
 +      RenderLock lock(*this);
@@ -4976,34 +5210,48 @@ index 0000000..0000001
 +      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
 +      const int pulseH = 66;
 +      if (statsShowReading) {
-+        x4c::drawStatusBar(renderer, screenW, "STATS", "// READING", "TAB 2/2", nullptr, false, 0u, p,
++        const char* winTag = statsWindowMode == 0u ? "W 7D" : (statsWindowMode == 1u ? "M 30D" : "Y 12M");
++        const uint32_t winPages = statsWindowMode == 0u ? readingStats.weeklyPages()
++                                : (statsWindowMode == 1u ? readingStats.monthlyPages() : readingStats.yearlyPagesSum());
++        const uint32_t winMins = statsWindowMode == 0u ? readingStats.weeklyMinutes()
++                               : (statsWindowMode == 1u ? readingStats.monthlyMinutes : readingStats.yearlyMinutesSum());
++        x4c::drawStatusBar(renderer, screenW, "STATS", "// READING", winTag, "TAB 2/2", false, 0u, p,
 +                           UI_10_FONT_ID, SMALL_FONT_ID);
 +        x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
 +                           "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
 +        y += pulseH + 14;
-+        x4c::drawCardFrame(renderer, pad, y, innerW, 134, p, false);
-+        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 14, "READING TELEMETRY", p.ink, p.bg, 7, 2);
-+        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 46,
-+                          (std::to_string(readingStats.totalPages) + " pages  |  " +
-+                           std::to_string(readingStats.streakDays) + "d streak")
-+                              .c_str(),
++        x4c::drawCardFrame(renderer, pad, y, innerW, 162, p, false);
++        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 12, winTag, p.ink, p.bg, 7, 2);
++        const std::string wLbl = std::string(statsWindowMode == 0u ? "[W] " : " W  ") +
++                                 (statsWindowMode == 1u ? "[M] " : " M  ") +
++                                 (statsWindowMode == 2u ? "[Y]" : " Y");
++        const int ww = renderer.getTextWidth(SMALL_FONT_ID, wLbl.c_str(), EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, pad + innerW - ww - 14, y + 14, wLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 42,
++                          (std::to_string(winPages) + "p  |  " + std::to_string(winMins) + "m  |  " +
++                           std::to_string(readingStats.streakDays) + "d") .c_str(),
 +                          p.ink, EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 80,
-+                          ("Today: " + std::to_string(readingStats.todayPages) + "p   Done: " +
-+                           std::to_string(readingStats.booksFinished) + "   Time: " +
-+                           std::to_string(readingStats.totalMinutes) + "m")
-+                              .c_str(),
-+                          p.ink);
++        const std::string gLbl = "GOAL " + std::to_string(readingStats.todayMinutes) + "/" +
++                                 std::to_string(readingStats.dailyGoalMinutes) + "m (" +
++                                 std::to_string(readingStats.goalProgressPercent()) + "%)";
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 76, gLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++        x4c::drawSegmentedBar(renderer, pad + 14, y + 96, innerW - 28, 10, readingStats.todayMinutes,
++                              readingStats.dailyGoalMinutes > 0u ? readingStats.dailyGoalMinutes : 20u, 14, p.ink);
 +        const std::string lastBook = readingStats.lastBookTitle[0] != '\0' ? readingStats.lastBookTitle : "None yet";
 +        const std::string bookDur = inkcards::ReadingStats::formatDuration(readingStats.lastBookMinutes);
 +        const std::string lastLine = "Last: " + lastBook + " (" + std::to_string(readingStats.lastBookPercent) + "%" +
 +                                     (bookDur.empty() ? ")" : (", " + bookDur + ")"));
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 104, lastLine.c_str(), p.ink);
-+        y += 156;
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 114, lastLine.c_str(), p.ink);
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 136,
++                          ("All: " + std::to_string(readingStats.totalPages) + "p  Done: " +
++                           std::to_string(readingStats.booksFinished) + "  Today: " +
++                           std::to_string(readingStats.todayPages) + "p").c_str(),
++                          p.ink);
++        y += 180;
 +        uint32_t pageVals[7];
 +        for (int d = 0; d < 7; ++d) pageVals[d] = readingStats.pagesPerDay[d];
 +        drawBarChart("7-DAY PAGES READ", pageVals);
-+        set("Back", "Cards", "Cards", "Cards");
++        set("Back", "W/M/Y", "Cards", "Cards");
 +        break;
 +      }
 +      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
@@ -5328,7 +5576,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,147 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -5365,6 +5613,8 @@ index 0000000..0000001
 +    Checklist,
 +    WriterPrompt,
 +    QuickCapture,
++    ReadHub,
++    HighlightsView,
 +    Diagnostics,
 +    SmokeLounge
 +  };
@@ -5429,6 +5679,8 @@ index 0000000..0000001
 +  int diagSlotsOk = 0;
 +  int diagLightSlotsOk = 0;
 +  int diagRefsOk = 0;
++  int diagFontsCount = 0;
++  int readHubSel = 0;
 +  int captureSel = 0;
 +  std::string captureStatus = "Select a tag to append to /sync/inbox_notes.txt";
 +  void appendInboxNote(const char* tag);
@@ -5464,6 +5716,7 @@ index 0000000..0000001
 +  void rollDice(int kind);
 +
 + public:
++  static void openReadHubNext();
 +  GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
 +      : Activity("Games", renderer, mappedInput) {}
 +  void onEnter() override;
@@ -5476,7 +5729,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1322 @@
+@@ -0,0 +1,1414 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5491,6 +5744,7 @@ index 0000000..0000001
 +#include <HalDisplay.h>
 +#include "activities/X4cTheme.h"
 +#include "activities/boot_sleep/SleepActivity.h"
++#include "activities/inkcards/InkCardsActivity.h"
 +#include "activities/refsheets_art.h"
 +#include "components/UITheme.h"
 +#include "fontIds.h"
@@ -5619,6 +5873,9 @@ index 0000000..0000001
 +
 +}  // namespace
 +
++namespace { bool s_openReadHubNext = false; }
++void GamesActivity::openReadHubNext() { s_openReadHubNext = true; }
++
 +void GamesActivity::onEnter() {
 +  Activity::onEnter();
 +  Storage.mkdir(kGamesDir);
@@ -5635,6 +5892,11 @@ index 0000000..0000001
 +  chess.loadPuzzle(0u);
 +  loadTodos();
 +  resetPomo();
++  if (s_openReadHubNext) {
++    s_openReadHubNext = false;
++    readHubSel = 0;
++    return show(Screen::ReadHub);
++  }
 +  show(Screen::Hub);
 +}
 +
@@ -5852,6 +6114,26 @@ index 0000000..0000001
 +    if (Storage.exists(rp.c_str()) && Storage.openFileForRead("DIAG", rp, rf) && rf && rf.size() == 48000u) ++diagRefsOk;
 +    safeClose(rf);
 +  }
++  diagFontsCount = 0;
++  HalFile fdir = Storage.open("/Fonts");
++  if (!fdir || !fdir.isDirectory()) {
++    safeClose(fdir);
++    fdir = Storage.open("/fonts");
++  }
++  if (fdir && fdir.isDirectory()) {
++    for (HalFile entry = fdir.openNextFile(); entry; entry = fdir.openNextFile()) {
++      char fbuf[128] = {};
++      entry.getName(fbuf, sizeof(fbuf));
++      const bool isDir = entry.isDirectory();
++      safeClose(entry);
++      const std::string fn = fbuf;
++      if (!isDir && fn.size() > 4u && fn[0] != '.' &&
++          (fn.compare(fn.size() - 4u, 4u, ".xtf") == 0 || fn.compare(fn.size() - 4u, 4u, ".XTF") == 0)) {
++        ++diagFontsCount;
++      }
++    }
++  }
++  safeClose(fdir);
 +  const uint64_t totalB = Storage.sdTotalBytes();
 +  uint64_t usedB = 0u;
 +  if (totalB > 0u && Storage.sdUsedBytes(usedB) && totalB >= usedB) {
@@ -6015,6 +6297,8 @@ index 0000000..0000001
 +        screen == Screen::SmokeLounge) {
 +      return show(Screen::ChillHub);
 +    }
++    if (screen == Screen::HighlightsView) return show(Screen::ReadHub);
++    if (screen == Screen::ReadHub) return onGoHome();
 +    if (screen == Screen::RefSheets || screen == Screen::NotesList || screen == Screen::Checklist ||
 +        screen == Screen::WriterPrompt || screen == Screen::QuickCapture || screen == Screen::Diagnostics) {
 +      return show(Screen::AlmanacHub);
@@ -6073,8 +6357,38 @@ index 0000000..0000001
 +    case Screen::AlmanacHub:
 +      if (slot == 0) return show(Screen::Hub);
 +      if (slot == 1) return openAlmanacSelected();
-+      almanacSel = (almanacSel + (slot == 2 ? 4 : 1)) % 5;
++      almanacSel = (almanacSel + (slot == 2 ? 5 : 1)) % 6;
 +      return requestUpdate();
++    case Screen::ReadHub:
++      if (slot == 0) return onGoHome();
++      if (slot == 1) {
++        switch (readHubSel) {
++          case 0: activityManager.goToLibrary(); return;
++          case 1: activityManager.goToFileBrowser(); return;
++          case 2: InkCardsActivity::openReadingStatsNext(); activityManager.goToInkCards(); return;
++          case 3: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
++          default: {
++            std::vector<uint8_t> raw;
++            if (readFileAll("/sync/highlights.md", raw, 16384u)) {
++              noteContent.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
++            } else {
++              noteContent = "No highlights yet.\nHold Left (0.9s) while reading to capture a bookmark.";
++            }
++            noteOffset = 0u;
++            return show(Screen::HighlightsView);
++          }
++        }
++      }
++      readHubSel = (readHubSel + (slot == 2 ? 4 : 1)) % 5;
++      return requestUpdate();
++    case Screen::HighlightsView: {
++      const size_t step = 420u;
++      if (slot == 0) return show(Screen::ReadHub);
++      if (slot == 1) return show(Screen::ReadHub);
++      if (slot == 2) noteOffset = noteOffset >= step ? (noteOffset - step) : 0u;
++      else if (noteOffset + step < noteContent.size()) noteOffset += step;
++      return requestUpdate();
++    }
 +    case Screen::RefSheets:
 +      if (slot == 0) return show(Screen::AlmanacHub);
 +      refSheetIdx = (refSheetIdx + 1) % kRefSheetCount;
@@ -6520,7 +6834,7 @@ index 0000000..0000001
 +      break;
 +    }
 +    case Screen::Diagnostics: {
-+      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// DIAG", "X4C V8.0", themeLabel(highScores.themeId), false, 0u, p,
++      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// DIAG", "X4C V8.5", themeLabel(highScores.themeId), false, 0u, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      x4c::drawIndexRow(renderer, pad, y, innerW, 46, 1, "Active Theme", themeLabel(highScores.themeId), false, p,
 +                        UI_10_FONT_ID, SMALL_FONT_ID);
@@ -6555,10 +6869,41 @@ index 0000000..0000001
 +        }
 +      }
 +      const int16_t bDelta = SleepActivity::lastSleepBattDelta();
-+      const std::string fwLine = freeStr + "   Batt d" + std::to_string(bDelta) + "%   v8.0/T" + std::to_string(highScores.themeId);
++      const std::string fwLine = freeStr + "  Fnt:" + std::to_string(diagFontsCount) + "  Batt d" + std::to_string(bDelta) + "%  v8.5/T" + std::to_string(highScores.themeId);
 +      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, fwLine.c_str(), p.ink);
 +      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 90, selfTestResult.c_str(), p.ink);
 +      set("Back", "Test SD", "Theme", "Scrub");
++      break;
++    }
++    case Screen::ReadHub: {
++      static const char* kReadItems[5] = {
++          "Library Shelf", "File Browser", "Reading Stats (W/M/Y)", "Field Notes Inbox", "Highlights (/sync)",
++      };
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "X4C V8.5", nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      const int rowH = 58;
++      for (int i = 0; i < 5; ++i) {
++        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kReadItems[i], nullptr, i == readHubSel, p,
++                          UI_10_FONT_ID, SMALL_FONT_ID);
++        y += rowH;
++      }
++      y += 16;
++      renderer.drawText(SMALL_FONT_ID, pad, y, "Tip: Hold Left in reader to bookmark highlight.", p.ink);
++      set("Home", "Open", "Up", "Down");
++      break;
++    }
++    case Screen::HighlightsView: {
++      x4c::drawStatusBar(renderer, screenW, "HIGHLIGHTS", "// .MD", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      const int lh = renderer.getLineHeight(UI_10_FONT_ID);
++      const std::string slice = noteOffset < noteContent.size() ? noteContent.substr(noteOffset, 900u) : "";
++      const auto lines = renderer.wrappedText(UI_10_FONT_ID, slice.c_str(), innerW, 24);
++      for (const auto& ln : lines) {
++        if (y + lh > screenH - footerH - 12) break;
++        renderer.drawText(UI_10_FONT_ID, pad, y, ln.c_str(), p.ink);
++        y += lh;
++      }
++      set("Back", "Back", "Prev", "Next");
 +      break;
 +    }
 +    case Screen::QuickCapture: {
@@ -6800,10 +7145,10 @@ index 0000000..0000001
 +  }
 +}
 diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index a395d1a..b17df75
+index a395d1a..50c0b46
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
-@@ -28,6 +28,15 @@ class HomeActivity final : public Activity {
+@@ -28,6 +28,18 @@ class HomeActivity final : public Activity {
    }
    bool hasContinueReading = false;
    int continueReadingProgress = -1;
@@ -6813,13 +7158,16 @@ index a395d1a..b17df75
 +  uint32_t homeTodayPages = 0u;
 +  uint32_t homeTotalPages = 0u;
 +  uint32_t homeInkDueCount = 0u;
++  uint32_t homeTodayMinutes = 0u;
++  uint16_t homeDailyGoalMinutes = 20u;
++  uint8_t homeSleepPolarityMode = 0u;  // 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
 +  bool quickCmdOpen = false;
 +  int quickCmdSel = 0;
 +  bool quickCmdSuppressRelease = false;
    bool coverRendered = false;      // Track if cover has been rendered once
    bool coverBufferStored = false;  // Track if cover buffer is stored
    uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
-@@ -59,6 +68,8 @@ class HomeActivity final : public Activity {
+@@ -59,6 +71,8 @@ class HomeActivity final : public Activity {
      if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
      ++i;
      if (item == HomeMenuItem::SETTINGS_MENU) return i;
@@ -6828,7 +7176,7 @@ index a395d1a..b17df75
      return 0;
    }
  
-@@ -69,7 +80,9 @@ class HomeActivity final : public Activity {
+@@ -69,7 +83,9 @@ class HomeActivity final : public Activity {
      if (idx == i++) return HomeMenuItem::LIBRARY;
      if (slot != HomeMenuItem::NONE && idx == i++) return slot;
      if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
@@ -6840,7 +7188,7 @@ index a395d1a..b17df75
    }
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..69de5f1
+index 2d8d7d5..b7210e9
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -6855,11 +7203,13 @@ index 2d8d7d5..69de5f1
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,179 @@
+@@ -25,18 +29,189 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
 +#include "activities/X4cTheme.h"
++#include "activities/boot_sleep/SleepActivity.h"
++#include "activities/games/GamesActivity.h"
 +#include "activities/inkcards/InkCardsActivity.h"
  #include "components/UITheme.h"
  #include "fontIds.h"
@@ -6874,7 +7224,14 @@ index 2d8d7d5..69de5f1
 +  return "NIGHT";
 +}
 +
-+void saveHomeThemeId(uint8_t newThemeId) {
++const char* homeSleepModeName(uint8_t m) {
++  if (m == 1u) return "DARK";
++  if (m == 2u) return "LIGHT";
++  if (m == 3u) return "PIN";
++  return "AUTO";
++}
++
++void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
 +  games::HighScoreData hs;
 +  HalFile rf;
 +  if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", rf) && rf) {
@@ -6888,6 +7245,7 @@ index 2d8d7d5..69de5f1
 +  }
 +  homeSafeClose(rf);
 +  hs.themeId = newThemeId;
++  hs.sleepPolarityMode = newSleepMode <= 3u ? newSleepMode : 0u;
 +  Storage.mkdir("/games");
 +  std::vector<uint8_t> out;
 +  hs.serialize(out);
@@ -7036,7 +7394,7 @@ index 2d8d7d5..69de5f1
    return count;
  }
  
-@@ -299,6 +464,79 @@ void HomeActivity::onEnter() {
+@@ -299,6 +474,88 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -7051,6 +7409,9 @@ index 2d8d7d5..69de5f1
 +  homeTodayPages = 0u;
 +  homeTotalPages = 0u;
 +  homeInkDueCount = 0u;
++  homeTodayMinutes = 0u;
++  homeDailyGoalMinutes = 20u;
++  homeSleepPolarityMode = 0u;
 +  {
 +    HalFile hf;
 +    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", hf) && hf) {
@@ -7059,7 +7420,11 @@ index 2d8d7d5..69de5f1
 +        std::vector<uint8_t> buf(sz);
 +        if (hf.read(buf.data(), sz) == static_cast<int>(sz)) {
 +          games::HighScoreData hs;
-+          if (hs.deserialize(buf.data(), buf.size())) homeThemeId = hs.themeId;
++          if (hs.deserialize(buf.data(), buf.size())) {
++            homeThemeId = hs.themeId;
++            homeSleepPolarityMode = hs.sleepPolarityMode;
++            SleepActivity::setSleepPolarityMode(hs.sleepPolarityMode);
++          }
 +        }
 +      }
 +    }
@@ -7081,6 +7446,8 @@ index 2d8d7d5..69de5f1
 +        homeLastBookMinutes = rs.lastBookMinutes;
 +        homeTodayPages = rs.todayPages;
 +        homeTotalPages = rs.totalPages;
++        homeTodayMinutes = rs.todayMinutes;
++        homeDailyGoalMinutes = rs.dailyGoalMinutes > 0u ? rs.dailyGoalMinutes : 20u;
 +      }
 +    }
 +    homeSafeClose(rr.file);
@@ -7116,7 +7483,7 @@ index 2d8d7d5..69de5f1
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,11 +619,78 @@ void HomeActivity::loop() {
+@@ -381,11 +638,85 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -7150,11 +7517,11 @@ index 2d8d7d5..69de5f1
 +      return;
 +    }
 +    buttonNavigator.onNext([this] {
-+      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 5);
++      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 6);
 +      requestUpdate();
 +    });
 +    buttonNavigator.onPrevious([this] {
-+      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 5);
++      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 6);
 +      requestUpdate();
 +    });
 +    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -7176,13 +7543,20 @@ index 2d8d7d5..69de5f1
 +      }
 +      if (pick == 4) {
 +        quickCmdOpen = false;
-+        InkCardsActivity::openReadingStatsNext();
-+        activityManager.goToInkCards();
++        GamesActivity::openReadHubNext();
++        activityManager.goToGames();
++        return;
++      }
++      if (pick == 5) {
++        homeSleepPolarityMode = static_cast<uint8_t>((homeSleepPolarityMode + 1u) % 4u);
++        SleepActivity::setSleepPolarityMode(homeSleepPolarityMode);
++        saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
++        requestUpdate();
 +        return;
 +      }
 +      // 04 THEME TOGGLE: Night Ink (1) -> Paper Classic (0) -> Retro Term (2) -> Night Ink (1)
 +      homeThemeId = (homeThemeId == 1u) ? 0u : (homeThemeId == 0u ? 2u : 1u);
-+      saveHomeThemeId(homeThemeId);
++      saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
 +      requestUpdate();
 +    }
 +    return;
@@ -7195,7 +7569,7 @@ index 2d8d7d5..69de5f1
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +860,186 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +886,194 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -7235,7 +7609,7 @@ index 2d8d7d5..69de5f1
 +  const auto p = x4c::makePalette(homeThemeId);
 +  display.setInverted(false);
 +  renderer.clearScreen(p.bgByte);
- 
++
 +  const int pad = x4c::kEdgeMargin;
 +  const int innerW = pageWidth - 2 * pad;
 +  const uint16_t battPct = powerManager.getBatteryPercentage();
@@ -7310,7 +7684,14 @@ index 2d8d7d5..69de5f1
 +    x4c::drawSegmentedBar(renderer, infoX, barY, infoW, barH, static_cast<uint32_t>(prog), 100u, 16, p.ink);
 +    const std::string timeStr = std::string("TIME ") + (durStr.empty() ? "0m" : durStr);
 +    renderer.drawText(SMALL_FONT_ID, infoX, barY + barH + 6,
-+                      truncateToWidth(renderer, SMALL_FONT_ID, timeStr, infoW).c_str(), p.ink, EpdFontFamily::BOLD);
++                      truncateToWidth(renderer, SMALL_FONT_ID, timeStr, infoW / 2 + 20).c_str(), p.ink,
++                      EpdFontFamily::BOLD);
++    // Compact 1-bit daily goal progress tick beside TIME <dur>
++    const int gBarW = 54;
++    const int gBarX = infoRight - gBarW;
++    const int gBarY = barY + barH + 9;
++    x4c::drawSegmentedBar(renderer, gBarX, gBarY, gBarW, 6, homeTodayMinutes,
++                          homeDailyGoalMinutes > 0u ? homeDailyGoalMinutes : 20u, 5, p.ink);
 +  } else {
 +    const int titleTop = row1Y + renderer.getLineHeight(SMALL_FONT_ID) + 22;
 +    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Library", p.ink, EpdFontFamily::BOLD);
@@ -7320,7 +7701,7 @@ index 2d8d7d5..69de5f1
 +    const int barY = cardY + cardH - coverPad - barH;
 +    x4c::drawSegmentedBar(renderer, infoX, barY, infoW, barH, 0u, 100u, 16, p.ink);
 +  }
-+
+ 
 +  // C. Sculptural Compact 2-Column x 3-Row Launcher Grid with 01-06 indices
 +  struct TileSpec {
 +    const char* label;
@@ -7397,7 +7778,7 @@ index 2d8d7d5..69de5f1
 +  // Quick-Command Overlay (hold Select)
 +  if (quickCmdOpen) {
 +    const int ow = std::min(340, innerW - 12);
-+    const int oh = 304;
++    const int oh = 326;
 +    const int ox = (pageWidth - ow) / 2;
 +    const int oy = (pageHeight - hintH - oh) / 2;
 +    renderer.fillRect(ox - 4, oy - 4, ow + 8, oh + 8, p.bg);
@@ -7406,11 +7787,12 @@ index 2d8d7d5..69de5f1
 +    const std::string tTag = homeThemeName(homeThemeId);
 +    const int tw = renderer.getTextWidth(SMALL_FONT_ID, tTag.c_str(), EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
-+    static const char* kCmds[5] = {"SLEEP NOW", "INKCARDS", "GAMES / TOOLS", "THEME TOGGLE", "READING STATS"};
-+    const char* kTags[5] = {"SLP", "DECK", "OS", tTag.c_str(), "READ"};
-+    const int rowY0 = oy + 46;
-+    const int rowH = 48;
-+    for (int i = 0; i < 5; ++i) {
++    const std::string sTag = homeSleepModeName(homeSleepPolarityMode);
++    static const char* kCmds[6] = {"SLEEP NOW", "INKCARDS", "GAMES / TOOLS", "THEME TOGGLE", "READ HUB", "SLEEP MODE"};
++    const char* kTags[6] = {"SLP", "DECK", "OS", tTag.c_str(), "READ", sTag.c_str()};
++    const int rowY0 = oy + 44;
++    const int rowH = 45;
++    for (int i = 0; i < 6; ++i) {
 +      x4c::drawIndexRow(renderer, ox + 12, rowY0 + i * rowH, ow - 24, rowH, i + 1, kCmds[i], kTags[i],
 +                        i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +    }

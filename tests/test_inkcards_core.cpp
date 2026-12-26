@@ -620,7 +620,7 @@ void testReadingStats() {
   assert(rs.pagesPerDay[2] == 12u && rs.pagesPerDay[3] == 20u && rs.pagesPerDay[4] == 0u &&
          rs.pagesPerDay[5] == 0u && rs.pagesPerDay[6] == 7u);
 
-  // Serialization round-trip + exact 128-byte CRC32 check.
+  // Serialization round-trip + exact 256-byte CRC32 check.
   inkcards::MemoryWriter mw;
   assert(rs.save(mw));
   assert(mw.bytes().size() == inkcards::ReadingStats::expectedSerializedSize());
@@ -674,6 +674,35 @@ void testReadingStats() {
   pbl.recordSessionSeconds(601u, 5u, 120u, "The Road", 3u, false);
   assert(pbl.booksStarted == 2u && pbl.lastBookMinutes == 2u && pbl.lastBookSeconds == 120u);
   assert(pbl.totalMinutes == 74u);
+
+  // Weekly / Monthly / Yearly rollups + daily goal progress + streak continuation.
+  assert(pbl.weeklyPages() == 22u && pbl.monthlyPages() == 22u && pbl.yearlyPagesSum() == 22u);
+  assert(pbl.weeklyMinutes() == 74u && pbl.todayMinutes == 2u);
+  assert(pbl.dailyGoalMinutes == inkcards::kDefaultDailyGoalMinutes);
+  assert(pbl.goalProgressPercent() == 10u);
+  pbl.recordSession(601u, 8u, 18u, "The Road", 6u, false);
+  assert(pbl.todayMinutes == 20u && pbl.goalProgressPercent() == 100u);
+
+  // Window pruning across 35 days clears 7d & 30d windows, resets streak, preserves yearly bucket sum.
+  pbl.rolloverToDay(636u);
+  assert(pbl.weeklyPages() == 0u && pbl.monthlyPages() == 0u && pbl.streakDays == 0u && pbl.todayMinutes == 0u);
+  assert(pbl.yearlyPagesSum() == 30u);
+
+  // Legacy v1 (128-byte) migration test.
+  std::vector<uint8_t> legacy(inkcards::kReadingStatsV1TotalSize, 0u);
+  legacy[0] = 'R'; legacy[1] = 'D'; legacy[2] = 'S'; legacy[3] = 'T'; legacy[4] = 1u;
+  legacy[12] = 42u;  // totalPages = 42
+  legacy[16] = 35u;  // totalMinutes = 35
+  const uint32_t lc = inkcards::crc32Finalize(inkcards::crc32Update(0xFFFFFFFFu, legacy.data(), 124u));
+  legacy[124] = static_cast<uint8_t>(lc & 0xFFu);
+  legacy[125] = static_cast<uint8_t>((lc >> 8) & 0xFFu);
+  legacy[126] = static_cast<uint8_t>((lc >> 16) & 0xFFu);
+  legacy[127] = static_cast<uint8_t>((lc >> 24) & 0xFFu);
+  inkcards::MemoryReader lmr(legacy);
+  assert(inkcards::ReadingStats::verifyCrc(lmr));
+  inkcards::ReadingStats migrated;
+  assert(migrated.load(lmr));
+  assert(migrated.totalPages == 42u && migrated.totalMinutes == 35u && migrated.dailyGoalMinutes == 20u);
 }
 
 }  // namespace
