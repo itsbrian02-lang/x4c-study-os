@@ -1,32 +1,41 @@
 #!/usr/bin/env python3
-"""One-command Wi-Fi sync utility for CrossPoint / X4C Study OS (stdlib only).
+"""Two-way Wi-Fi sync utility for CrossPoint / X4C Study OS (stdlib only).
 
 Talks directly to CrossPoint's built-in Wi-Fi File Transfer HTTP endpoints:
   - GET  /api/files?path=<dir>
+  - GET  /download?path=<full_path>
   - POST /mkdir?path=<parent>&name=<folder>
   - POST /upload?path=<dir>&overwrite=1   (multipart/form-data)
 
-Examples:
-  python tools/sync_x4.py --ip 192.168.1.42 --decks
-  python tools/sync_x4.py --ip 192.168.1.42 --books "C:\\Users\\brian\\Calibre Library"
-  python tools/sync_x4.py --ip 192.168.1.42 --decks --books "D:\\Books" --dry-run
+Round 6 features:
+  - Push decks/*.deck -> /inkcards (skips unchanged sizes)
+  - Push .epub books -> /Books (skips unchanged sizes)
+  - Pull /inkcards/state/*.rev -> sync/state/ and emit sync/study_status.json
+  - Pull reading progress metadata from /.crosspoint/ -> sync/reading_progress.json
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
+import struct
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 
 
-def http_json(url: str, timeout: float = 15.0) -> list[dict]:
+def http_bytes(url: str, timeout: float = 20.0) -> bytes:
     with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        return resp.read()
+
+
+def http_json(url: str, timeout: float = 15.0):
+    return json.loads(http_bytes(url, timeout).decode("utf-8"))
 
 
 def list_remote_files(base_url: str, remote_dir: str) -> dict[str, int] | None:
@@ -47,6 +56,17 @@ def list_remote_files(base_url: str, remote_dir: str) -> dict[str, int] | None:
     return out
 
 
+def list_remote_dirs(base_url: str, remote_dir: str) -> list[str]:
+    q = urllib.parse.urlencode({"path": remote_dir})
+    try:
+        entries = http_json(f"{base_url}/api/files?{q}")
+    except urllib.error.HTTPError:
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [str(item["name"]) for item in entries if item.get("isDirectory") and "name" in item]
+
+
 def ensure_remote_dir(base_url: str, remote_dir: str, dry_run: bool) -> None:
     norm = remote_dir.rstrip("/") or "/"
     if norm == "/":
@@ -64,7 +84,6 @@ def ensure_remote_dir(base_url: str, remote_dir: str, dry_run: bool) -> None:
         with urllib.request.urlopen(req, timeout=15.0):
             pass
     except urllib.error.HTTPError as exc:
-        # CrossPoint returns 400 if the folder already exists.
         if exc.code != 400:
             raise
 
@@ -95,24 +114,164 @@ def upload_file(base_url: str, remote_dir: str, local_path: Path, timeout: float
             raise RuntimeError(f"HTTP {resp.status}")
 
 
-def sync_batch(
-    base_url: str,
-    remote_dir: str,
-    files: list[Path],
-    dry_run: bool,
-) -> tuple[int, int, int, int]:
-    uploaded = 0
-    skipped = 0
-    failed = 0
-    uploaded_bytes = 0
+def download_file(base_url: str, remote_path: str, dest: Path) -> int:
+    q = urllib.parse.urlencode({"path": remote_path})
+    data = http_bytes(f"{base_url}/download?{q}", timeout=30.0)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return len(data)
 
+
+def parse_rev_summary(rev_path: Path) -> dict | None:
+    """Parse INKR v1/v2 binary review state into a JSON-friendly summary dict."""
+    data = rev_path.read_bytes()
+    if len(data) < 20 or data[:4] != b"INKR":
+        return None
+    version, _, new_intro, last_day, streak_days, rec_count = struct.unpack_from("<BBHIII", data, 4)
+    if version not in (1, 2):
+        return None
+    has_crc = version == 2
+    payload_end = len(data) - 4 if has_crc else len(data)
+    if has_crc:
+        if len(data) < 24:
+            return None
+        actual_crc = zlib.crc32(data[:payload_end]) & 0xFFFFFFFF
+        (stored_crc,) = struct.unpack_from("<I", data, payload_end)
+        if actual_crc != stored_crc:
+            return {"file": rev_path.name, "error": "crc_mismatch"}
+    if 20 + rec_count * 16 != payload_end:
+        return {"file": rev_path.name, "error": "length_mismatch"}
+
+    total_reps = 0
+    total_lapses = 0
+    flagged = 0
+    mastered = 0
+    due_today = 0
+    for i in range(rec_count):
+        off = 20 + i * 16
+        _, due_day, interval_days, _, reps, lapses, _, flags = struct.unpack_from("<IIHHBBBB", data, off)
+        total_reps += reps
+        total_lapses += lapses
+        if has_crc and (flags & 1):
+            flagged += 1
+        if reps >= 2 and interval_days >= 7:
+            mastered += 1
+        if last_day and due_day <= last_day:
+            due_today += 1
+    reviews = total_reps + total_lapses
+    return {
+        "file": rev_path.name,
+        "version": version,
+        "crcOk": has_crc,
+        "cardsTracked": rec_count,
+        "dueCount": due_today,
+        "mastered": mastered,
+        "flagged": flagged,
+        "newIntroduced": new_intro,
+        "lastReviewDay": last_day,
+        "streakDays": streak_days,
+        "totalReps": total_reps,
+        "totalLapses": total_lapses,
+        "retentionPct": round((total_reps * 100.0) / reviews, 1) if reviews else None,
+    }
+
+
+def write_study_status(state_dir: Path, out_path: Path) -> dict:
+    decks = []
+    max_streak = 0
+    total_due = 0
+    total_tracked = 0
+    total_mastered = 0
+    for rev in sorted(state_dir.glob("*.rev")):
+        info = parse_rev_summary(rev)
+        if not info:
+            continue
+        decks.append(info)
+        if "error" not in info:
+            max_streak = max(max_streak, int(info["streakDays"]))
+            total_due += int(info["dueCount"])
+            total_tracked += int(info["cardsTracked"])
+            total_mastered += int(info["mastered"])
+    payload = {
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "deckStateCount": len(decks),
+        "maxStreakDays": max_streak,
+        "totalCardsTracked": total_tracked,
+        "totalDue": total_due,
+        "totalMastered": total_mastered,
+        "decks": decks,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return payload
+
+
+def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bool) -> int:
+    remote = list_remote_files(base_url, "/inkcards/state")
+    if not remote:
+        print("No remote /inkcards/state files found.")
+        return 0
+    pulled = 0
+    for name, size in sorted(remote.items()):
+        if not name.endswith(".rev"):
+            continue
+        dest = state_dir / name
+        if dry_run:
+            print(f"WOULD PULL /inkcards/state/{name} ({size:,} B)")
+            pulled += 1
+            continue
+        got = download_file(base_url, f"/inkcards/state/{name}", dest)
+        print(f"PULL   /inkcards/state/{name} ({got:,} B)")
+        pulled += 1
+    if not dry_run:
+        summary = write_study_status(state_dir, status_out)
+        print(f"Wrote {status_out} ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
+    return pulled
+
+
+def pull_reading_progress(base_url: str, out_path: Path, dry_run: bool) -> int:
+    """Scan /.crosspoint/epub_* cache folders for progress/bookmark metadata."""
+    dirs = list_remote_dirs(base_url, "/.crosspoint")
+    books = []
+    for d in sorted(dirs):
+        if not (d.startswith("epub_") or d.startswith("xtc_")):
+            continue
+        files = list_remote_files(base_url, f"/.crosspoint/{d}") or {}
+        meta: dict = {"cacheId": d, "files": sorted(files.keys())}
+        if "progress.bin" in files:
+            meta["progressBytes"] = files["progress.bin"]
+            if not dry_run:
+                try:
+                    raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': f'/.crosspoint/{d}/progress.bin'})}")
+                    meta["progressHex"] = raw[:32].hex()
+                except Exception as exc:
+                    meta["error"] = str(exc)
+        if "bookmarks.txt" in files or "bookmarks.json" in files:
+            meta["hasBookmarks"] = True
+        books.append(meta)
+
+    if dry_run:
+        print(f"WOULD WRITE {out_path} ({len(books)} book cache entries)")
+        return len(books)
+
+    payload = {
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "bookCount": len(books),
+        "books": books,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"Wrote {out_path} ({len(books)} book cache entries)")
+    return len(books)
+
+
+def sync_batch(base_url: str, remote_dir: str, files: list[Path], dry_run: bool) -> tuple[int, int, int, int]:
+    uploaded = skipped = failed = uploaded_bytes = 0
     if not files:
         print(f"No matching files for {remote_dir}")
         return uploaded, skipped, failed, uploaded_bytes
-
     ensure_remote_dir(base_url, remote_dir, dry_run)
     remote = list_remote_files(base_url, remote_dir) or {}
-
     for path in files:
         size = path.stat().st_size
         if remote.get(path.name) == size:
@@ -132,53 +291,61 @@ def sync_batch(
         except Exception as exc:
             print(f"FAIL   {remote_dir}/{path.name}: {exc}", file=sys.stderr)
             failed += 1
-
     return uploaded, skipped, failed, uploaded_bytes
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync InkCards decks and EPUB books to X4C over Wi-Fi.")
-    parser.add_argument("--ip", required=True, help="Xteink X4 Classic IP address shown in File Transfer mode")
+    parser = argparse.ArgumentParser(description="Two-way Wi-Fi sync for X4C Study OS.")
+    parser.add_argument("--ip", default=None, help="Xteink X4 Classic IP address shown in File Transfer mode")
     parser.add_argument("--port", type=int, default=80, help="HTTP port (default: 80)")
     parser.add_argument("--decks", action="store_true", help="Upload decks/*.deck to /inkcards")
-    parser.add_argument("--books", type=Path, default=None, help="Folder to scan recursively for .epub files -> /Books")
-    parser.add_argument("--dry-run", action="store_true", help="Show planned uploads without modifying the device")
+    parser.add_argument("--books", type=Path, default=None, help="Folder to scan recursively for .epub -> /Books")
+    parser.add_argument("--pull-state", action="store_true", help="Pull /inkcards/state/*.rev -> sync/state/ & study_status.json")
+    parser.add_argument("--pull-reading", action="store_true", help="Export CrossPoint reading progress -> sync/reading_progress.json")
+    parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
+    parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
+    parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
     args = parser.parse_args()
 
-    if not args.decks and args.books is None:
-        parser.error("Specify at least one of --decks or --books <folder>")
+    if args.summarize_local:
+        summary = write_study_status(args.state_dir, Path("sync/study_status.json"))
+        print(f"Wrote sync/study_status.json ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
+        if not args.ip:
+            return 0
+
+    if not args.ip:
+        parser.error("--ip is required unless using --summarize-local alone")
+
+    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading):
+        parser.error("Specify at least one of --decks, --books, --pull-state, or --pull-reading")
 
     base_url = f"http://{args.ip}:{args.port}"
     total_up = total_skip = total_fail = total_bytes = 0
 
     if args.decks:
-        deck_files = sorted(Path("decks").glob("*.deck"))
-        u, s, f, b = sync_batch(base_url, "/inkcards", deck_files, args.dry_run)
-        total_up += u
-        total_skip += s
-        total_fail += f
-        total_bytes += b
+        u, s, f, b = sync_batch(base_url, "/inkcards", sorted(Path("decks").glob("*.deck")), args.dry_run)
+        total_up += u; total_skip += s; total_fail += f; total_bytes += b
 
     if args.books is not None:
         if not args.books.exists():
             print(f"ERROR: books folder does not exist: {args.books}", file=sys.stderr)
             return 1
-        seen_names: set[str] = set()
-        epub_files: list[Path] = []
+        seen: set[str] = set()
+        epubs: list[Path] = []
         for p in sorted(args.books.rglob("*.epub")):
-            if p.is_file() and p.name not in seen_names:
-                seen_names.add(p.name)
-                epub_files.append(p)
-        u, s, f, b = sync_batch(base_url, "/Books", epub_files, args.dry_run)
-        total_up += u
-        total_skip += s
-        total_fail += f
-        total_bytes += b
+            if p.is_file() and p.name not in seen:
+                seen.add(p.name)
+                epubs.append(p)
+        u, s, f, b = sync_batch(base_url, "/Books", epubs, args.dry_run)
+        total_up += u; total_skip += s; total_fail += f; total_bytes += b
 
-    print(
-        f"\nSummary: uploaded={total_up} ({total_bytes:,} B), "
-        f"skipped={total_skip}, failed={total_fail}"
-    )
+    if args.pull_state:
+        pull_rev_state(base_url, args.state_dir, Path("sync/study_status.json"), args.dry_run)
+
+    if args.pull_reading:
+        pull_reading_progress(base_url, Path("sync/reading_progress.json"), args.dry_run)
+
+    print(f"\nSummary: uploaded={total_up} ({total_bytes:,} B), skipped={total_skip}, failed={total_fail}")
     return 1 if total_fail > 0 else 0
 
 

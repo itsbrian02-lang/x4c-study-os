@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-26T01:55:58.662549+00:00",
+  "commit": "1e4b74d",
+  "patch": {
+    "files": 38,
+    "hunks": 44,
+    "safeCloseCalls": 29,
+    "rawCloseCalls": 0,
+    "sha256": "b8e4685f6bbe0f55cfdd1cced0dabbaa833b0e6065d3125ca9044b72fe5414da"
+  },
+  "cppHostTests": "skipped_no_gpp_in_host_env",
+  "decks": {
+    "macro_econ.deck": {
+      "bytes": 3583,
+      "sha256": "3668f3a627aa962933816d6035ffa33c7b7fbd468be3a5a908312cdde7d50ff5"
+    },
+    "trivia.deck": {
+      "bytes": 349,
+      "sha256": "3f25a1145a57d975f49afdecaddd9c048b399295595d69c8ae931e5a509493be"
+    }
+  },
+  "previews": {
+    "contact_macro.bmp": {
+      "bytes": 1152054,
+      "sha256": "19d27cd5291d6fda645eeea970a3b8a595b59baae92e384ad916aea729a609b6"
+    },
+    "ref_01_macro_formulas.bmp": {
+      "bytes": 1152054,
+      "sha256": "e66e43b64c3aadc3fe6a5b6e73fce89c7074ad1794ed807a9883a13e5a773d52"
+    },
+    "ref_02_algebra_identities.bmp": {
+      "bytes": 1152054,
+      "sha256": "ca2798076e34ddb15f80de7cc351e62f4d4bf00226a04605f7b5781fbc415723"
+    },
+    "sleep_01_smoke_poster.bmp": {
+      "bytes": 1152054,
+      "sha256": "3e26461535b32ed6b3fa6632fbffe22b0a0818879509fd1c919c8fd7f1009ab2"
+    },
+    "sleep_02_sonoran.bmp": {
+      "bytes": 1152054,
+      "sha256": "4e97ddcffb68a5b0fd73be0c339ed564626770fe71cb84984ec1e6233a9f135f"
+    },
+    "sleep_03_desert_moon.bmp": {
+      "bytes": 1152054,
+      "sha256": "6ff6734bb4a16daa94cba68c0ee3fd9a1b4445e6b25858fb7b9ad37b291ab9eb"
+    },
+    "sleep_04_mountain_cabin.bmp": {
+      "bytes": 1152054,
+      "sha256": "82e67b642262db396268d776c392ceed918257e9c065b61f4ce679cd7b7b5cc0"
+    },
+    "sleep_05_botanica.bmp": {
+      "bytes": 1152054,
+      "sha256": "057715e5f9065169af75d46841eaa919308df5980fc5b11c95fd25a0c3f63f1b"
+    },
+    "sleep_06_topo_map.bmp": {
+      "bytes": 1152054,
+      "sha256": "66d687166861116635e7cbd703c0d28885885f2fb3dd81160d8112ed12eaae3c"
+    }
+  }
+}

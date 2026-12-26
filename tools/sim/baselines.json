@@ -1,0 +1,74 @@
+{
+  "contact_macro.bmp": {
+    "width": 800,
+    "height": 480,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 14.09,
+    "payloadSha256": "d9f34e32b39fac114fa60ad9d968ead794b783a69a25996156e98aeb16d6d6de"
+  },
+  "ref_01_macro_formulas.bmp": {
+    "width": 800,
+    "height": 480,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 20.18,
+    "payloadSha256": "f6b4f9c223394816d674df333840c8874f5b2b1ebc04fd3fa141af246764d609"
+  },
+  "ref_02_algebra_identities.bmp": {
+    "width": 800,
+    "height": 480,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 20.75,
+    "payloadSha256": "145f50ecefb99c250c5604f40063c0efbb700af8e16d60ef2eb9e8e3e6d8a07c"
+  },
+  "sleep_01_smoke_poster.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 17.37,
+    "payloadSha256": "f6b775f9c63f0a40f39ee261b918ef9e258ae7c86e4902e54840af791d2fd397"
+  },
+  "sleep_02_sonoran.bmp": {
+    "width": 800,
+    "height": 480,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 49.3,
+    "payloadSha256": "1ff5c7b640cdf2001328567f9caf769611e5943c3caba6150713a8a5603dcf84"
+  },
+  "sleep_03_desert_moon.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 48.85,
+    "payloadSha256": "1569b2e2d0178f03495912e981868238d1e197607d60bced69685ac9f027a547"
+  },
+  "sleep_04_mountain_cabin.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 39.29,
+    "payloadSha256": "033c29c9b6a8b95ab4c58c906437ddd081dcac06d75ade41ce9363f97a62945b"
+  },
+  "sleep_05_botanica.bmp": {
+    "width": 800,
+    "height": 480,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 11.14,
+    "payloadSha256": "4e8000665cd9ffcf772b5a608599d6ebaa413a2b50bc805e6c75745e02ca8df1"
+  },
+  "sleep_06_topo_map.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 16.15,
+    "payloadSha256": "df445fe7817af948063c1affd377bc4ef048bbb447cccaf0e9210f040a035e37"
+  }
+}
