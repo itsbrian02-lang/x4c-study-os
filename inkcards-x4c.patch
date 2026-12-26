@@ -2446,9 +2446,10 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/screensaver_art.h
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,56 @@
 +// Lightweight SD-backed sleep plate metadata (reclaims 384 KB Flash!).
-+// Raw 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/slot{1..8}.bin.
++// Dark 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/slot{1..8}.bin.
++// Light 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/light/slot{1..8}.bin.
 +#pragma once
 +
 +#include <cstddef>
@@ -2468,6 +2469,17 @@ index 0000000..0000001
 +    "/screensavers/slot6.bin",
 +    "/screensavers/slot7.bin",
 +    "/screensavers/slot8.bin",
++};
++
++static constexpr const char* kSleepArtLightFiles[kSleepArtCount] = {
++    "/screensavers/light/slot1.bin",
++    "/screensavers/light/slot2.bin",
++    "/screensavers/light/slot3.bin",
++    "/screensavers/light/slot4.bin",
++    "/screensavers/light/slot5.bin",
++    "/screensavers/light/slot6.bin",
++    "/screensavers/light/slot7.bin",
++    "/screensavers/light/slot8.bin",
 +};
 +
 +static constexpr const char* kSleepArtNames[kSleepArtCount] = {
@@ -2585,7 +2597,7 @@ index 0000000..0000001
 +
 +}  // namespace games
 diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
-index 7d974c2..6290465
+index 7d974c2..7b4a2cb
 --- a/src/activities/boot_sleep/SleepActivity.cpp
 +++ b/src/activities/boot_sleep/SleepActivity.cpp
 @@ -1,4 +1,5 @@
@@ -2594,7 +2606,15 @@ index 7d974c2..6290465
  
  #include <BitmapHelpers.h>
  #include <BmpToBmpConverter.h>
-@@ -26,13 +27,21 @@
+@@ -11,6 +12,7 @@
+ #include <HalDisplay.h>
+ #include <HalGPIO.h>
+ #include <HalStorage.h>
++#include <HighScoreStore.h>
+ #include <I18n.h>
+ #include <Memory.h>
+ #include <PNGdec.h>
+@@ -26,13 +28,21 @@
  
  #include "CrossPointSettings.h"
  #include "CrossPointState.h"
@@ -2616,7 +2636,7 @@ index 7d974c2..6290465
  // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
  // 0xFC partials), matching the clean pass before absolute gray below.
  #if FREEINK_DEVICE_METALIO_EINK4
-@@ -780,13 +789,14 @@ void SleepActivity::onEnter() {
+@@ -780,13 +790,14 @@ void SleepActivity::onEnter() {
      return renderTransparentCustomSleepScreen();
    }
  
@@ -2634,7 +2654,7 @@ index 7d974c2..6290465
    }
    // Under the popup, before the sleep screen replaces it (see above). Quick
    // Resume keeps its frame, so it never measures.
-@@ -878,25 +888,98 @@ void SleepActivity::renderCustomSleepScreen() const {
+@@ -878,25 +889,120 @@ void SleepActivity::renderCustomSleepScreen() const {
  // Sleep screens paint with kSleepClean: HALF, not
  // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
  // complaint), except on Metalio.
@@ -2673,6 +2693,28 @@ index 7d974c2..6290465
 +  uint8_t* fb = renderer.getFrameBuffer();
 +  if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
 +      renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
++    // Route Paper Classic (themeId == 0) to /screensavers/light/slot{N}.bin first; Night Ink & Retro use dark plates.
++    uint8_t themeId = 1u;
++    HalFile hf;
++    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("SLP", "/games/highscores.sav", hf) && hf) {
++      uint8_t hsBuf[games::HighScoreData::kTotalSize] = {};
++      if (hf.size() == sizeof(hsBuf) && hf.read(hsBuf, sizeof(hsBuf)) == static_cast<int>(sizeof(hsBuf))) {
++        games::HighScoreData hs;
++        if (hs.deserialize(hsBuf, sizeof(hsBuf))) themeId = hs.themeId;
++      }
++    }
++    hf = HalFile{};
++    if (themeId == 0u) {
++      HalFile lf;
++      if (Storage.exists(kSleepArtLightFiles[slot]) &&
++          Storage.openFileForRead("SLP", kSleepArtLightFiles[slot], lf) && lf) {
++        if (lf.size() == kSleepArtBytes && lf.read(fb, kSleepArtBytes) == static_cast<int>(kSleepArtBytes)) {
++          lf = HalFile{};
++          return;
++        }
++      }
++      lf = HalFile{};
++    }
 +    HalFile f;
 +    if (Storage.exists(kSleepArtFiles[slot]) && Storage.openFileForRead("SLP", kSleepArtFiles[slot], f) && f) {
 +      const size_t sz = f.size();

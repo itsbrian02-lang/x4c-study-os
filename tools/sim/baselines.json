@@ -7,6 +7,70 @@
     "darkPct": 14.09,
     "payloadSha256": "d9f34e32b39fac114fa60ad9d968ead794b783a69a25996156e98aeb16d6d6de"
   },
+  "light/sleep_01_pine_squirrel.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 14.99,
+    "payloadSha256": "b816110ef88aa53f610bf1bc648696a98e34bfb5b2c11ec3a90889e5ebd2b586"
+  },
+  "light/sleep_02_sonoran.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 17.96,
+    "payloadSha256": "ae20e0f9471b4bedea015278948c33a10d1cc549ce11b7f413a65e26863cf8c9"
+  },
+  "light/sleep_03_smoke_dragon.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 15.03,
+    "payloadSha256": "761e91a69b0605f8f032d2c6304d99996f8adf4ae7ae14938ef959ae70ddafec"
+  },
+  "light/sleep_04_desert_owl.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 11.1,
+    "payloadSha256": "21698f8a495bd87c3e502040fddab128dd94c9ddf2526093bc7ede58410123e5"
+  },
+  "light/sleep_05_botanica.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 9.15,
+    "payloadSha256": "e33e7db88395090af944c4a08a14274b7c5c5748998c3a934c36a0c2c319fded"
+  },
+  "light/sleep_06_botanical_skull.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 15.86,
+    "payloadSha256": "62a4270311889083f8e6f07aaee8c0e68a906cf7a73f7cb2d2da1ab5b0139c31"
+  },
+  "light/sleep_07_ammonitida.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 45.35,
+    "payloadSha256": "e64fbb89c1843da4d7a08ac1794941729fc729bea8187065fdbdb692fc5818b3"
+  },
+  "light/sleep_08_staghorn_ferns.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 23.49,
+    "payloadSha256": "033f48f69ed9fa82a3e057009e4d2568acc547ea837fe83177cf7f9938aaa944"
+  },
   "ref_01_macro_formulas.bmp": {
     "width": 800,
     "height": 480,

@@ -210,9 +210,14 @@ def update_baselines(baselines_path: Path, out_dir: Path) -> None:
         rows = json.loads(baselines_path.read_text(encoding="utf-8"))
     valid_sleep = {SLOT_META[s][1] for s in (1, 2, 3, 4, 5, 6, 7, 8)}
     for k in list(rows.keys()):
-        if k.startswith("sleep_") and k not in valid_sleep:
+        base = k.split("/")[-1]
+        if base.startswith("sleep_") and base not in valid_sleep:
             del rows[k]
-    for p in sorted(out_dir.glob("*.bmp")):
+    bmp_entries = [(p.name, p) for p in sorted(out_dir.glob("*.bmp"))]
+    light_dir = out_dir / "light"
+    if light_dir.is_dir():
+        bmp_entries += [(f"light/{p.name}", p) for p in sorted(light_dir.glob("*.bmp"))]
+    for key, p in bmp_entries:
         b = p.read_bytes()
         w, h = struct.unpack_from("<ii", b, 18)
         bpp = struct.unpack_from("<H", b, 28)[0]
@@ -223,7 +228,7 @@ def update_baselines(baselines_path: Path, out_dir: Path) -> None:
             for x in range(w):
                 if b[off + x * 3] < 128:
                     dark += 1
-        rows[p.name] = {
+        rows[key] = {
             "width": w,
             "height": h,
             "bpp": bpp,
@@ -427,18 +432,100 @@ def add_thin_double_frame(bits: bytearray) -> bytearray:
     return bytearray(1 if p >= 128 else 0 for p in raw)
 
 
+def build_light_plate(slot: int, out_dir: Path, src_dir: Path) -> bytearray:
+    """Create a light-mode 480x800 1-bit plate (white paper ground, dark engraving ink)."""
+    bmp_name = SLOT_META[slot][1]
+    if slot == 6:
+        # Keep Slot 6's natural anatomical polarity (white bone, dark cross-hatching, hollow black eye socket!)
+        # by flipping ONLY the outer background around the skull from black -> white, then drawing dark gilding.
+        from collections import deque
+        with Image.open(src_dir / "slot6.jpg") as im:
+            g = im.convert("L")
+            g = g.resize((PORTRAIT_W, PORTRAIT_H), Image.Resampling.LANCZOS) if g.size != (PORTRAIT_W, PORTRAIT_H) else g
+            px = g.load()
+            W, H = g.size
+            bg = bytearray(W * H)
+            q = deque([(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)])
+            for sx, sy in q:
+                if px[sx, sy] < 32:
+                    bg[sy * W + sx] = 1
+            while q:
+                cx, cy = q.popleft()
+                for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                    if 0 <= nx < W and 0 <= ny < H and not bg[ny * W + nx] and px[nx, ny] < 32:
+                        bg[ny * W + nx] = 1
+                        q.append((nx, ny))
+            for y in range(H):
+                row = y * W
+                for x in range(W):
+                    if bg[row + x]:
+                        px[x, y] = 255
+            bits = atkinson_dither(g)
+        # Overlay Victorian double border + stepped corners + diamond rules in DARK ink (0)
+        im_out = Image.new("L", (PORTRAIT_W, PORTRAIT_H))
+        im_out.putdata([255 if b else 0 for b in bits])
+        d = ImageDraw.Draw(im_out)
+        W, H = PORTRAIT_W, PORTRAIT_H
+        m1, m2, st = 16, 22, 18
+        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=0, width=1)
+        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=0, width=1)
+        for cx, sx in ((m1, 1), (W - 1 - m1, -1)):
+            for cy, sy in ((m1, 1), (H - 1 - m1, -1)):
+                d.rectangle([min(cx, cx + sx * st), min(cy, cy + sy * st),
+                             max(cx, cx + sx * st), max(cy, cy + sy * st)], outline=0, width=1)
+                d.rectangle([min(cx + sx * 6, cx + sx * (st + 10)), min(cy + sy * 6, cy + sy * (st + 10)),
+                             max(cx + sx * 6, cx + sx * (st + 10)), max(cy + sy * 6, cy + sy * (st + 10))], outline=0, width=1)
+                draw_diamond(d, cx + sx * 12, cy + sy * 12, 3, fill=0, outline=0)
+        for ry in (150, 636):
+            d.line([(72, ry), (W // 2 - 14, ry)], fill=0, width=1)
+            d.line([(W // 2 + 14, ry), (W - 72, ry)], fill=0, width=1)
+            draw_diamond(d, W // 2, ry, 5, fill=255, outline=0)
+            draw_diamond(d, W // 2, ry, 2, fill=0, outline=0)
+            d.rectangle([70, ry - 1, 74, ry + 1], fill=0)
+            d.rectangle([W - 74, ry - 1, W - 70, ry + 1], fill=0)
+        raw = im_out.get_flattened_data() if hasattr(im_out, "get_flattened_data") else im_out.getdata()
+        return bytearray(1 if p >= 128 else 0 for p in raw)
+
+    # Slots 1, 2, 3, 4, 5, 7, 8: invert finalized dark gilded plate -> crisp dark ink on pure #FFFFFF paper!
+    with Image.open(out_dir / bmp_name) as im:
+        g = im.convert("L")
+        raw = g.get_flattened_data() if hasattr(g, "get_flattened_data") else g.getdata()
+        return bytearray(0 if p >= 128 else 1 for p in raw)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Convert all 6 upright 480x800 sleep screens for X4C.")
+    parser = argparse.ArgumentParser(description="Convert all 8 upright 480x800 sleep screens for X4C.")
     parser.add_argument("--src-dir", type=Path, default=Path("tools/art_src"))
     parser.add_argument("--out-dir", type=Path, default=Path("tools/sim/out"))
     parser.add_argument("--sd-dir", type=Path, default=Path("dist/sd_assets/screensavers"))
     parser.add_argument("--baselines", type=Path, default=Path("tools/sim/baselines.json"))
     parser.add_argument("--invert", action="store_true", help="Output dark-background scratchboard plates (white ink on black)")
-    parser.add_argument("--gild", action="store_true", help="Apply 1-bit white-on-black gilding frames to Slots 1,4,5,6 (keeps Slots 2,3 untouched)")
+    parser.add_argument("--gild", action="store_true", help="Apply 1-bit white-on-black gilding frames to Slot 3 + 7,8")
+    parser.add_argument("--light", action="store_true", help="Export light-mode paper plates to dist/sd_assets/screensavers/light/")
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.sd_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.light:
+        light_sd = args.sd_dir / "light"
+        light_out = args.out_dir / "light"
+        light_sd.mkdir(parents=True, exist_ok=True)
+        light_out.mkdir(parents=True, exist_ok=True)
+        print("Exporting Light Mode (paper ground, dark ink) sleep plates for Slots 1-8:")
+        for slot in (1, 2, 3, 4, 5, 6, 7, 8):
+            bmp_name = SLOT_META[slot][1]
+            bits = build_light_plate(slot, args.out_dir, args.src_dir)
+            panel_bytes = pack_portrait_to_panel(bits)
+            save_upright_bmp_from_bits(bits, PORTRAIT_W, PORTRAIT_H, light_out / bmp_name)
+            (light_sd / f"slot{slot}.bin").write_bytes(panel_bytes)
+            dark = dark_pct_from_panel(panel_bytes)
+            sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
+            print(f"  Slot {slot}  light/{bmp_name:28s} {PORTRAIT_W}x{PORTRAIT_H}  ink={dark:5.2f}%  paper={100-dark:5.2f}%  sha256={sha}...")
+        update_baselines(args.baselines, args.out_dir)
+        print(f"Exported raw 48 KB light plates -> {light_sd}")
+        print(f"Updated {args.baselines}")
+        return 0
 
     if args.gild:
         # Gild Slot 3 from existing packed plate (keeps Slots 2, 1, 4, 5, 6 untouched — or re-gilds 3 only),

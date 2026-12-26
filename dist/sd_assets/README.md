@@ -4,18 +4,32 @@ All heavy `800×480` 1-bit monochrome plates live on the microSD card (zero embe
 
 ## Sleep Screens (`/screensavers/` — Main 8-Slot Rotation)
 
-| File | Plate | Framing |
-|---|---|---|
-| `slot1.bin` | Pine Squirrel | Double hairline + corner diamonds + finials |
-| `slot2.bin` | Sonoran Nights | Unframed full-bleed night sky |
-| `slot3.bin` | Smoke Dragon | Thin double-hairline scroll frame + corner brackets |
-| `slot4.bin` | Desert Owl | Almanac double border, notched corners, 4-pt stars |
-| `slot5.bin` | Botanica | Apothecary beaded frame, `FIG. 05 // BOTANICA` |
-| `slot6.bin` | Botanical Skull | Victorian double border, stepped corners |
-| `slot7.bin` | Ammonitida | Haeckel ammonite fossils, thin double-hairline frame |
-| `slot8.bin` | Staghorn Ferns | Haeckel *Filicinae* plate, thin double-hairline frame |
+| File | Plate | Dark Ground (`Night Ink` / `Retro`) | Light Ground (`Paper Classic`) |
+|---|---|---|---|
+| `slot1.bin` | Pine Squirrel | `/screensavers/slot1.bin` | `/screensavers/light/slot1.bin` |
+| `slot2.bin` | Sonoran Nights | `/screensavers/slot2.bin` | `/screensavers/light/slot2.bin` |
+| `slot3.bin` | Smoke Dragon | `/screensavers/slot3.bin` | `/screensavers/light/slot3.bin` |
+| `slot4.bin` | Desert Owl | `/screensavers/slot4.bin` | `/screensavers/light/slot4.bin` |
+| `slot5.bin` | Botanica | `/screensavers/slot5.bin` | `/screensavers/light/slot5.bin` |
+| `slot6.bin` | Botanical Skull | `/screensavers/slot6.bin` | `/screensavers/light/slot6.bin` *(natural polarity)* |
+| `slot7.bin` | Ammonitida | `/screensavers/slot7.bin` | `/screensavers/light/slot7.bin` |
+| `slot8.bin` | Staghorn Ferns | `/screensavers/slot8.bin` | `/screensavers/light/slot8.bin` |
 
-All 8 plates are enabled via `HighScoreData::sleepMask = 0xFFu` and appear directly in **Sleep Screen Gallery (`01/08`–`08/08`)**, **Sleep Screen Manager**, **OS Diagnostics (`8/8 OK`)**, and automatic sleep rotation.
+### Theme Routing Behavior
+- **`Paper Classic` (`themeId == 0`):** Loads `/screensavers/light/slot{N}.bin` first; falls back cleanly to `/screensavers/slot{N}.bin` if missing.
+- **`Night Ink` (`themeId == 1`) & `Retro Terminal` (`themeId == 2`):** Loads `/screensavers/slot{N}.bin`.
+
+### Copy Steps for Your microSD Card (`D:\`)
+```powershell
+New-Item -ItemType Directory -Path 'D:\screensavers\light' -Force | Out-Null
+Copy-Item 'dist\sd_assets\screensavers\slot*.bin' 'D:\screensavers\' -Force
+Copy-Item 'dist\sd_assets\screensavers\light\slot*.bin' 'D:\screensavers\light\' -Force
+```
+
+To regenerate the light plates after editing any source image:
+```powershell
+python tools/import_art.py --light
+```
 
 ## Reference Sheets (`/refsheets/`)
 - `ref1.bin` — Macroeconomics Formulas (`800×480` landscape, auto-inverts under `Night Ink`)
