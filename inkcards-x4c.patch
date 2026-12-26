@@ -3146,17 +3146,333 @@ index 0000000..0000001
 +};
 +
 +}  // namespace games
+diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/src/activities/inkcards/InkCardsActivity.h
+@@ -0,0 +1,150 @@
++#pragma once
++#include <DeckReader.h>
++#include <ReadingStats.h>
++#include <ReviewState.h>
++#include <Session.h>
++#include <StudyEngine.h>
++
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "activities/Activity.h"
++
++// InkCards decks inside CrossPoint: SM-2 study, Cloze, Daily Brief, Timed Exam,
++// Analytics Dashboard, and Quiz modes. Quizzes never alter SM-2 intervals.
++class InkCardsActivity final : public Activity {
++  enum class Screen {
++    Decks,
++    Stats,
++    Modes,
++    Tools,
++    Settings,
++    ConfirmReset,
++    Front,
++    Back,
++    Question,
++    Feedback,
++    Results,
++    Exam,
++    ExamSummary,
++    SessionSummary,
++    Message
++  };
++  enum class Mode { Study, Choice, TrueFalse, Exam };
++
++  struct Config {
++    uint16_t dailyNewCap = 20;
++    uint16_t fullRefreshEvery = 12;
++    int flipDirection = 0;  // 0=Front->Back, 1=Back->Front, 2=Random
++    uint32_t clocklessDay = 1;
++  };
++
++  struct DeckEntry {
++    std::string filename;
++    std::string path;
++    std::string title;
++    uint32_t cardCount = 0;
++    uint32_t dueCount = 0;
++  };
++
++  struct GlobalStats {
++    uint32_t totalDecks = 0;
++    uint32_t totalCards = 0;
++    uint32_t dueToday = 0;
++    uint32_t newCards = 0;
++    uint32_t learning = 0;
++    uint32_t mastered = 0;
++    uint32_t maxStreak = 0;
++    uint32_t totalReps = 0;
++    uint32_t totalLapses = 0;
++    uint8_t readiness = 0;
++    uint32_t last7Days[7] = {};  // [6] = today, [0] = 6 days ago
++  };
++
++  class FileReader final : public inkcards::ByteReader {
++   public:
++    HalFile file;
++    bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
++    uint32_t position() const override { return file ? file.position() : 0u; }
++    uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
++    size_t read(void* dst, size_t n) override {
++      if (!file) return 0u;
++      const int got = file.read(dst, n);
++      return got > 0 ? static_cast<size_t>(got) : 0u;
++    }
++  };
++
++  Screen screen = Screen::Decks;
++  Mode mode = Mode::Study;
++  Config config;
++  GlobalStats globalStats;
++  inkcards::ReadingStats readingStats;
++  bool statsShowReading = false;
++  uint8_t uiThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
++  std::vector<DeckEntry> decks;
++  int deckSel = 0;
++  std::string deckKey;
++  std::string deckTitle;
++  std::string statusNotice;
++  FileReader source;
++  std::unique_ptr<inkcards::DeckReader> deck;
++  inkcards::ReviewStore store;
++  std::unique_ptr<inkcards::Session> session;
++  inkcards::Session::Snapshot lastSnap;
++  bool hasUndo = false;
++  uint32_t dayOverride = 0;
++  inkcards::DeckCard card;
++  inkcards::ClozeResult cloze;
++  bool cardReversed = false;
++  bool weakFilterMode = false;
++  std::vector<uint32_t> queue, missed;
++  size_t pos = 0;
++  int score = 0;
++  uint32_t sessionReviewed = 0;
++  uint32_t sessionGoodCount = 0;
++  uint32_t modeDueCount = 0;
++  uint32_t modeNewCount = 0;
++  uint32_t modeFlaggedCount = 0;
++  uint8_t modeReadiness = 0;
++  bool hintShown = false;
++  int flipsSinceFullRefresh = 0;
++  std::string options[4];
++  int correct = 0, chosen = 0;
++  std::string message;
++
++  // Timed Exam state
++  inkcards::ExamSession exam;
++  uint32_t examStartMs = 0u;
++  uint32_t examLastDrawnMin = 9999u;
++
++  uint32_t effectiveDay() const;
++  void loadConfig();
++  bool saveConfig();
++  int releasedSlot() const;
++  void show(Screen s);
++  void fail(const char* text);
++  void scanDecks();
++  void computeGlobalStats();
++  void refreshModeStats();
++  void openDeck();
++  void startStudy(bool flaggedOnly, bool weakOnly = false);
++  void startQuiz(Mode m, std::vector<uint32_t> cards);
++  void startExam();
++  void loadStudyCard();
++  void loadQuestion();
++  void advanceDay();
++  void resetDeckProgress();
++  bool saveState();
++  int drawBlock(int font, int y, const std::string& text, int maxLines, int maxBottomY);
++  void drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total);
++
++ public:
++  InkCardsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("InkCards", renderer, mappedInput) {}
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++};
+diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
+index 7d974c2..6290465
+--- a/src/activities/boot_sleep/SleepActivity.cpp
++++ b/src/activities/boot_sleep/SleepActivity.cpp
+@@ -1,4 +1,5 @@
+ #include "SleepActivity.h"
++#include "activities/X4cTheme.h"
+ 
+ #include <BitmapHelpers.h>
+ #include <BmpToBmpConverter.h>
+@@ -26,13 +27,21 @@
+ 
+ #include "CrossPointSettings.h"
+ #include "CrossPointState.h"
++#include <esp_attr.h>
++
+ #include "activities/reader/ReaderUtils.h"
++#include "activities/screensaver_art.h"
+ #include "components/UITheme.h"
+ #include "fontIds.h"
+ #include "images/Logo120.h"
+ #include "images/MoonIcon.h"
+ 
+ namespace {
++RTC_DATA_ATTR uint8_t s_sleepArtIndex = 0;
++RTC_DATA_ATTR uint8_t s_sleepArtMask = 0x3Fu;
++RTC_DATA_ATTR uint8_t s_sleepArtPinned = 0xFFu;
++RTC_DATA_ATTR bool s_safeMode = false;
++
+ // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
+ // 0xFC partials), matching the clean pass before absolute gray below.
+ #if FREEINK_DEVICE_METALIO_EINK4
+@@ -780,13 +789,14 @@ void SleepActivity::onEnter() {
+     return renderTransparentCustomSleepScreen();
+   }
+ 
+-  // Show popup with reader orientation only when going to sleep from reader
++  // Clean full-width Field Instrument modal strip (never bleeds into underlying cards).
++  const auto sleepPal = x4c::makePalette(1u);
+   if (APP_STATE.lastSleepFromReader) {
+     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+-    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
++    x4c::drawSleepModalStrip(renderer, UI_12_FONT_ID, SMALL_FONT_ID, tr(STR_ENTERING_SLEEP), sleepPal);
+     renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+   } else {
+-    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
++    x4c::drawSleepModalStrip(renderer, UI_12_FONT_ID, SMALL_FONT_ID, tr(STR_ENTERING_SLEEP), sleepPal);
+   }
+   // Under the popup, before the sleep screen replaces it (see above). Quick
+   // Resume keeps its frame, so it never measures.
+@@ -878,25 +888,98 @@ void SleepActivity::renderCustomSleepScreen() const {
+ // Sleep screens paint with kSleepClean: HALF, not
+ // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
+ // complaint), except on Metalio.
++int SleepActivity::artCount() { return kSleepArtCount; }
++
++uint8_t SleepActivity::currentArtIndex() {
++  if (s_sleepArtPinned < kSleepArtCount) return s_sleepArtPinned;
++  return static_cast<uint8_t>(s_sleepArtIndex % kSleepArtCount);
++}
++
++uint8_t SleepActivity::nextArtIndex() {
++  const uint8_t mask = (s_sleepArtMask & 0x3Fu) == 0u ? 0x3Fu : static_cast<uint8_t>(s_sleepArtMask & 0x3Fu);
++  for (int step = 1; step <= kSleepArtCount; ++step) {
++    const uint8_t cand = static_cast<uint8_t>((s_sleepArtIndex + step) % kSleepArtCount);
++    if ((mask & (1u << static_cast<unsigned>(cand))) != 0u) {
++      s_sleepArtIndex = cand;
++      return s_sleepArtIndex;
++    }
++  }
++  s_sleepArtIndex = static_cast<uint8_t>((s_sleepArtIndex + 1u) % kSleepArtCount);
++  return s_sleepArtIndex;
++}
++
++void SleepActivity::setArtIndex(uint8_t idx) { s_sleepArtIndex = static_cast<uint8_t>(idx % kSleepArtCount); }
++void SleepActivity::setSleepMask(uint8_t mask) { s_sleepArtMask = (mask & 0x3Fu) == 0u ? 0x3Fu : static_cast<uint8_t>(mask & 0x3Fu); }
++uint8_t SleepActivity::getSleepMask() { return s_sleepArtMask; }
++void SleepActivity::setPinnedArt(uint8_t idx) { s_sleepArtPinned = idx < kSleepArtCount ? idx : 0xFFu; }
++uint8_t SleepActivity::getPinnedArt() { return s_sleepArtPinned; }
++void SleepActivity::setSafeMode(bool on) { s_safeMode = on; }
++bool SleepActivity::isSafeMode() { return s_safeMode; }
++bool SleepActivity::isArtPortrait(uint8_t idx) { return kSleepArtPortrait[idx % kSleepArtCount]; }
++const char* SleepActivity::artName(uint8_t idx) { return kSleepArtNames[idx % kSleepArtCount]; }
++
++void SleepActivity::drawArt(GfxRenderer& renderer, uint8_t idx) {
++  const uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
++  uint8_t* fb = renderer.getFrameBuffer();
++  if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
++      renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
++    HalFile f;
++    if (Storage.exists(kSleepArtFiles[slot]) && Storage.openFileForRead("SLP", kSleepArtFiles[slot], f) && f) {
++      const size_t sz = f.size();
++      if (sz == kSleepArtBytes && f.read(fb, kSleepArtBytes) == static_cast<int>(kSleepArtBytes)) {
++        f = HalFile{};
++        return;
++      }
++    }
++    f = HalFile{};
++  }
++  // Clean zero-asset fallback if SD plate isn't staged yet.
++  const int w = renderer.getScreenWidth();
++  const int h = renderer.getScreenHeight();
++  renderer.clearScreen();
++  renderer.drawRect(20, 20, w - 40, h - 40, 3, true);
++  renderer.drawRect(30, 30, w - 60, h - 60, 1, true);
++  renderer.drawCenteredText(UI_12_FONT_ID, h / 2 - 24, "X4C // STUDY OS", true, EpdFontFamily::BOLD);
++  renderer.drawCenteredText(UI_10_FONT_ID, h / 2 + 12, artName(slot));
++}
++
+ void SleepActivity::renderDefaultSleepScreen() const {
+   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+     renderBlankSleepScreen();
+   }
+ 
+-  const auto pageWidth = renderer.getScreenWidth();
+-  const auto pageHeight = renderer.getScreenHeight();
+-
+-  renderer.clearScreen();
+-  renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
+-  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
+-  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
++  if (s_safeMode) {
++    renderer.clearScreen();
++    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2 - 12, "X4C // SAFE MODE SLEEP");
++    renderer.displayBuffer(kSleepClean);
++    return;
++  }
+ 
+-  // Make sleep screen dark unless light is selected in settings
+-  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {
+-    renderer.invertScreen();
++  // Optional custom 1-bit BMP override from /screensavers/ when present.
++  HalFile customDir = Storage.open("/screensavers");
++  if (customDir && customDir.isDirectory()) {
++    std::string found;
++    for (HalFile entry = customDir.openNextFile(); entry; entry = customDir.openNextFile()) {
++      char buf[128] = {};
++      entry.getName(buf, sizeof(buf));
++      const bool isDir = entry.isDirectory();
++      entry = HalFile{};
++      const std::string name = buf;
++      if (!isDir && name.size() > 4u && name[0] != '.' && name.compare(name.size() - 4u, 4u, ".bmp") == 0) {
++        found = std::string("/screensavers/") + name;
++        break;
++      }
++    }
++    customDir = HalFile{};
++    if (!found.empty() && renderCustomSleepBmp(found)) return;
++  } else {
++    customDir = HalFile{};
+   }
+ 
++  const uint8_t idx = currentArtIndex();
++  drawArt(renderer, idx);
++  if (s_sleepArtPinned == 0xFFu) (void)nextArtIndex();
+   renderer.displayBuffer(kSleepClean);
+ }
+ 
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,367 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
 +
 +#include <algorithm>
++#include <cmath>
 +#include <cstdint>
 +#include <string>
 +
@@ -3372,6 +3688,123 @@ index 0000000..0000001
 +  }
 +}
 +
++// Sparse 1-bit stippled botanical leaf watermark (pure float vector math — zero Flash bitmap bloat).
++// Draws only pixels matching a sparse diagonal engraving mask so it reads whisper-quiet behind tiles.
++inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink) {
++  if (radius < 24) return;
++  auto putStipple = [&](int px, int py) {
++    if (((px + py) & 3) == 0 || (((px - py) & 7) == 0 && ((px & 1) == 0))) {
++      r.drawPixel(px, py, ink);
++    }
++  };
++  auto stippleLine = [&](int x0, int y0, int x1, int y1) {
++    const int dx = std::abs(x1 - x0);
++    const int dy = std::abs(y1 - y0);
++    const int steps = std::max(dx, dy);
++    if (steps <= 0) {
++      putStipple(x0, y0);
++      return;
++    }
++    for (int i = 0; i <= steps; ++i) {
++      const int px = x0 + ((x1 - x0) * i) / steps;
++      const int py = y0 + ((y1 - y0) * i) / steps;
++      putStipple(px, py);
++    }
++  };
++  // 7 palmate serrated leaflets fanning upward from center base
++  static constexpr float kAnglesDeg[7] = {-115.0f, -75.0f, -38.0f, 0.0f, 38.0f, 75.0f, 115.0f};
++  static constexpr float kLengths[7] = {0.42f, 0.68f, 0.88f, 1.00f, 0.88f, 0.68f, 0.42f};
++  static constexpr float kWidths[7] = {0.09f, 0.12f, 0.14f, 0.15f, 0.14f, 0.12f, 0.09f};
++  const float baseX = static_cast<float>(cx);
++  const float baseY = static_cast<float>(cy) + static_cast<float>(radius) * 0.22f;
++  const float radF = static_cast<float>(radius);
++  const float degToRad = 0.0174532925f;
++
++  for (int l = 0; l < 7; ++l) {
++    const float ang = (kAnglesDeg[l] - 90.0f) * degToRad;
++    const float ca = std::cos(ang);
++    const float sa = std::sin(ang);
++    const float nx = -sa;
++    const float ny = ca;
++    const float len = radF * kLengths[l];
++    const float maxW = radF * kWidths[l];
++    // Central spine vein
++    stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
++                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len));
++    // Left & right serrated edges + sparse herringbone fill ribs
++    int prevLX = static_cast<int>(baseX);
++    int prevLY = static_cast<int>(baseY);
++    int prevRX = prevLX;
++    int prevRY = prevLY;
++    const int segs = 14;
++    for (int s = 1; s <= segs; ++s) {
++      const float t = static_cast<float>(s) / static_cast<float>(segs);
++      // Classic tapered teardrop leaf profile with subtle sawtooth serration
++      const float env = std::sin(t * 3.14159265f) * (1.0f - 0.18f * t);
++      const float tooth = (s % 2 == 0) ? 1.0f : 0.72f;
++      const float hw = maxW * env * tooth;
++      const float sx = baseX + ca * (len * t);
++      const float sy = baseY + sa * (len * t);
++      const int lx = static_cast<int>(sx + nx * hw);
++      const int ly = static_cast<int>(sy + ny * hw);
++      const int rx = static_cast<int>(sx - nx * hw);
++      const int ry = static_cast<int>(sy - ny * hw);
++      stippleLine(prevLX, prevLY, lx, ly);
++      stippleLine(prevRX, prevRY, rx, ry);
++      if (s % 2 == 0 && hw > 3.0f) {
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry);
++      }
++      prevLX = lx;
++      prevLY = ly;
++      prevRX = rx;
++      prevRY = ry;
++    }
++  }
++  // Delicate stem curving slightly downward
++  const int stemLen = radius / 3;
++  stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
++              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen);
++}
++
++// Compact side-by-side 7-day sparkline pulse box for Study + Reading stats.
++inline void drawPulsePair(const GfxRenderer& r, int x, int y, int w, int h, const char* leftLbl, uint32_t leftStreak,
++                          const uint32_t leftVals[7], const char* rightLbl, uint32_t rightStreak,
++                          const uint32_t rightVals[7], const Palette& p, int fontSmall) {
++  const int gap = 12;
++  const int boxW = (w - gap) / 2;
++  auto drawOne = [&](int bx, const char* lbl, uint32_t streak, const uint32_t vals[7]) {
++    r.drawRect(bx, y, boxW, h, 1, p.ink);
++    drawBracketFrame(r, bx, y, boxW, h, 6, 2, p.ink);
++    r.drawText(fontSmall, bx + 8, y + 6, lbl, p.ink, EpdFontFamily::BOLD);
++    uint32_t peak = 0u;
++    for (int d = 0; d < 7; ++d) {
++      if (vals[d] > peak) peak = vals[d];
++    }
++    const std::string tag = streak > 0u ? (std::to_string(streak) + "D") : ("PK " + std::to_string(peak));
++    const int tw = r.getTextWidth(fontSmall, tag.c_str(), EpdFontFamily::BOLD);
++    drawPillTag(r, fontSmall, bx + boxW - tw - 18, y + 5, tag.c_str(), p.ink, p.bg, 5, 1);
++
++    const uint32_t scale = peak > 0u ? peak : 1u;
++    const int chartTop = y + r.getLineHeight(fontSmall) + 12;
++    const int chartH = std::max(14, h - (chartTop - y) - 8);
++    const int innerChartW = boxW - 16;
++    const int colW = innerChartW / 7;
++    for (int d = 0; d < 7; ++d) {
++      const int cx = bx + 8 + d * colW + 2;
++      const int cw = std::max(4, colW - 4);
++      const int bh = static_cast<int>((static_cast<uint64_t>(chartH) * vals[d]) / scale);
++      if (bh > 0) {
++        r.fillRect(cx, chartTop + chartH - bh, cw, bh, p.ink);
++      } else {
++        r.fillRect(cx, chartTop + chartH - 2, cw, 2, p.ink);
++      }
++    }
++  };
++  drawOne(x, leftLbl, leftStreak, leftVals);
++  drawOne(x + boxW + gap, rightLbl, rightStreak, rightVals);
++}
++
 +// Full-width clean modal strip for sleep transitions (never bleeds into underlying cards).
 +inline void drawSleepModalStrip(const GfxRenderer& r, int fontTitle, int fontSub, const char* message,
 +                                const Palette& p) {
@@ -3401,168 +3834,12 @@ index 0000000..0000001
 +}
 +
 +}  // namespace x4c
-diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,150 @@
-+#pragma once
-+#include <DeckReader.h>
-+#include <ReadingStats.h>
-+#include <ReviewState.h>
-+#include <Session.h>
-+#include <StudyEngine.h>
-+
-+#include <cstdint>
-+#include <memory>
-+#include <string>
-+#include <vector>
-+
-+#include "activities/Activity.h"
-+
-+// InkCards decks inside CrossPoint: SM-2 study, Cloze, Daily Brief, Timed Exam,
-+// Analytics Dashboard, and Quiz modes. Quizzes never alter SM-2 intervals.
-+class InkCardsActivity final : public Activity {
-+  enum class Screen {
-+    Decks,
-+    Stats,
-+    Modes,
-+    Tools,
-+    Settings,
-+    ConfirmReset,
-+    Front,
-+    Back,
-+    Question,
-+    Feedback,
-+    Results,
-+    Exam,
-+    ExamSummary,
-+    SessionSummary,
-+    Message
-+  };
-+  enum class Mode { Study, Choice, TrueFalse, Exam };
-+
-+  struct Config {
-+    uint16_t dailyNewCap = 20;
-+    uint16_t fullRefreshEvery = 12;
-+    int flipDirection = 0;  // 0=Front->Back, 1=Back->Front, 2=Random
-+    uint32_t clocklessDay = 1;
-+  };
-+
-+  struct DeckEntry {
-+    std::string filename;
-+    std::string path;
-+    std::string title;
-+    uint32_t cardCount = 0;
-+    uint32_t dueCount = 0;
-+  };
-+
-+  struct GlobalStats {
-+    uint32_t totalDecks = 0;
-+    uint32_t totalCards = 0;
-+    uint32_t dueToday = 0;
-+    uint32_t newCards = 0;
-+    uint32_t learning = 0;
-+    uint32_t mastered = 0;
-+    uint32_t maxStreak = 0;
-+    uint32_t totalReps = 0;
-+    uint32_t totalLapses = 0;
-+    uint8_t readiness = 0;
-+    uint32_t last7Days[7] = {};  // [6] = today, [0] = 6 days ago
-+  };
-+
-+  class FileReader final : public inkcards::ByteReader {
-+   public:
-+    HalFile file;
-+    bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
-+    uint32_t position() const override { return file ? file.position() : 0u; }
-+    uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
-+    size_t read(void* dst, size_t n) override {
-+      if (!file) return 0u;
-+      const int got = file.read(dst, n);
-+      return got > 0 ? static_cast<size_t>(got) : 0u;
-+    }
-+  };
-+
-+  Screen screen = Screen::Decks;
-+  Mode mode = Mode::Study;
-+  Config config;
-+  GlobalStats globalStats;
-+  inkcards::ReadingStats readingStats;
-+  bool statsShowReading = false;
-+  uint8_t uiThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
-+  std::vector<DeckEntry> decks;
-+  int deckSel = 0;
-+  std::string deckKey;
-+  std::string deckTitle;
-+  std::string statusNotice;
-+  FileReader source;
-+  std::unique_ptr<inkcards::DeckReader> deck;
-+  inkcards::ReviewStore store;
-+  std::unique_ptr<inkcards::Session> session;
-+  inkcards::Session::Snapshot lastSnap;
-+  bool hasUndo = false;
-+  uint32_t dayOverride = 0;
-+  inkcards::DeckCard card;
-+  inkcards::ClozeResult cloze;
-+  bool cardReversed = false;
-+  bool weakFilterMode = false;
-+  std::vector<uint32_t> queue, missed;
-+  size_t pos = 0;
-+  int score = 0;
-+  uint32_t sessionReviewed = 0;
-+  uint32_t sessionGoodCount = 0;
-+  uint32_t modeDueCount = 0;
-+  uint32_t modeNewCount = 0;
-+  uint32_t modeFlaggedCount = 0;
-+  uint8_t modeReadiness = 0;
-+  bool hintShown = false;
-+  int flipsSinceFullRefresh = 0;
-+  std::string options[4];
-+  int correct = 0, chosen = 0;
-+  std::string message;
-+
-+  // Timed Exam state
-+  inkcards::ExamSession exam;
-+  uint32_t examStartMs = 0u;
-+  uint32_t examLastDrawnMin = 9999u;
-+
-+  uint32_t effectiveDay() const;
-+  void loadConfig();
-+  bool saveConfig();
-+  int releasedSlot() const;
-+  void show(Screen s);
-+  void fail(const char* text);
-+  void scanDecks();
-+  void computeGlobalStats();
-+  void refreshModeStats();
-+  void openDeck();
-+  void startStudy(bool flaggedOnly, bool weakOnly = false);
-+  void startQuiz(Mode m, std::vector<uint32_t> cards);
-+  void startExam();
-+  void loadStudyCard();
-+  void loadQuestion();
-+  void advanceDay();
-+  void resetDeckProgress();
-+  bool saveState();
-+  int drawBlock(int font, int y, const std::string& text, int maxLines, int maxBottomY);
-+  void drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total);
-+
-+ public:
-+  InkCardsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-+      : Activity("InkCards", renderer, mappedInput) {}
-+  void onEnter() override;
-+  void onExit() override;
-+  void loop() override;
-+  void render(RenderLock&&) override;
-+};
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1293 @@
+@@ -0,0 +1,1302 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -4536,9 +4813,15 @@ index 0000000..0000001
 +      break;
 +    }
 +    case Screen::Stats: {
++      uint32_t readPulse[7];
++      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
++      const int pulseH = 66;
 +      if (statsShowReading) {
 +        x4c::drawStatusBar(renderer, screenW, "STATS", "// READING", "TAB 2/2", nullptr, false, 0u, p,
 +                           UI_10_FONT_ID, SMALL_FONT_ID);
++        x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
++                           "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
++        y += pulseH + 14;
 +        x4c::drawCardFrame(renderer, pad, y, innerW, 134, p, false);
 +        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 14, "READING TELEMETRY", p.ink, p.bg, 7, 2);
 +        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 46,
@@ -4567,7 +4850,10 @@ index 0000000..0000001
 +      const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
 +      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "TAB 1/2", false, 0u, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y, innerW, 100, p, false);
++      x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
++                         "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
++      y += pulseH + 14;
++      x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, false);
 +      renderer.drawText(UI_12_FONT_ID, pad + 14, y + 18,
 +                        (std::to_string(globalStats.totalDecks) + " decks  |  " +
 +                         std::to_string(globalStats.totalCards) + " cards")
@@ -4579,7 +4865,7 @@ index 0000000..0000001
 +                         "   Reviews: " + std::to_string(reviews))
 +                            .c_str(),
 +                        p.ink);
-+      y += 118;
++      y += 104;
 +      auto rowBar = [&](const char* label, uint32_t val) {
 +        if (y + 30 > maxBottomY) return;
 +        const std::string ltxt = std::string(label) + "  " + std::to_string(val);
@@ -4861,7 +5147,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1213 @@
+@@ -0,0 +1,1217 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5620,6 +5906,10 @@ index 0000000..0000001
 +      }
 +      safeClose(rf);
 +    }
++    if (loaded && p.night) {
++      // Auto-invert white-paper reference plates so Night Ink never blinds the reader.
++      renderer.invertScreen();
++    }
 +    if (!loaded) {
 +      renderer.clearScreen(p.bgByte);
 +      x4c::drawCardFrame(renderer, 24, 24, 752, 400, p, false);
@@ -6075,179 +6365,23 @@ index 0000000..0000001
 +    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +  }
 +}
-diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
-index 7d974c2..6290465
---- a/src/activities/boot_sleep/SleepActivity.cpp
-+++ b/src/activities/boot_sleep/SleepActivity.cpp
-@@ -1,4 +1,5 @@
- #include "SleepActivity.h"
-+#include "activities/X4cTheme.h"
- 
- #include <BitmapHelpers.h>
- #include <BmpToBmpConverter.h>
-@@ -26,13 +27,21 @@
- 
- #include "CrossPointSettings.h"
- #include "CrossPointState.h"
-+#include <esp_attr.h>
-+
- #include "activities/reader/ReaderUtils.h"
-+#include "activities/screensaver_art.h"
- #include "components/UITheme.h"
- #include "fontIds.h"
- #include "images/Logo120.h"
- #include "images/MoonIcon.h"
- 
- namespace {
-+RTC_DATA_ATTR uint8_t s_sleepArtIndex = 0;
-+RTC_DATA_ATTR uint8_t s_sleepArtMask = 0x3Fu;
-+RTC_DATA_ATTR uint8_t s_sleepArtPinned = 0xFFu;
-+RTC_DATA_ATTR bool s_safeMode = false;
-+
- // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
- // 0xFC partials), matching the clean pass before absolute gray below.
- #if FREEINK_DEVICE_METALIO_EINK4
-@@ -780,13 +789,14 @@ void SleepActivity::onEnter() {
-     return renderTransparentCustomSleepScreen();
-   }
- 
--  // Show popup with reader orientation only when going to sleep from reader
-+  // Clean full-width Field Instrument modal strip (never bleeds into underlying cards).
-+  const auto sleepPal = x4c::makePalette(1u);
-   if (APP_STATE.lastSleepFromReader) {
-     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
--    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-+    x4c::drawSleepModalStrip(renderer, UI_12_FONT_ID, SMALL_FONT_ID, tr(STR_ENTERING_SLEEP), sleepPal);
-     renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-   } else {
--    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-+    x4c::drawSleepModalStrip(renderer, UI_12_FONT_ID, SMALL_FONT_ID, tr(STR_ENTERING_SLEEP), sleepPal);
-   }
-   // Under the popup, before the sleep screen replaces it (see above). Quick
-   // Resume keeps its frame, so it never measures.
-@@ -878,25 +888,98 @@ void SleepActivity::renderCustomSleepScreen() const {
- // Sleep screens paint with kSleepClean: HALF, not
- // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
- // complaint), except on Metalio.
-+int SleepActivity::artCount() { return kSleepArtCount; }
-+
-+uint8_t SleepActivity::currentArtIndex() {
-+  if (s_sleepArtPinned < kSleepArtCount) return s_sleepArtPinned;
-+  return static_cast<uint8_t>(s_sleepArtIndex % kSleepArtCount);
-+}
-+
-+uint8_t SleepActivity::nextArtIndex() {
-+  const uint8_t mask = (s_sleepArtMask & 0x3Fu) == 0u ? 0x3Fu : static_cast<uint8_t>(s_sleepArtMask & 0x3Fu);
-+  for (int step = 1; step <= kSleepArtCount; ++step) {
-+    const uint8_t cand = static_cast<uint8_t>((s_sleepArtIndex + step) % kSleepArtCount);
-+    if ((mask & (1u << static_cast<unsigned>(cand))) != 0u) {
-+      s_sleepArtIndex = cand;
-+      return s_sleepArtIndex;
-+    }
-+  }
-+  s_sleepArtIndex = static_cast<uint8_t>((s_sleepArtIndex + 1u) % kSleepArtCount);
-+  return s_sleepArtIndex;
-+}
-+
-+void SleepActivity::setArtIndex(uint8_t idx) { s_sleepArtIndex = static_cast<uint8_t>(idx % kSleepArtCount); }
-+void SleepActivity::setSleepMask(uint8_t mask) { s_sleepArtMask = (mask & 0x3Fu) == 0u ? 0x3Fu : static_cast<uint8_t>(mask & 0x3Fu); }
-+uint8_t SleepActivity::getSleepMask() { return s_sleepArtMask; }
-+void SleepActivity::setPinnedArt(uint8_t idx) { s_sleepArtPinned = idx < kSleepArtCount ? idx : 0xFFu; }
-+uint8_t SleepActivity::getPinnedArt() { return s_sleepArtPinned; }
-+void SleepActivity::setSafeMode(bool on) { s_safeMode = on; }
-+bool SleepActivity::isSafeMode() { return s_safeMode; }
-+bool SleepActivity::isArtPortrait(uint8_t idx) { return kSleepArtPortrait[idx % kSleepArtCount]; }
-+const char* SleepActivity::artName(uint8_t idx) { return kSleepArtNames[idx % kSleepArtCount]; }
-+
-+void SleepActivity::drawArt(GfxRenderer& renderer, uint8_t idx) {
-+  const uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
-+  uint8_t* fb = renderer.getFrameBuffer();
-+  if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
-+      renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
-+    HalFile f;
-+    if (Storage.exists(kSleepArtFiles[slot]) && Storage.openFileForRead("SLP", kSleepArtFiles[slot], f) && f) {
-+      const size_t sz = f.size();
-+      if (sz == kSleepArtBytes && f.read(fb, kSleepArtBytes) == static_cast<int>(kSleepArtBytes)) {
-+        f = HalFile{};
-+        return;
-+      }
-+    }
-+    f = HalFile{};
-+  }
-+  // Clean zero-asset fallback if SD plate isn't staged yet.
-+  const int w = renderer.getScreenWidth();
-+  const int h = renderer.getScreenHeight();
-+  renderer.clearScreen();
-+  renderer.drawRect(20, 20, w - 40, h - 40, 3, true);
-+  renderer.drawRect(30, 30, w - 60, h - 60, 1, true);
-+  renderer.drawCenteredText(UI_12_FONT_ID, h / 2 - 24, "X4C // STUDY OS", true, EpdFontFamily::BOLD);
-+  renderer.drawCenteredText(UI_10_FONT_ID, h / 2 + 12, artName(slot));
-+}
-+
- void SleepActivity::renderDefaultSleepScreen() const {
-   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
-       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
-     renderBlankSleepScreen();
-   }
- 
--  const auto pageWidth = renderer.getScreenWidth();
--  const auto pageHeight = renderer.getScreenHeight();
--
--  renderer.clearScreen();
--  renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
--  renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
--  renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
-+  if (s_safeMode) {
-+    renderer.clearScreen();
-+    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2 - 12, "X4C // SAFE MODE SLEEP");
-+    renderer.displayBuffer(kSleepClean);
-+    return;
-+  }
- 
--  // Make sleep screen dark unless light is selected in settings
--  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {
--    renderer.invertScreen();
-+  // Optional custom 1-bit BMP override from /screensavers/ when present.
-+  HalFile customDir = Storage.open("/screensavers");
-+  if (customDir && customDir.isDirectory()) {
-+    std::string found;
-+    for (HalFile entry = customDir.openNextFile(); entry; entry = customDir.openNextFile()) {
-+      char buf[128] = {};
-+      entry.getName(buf, sizeof(buf));
-+      const bool isDir = entry.isDirectory();
-+      entry = HalFile{};
-+      const std::string name = buf;
-+      if (!isDir && name.size() > 4u && name[0] != '.' && name.compare(name.size() - 4u, 4u, ".bmp") == 0) {
-+        found = std::string("/screensavers/") + name;
-+        break;
-+      }
-+    }
-+    customDir = HalFile{};
-+    if (!found.empty() && renderCustomSleepBmp(found)) return;
-+  } else {
-+    customDir = HalFile{};
-   }
- 
-+  const uint8_t idx = currentArtIndex();
-+  drawArt(renderer, idx);
-+  if (s_sleepArtPinned == 0xFFu) (void)nextArtIndex();
-   renderer.displayBuffer(kSleepClean);
- }
- 
 diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index a395d1a..ab544c4
+index a395d1a..cd79f4c
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
-@@ -28,6 +28,8 @@ class HomeActivity final : public Activity {
+@@ -28,6 +28,11 @@ class HomeActivity final : public Activity {
    }
    bool hasContinueReading = false;
    int continueReadingProgress = -1;
 +  uint8_t homeThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
 +  uint32_t homeStreakDays = 0u;
++  bool quickCmdOpen = false;
++  int quickCmdSel = 0;
++  bool quickCmdSuppressRelease = false;
    bool coverRendered = false;      // Track if cover has been rendered once
    bool coverBufferStored = false;  // Track if cover buffer is stored
    uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
-@@ -59,6 +61,8 @@ class HomeActivity final : public Activity {
+@@ -59,6 +64,8 @@ class HomeActivity final : public Activity {
      if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
      ++i;
      if (item == HomeMenuItem::SETTINGS_MENU) return i;
@@ -6256,7 +6390,7 @@ index a395d1a..ab544c4
      return 0;
    }
  
-@@ -69,7 +73,9 @@ class HomeActivity final : public Activity {
+@@ -69,7 +76,9 @@ class HomeActivity final : public Activity {
      if (idx == i++) return HomeMenuItem::LIBRARY;
      if (slot != HomeMenuItem::NONE && idx == i++) return slot;
      if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
@@ -6268,7 +6402,7 @@ index a395d1a..ab544c4
    }
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..a6cdd36
+index 2d8d7d5..1813e83
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -6283,7 +6417,7 @@ index 2d8d7d5..a6cdd36
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,135 @@
+@@ -25,18 +29,176 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -6294,6 +6428,47 @@ index 2d8d7d5..a6cdd36
  
 +namespace {
 +void homeSafeClose(HalFile& f) { f = HalFile{}; }
++
++const char* homeThemeName(uint8_t id) {
++  if (id == 0u) return "PAPER";
++  if (id == 2u) return "RETRO";
++  return "NIGHT";
++}
++
++void saveHomeThemeId(uint8_t newThemeId) {
++  games::HighScoreData hs;
++  HalFile rf;
++  if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", rf) && rf) {
++    const size_t sz = rf.size();
++    if (sz == games::HighScoreData::kTotalSize) {
++      std::vector<uint8_t> buf(sz);
++      if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
++        (void)hs.deserialize(buf.data(), buf.size());
++      }
++    }
++  }
++  homeSafeClose(rf);
++  hs.themeId = newThemeId;
++  Storage.mkdir("/games");
++  std::vector<uint8_t> out;
++  hs.serialize(out);
++  HalFile wf;
++  if (!Storage.openFileForWrite("HOME", "/games/highscores.sav.tmp", wf) || !wf) {
++    homeSafeClose(wf);
++    return;
++  }
++  const size_t wrote = wf.write(out.data(), out.size());
++  homeSafeClose(wf);
++  if (wrote != out.size()) {
++    Storage.remove("/games/highscores.sav.tmp");
++    return;
++  }
++  if (Storage.exists("/games/highscores.sav")) {
++    Storage.remove("/games/highscores.sav.bak");
++    Storage.rename("/games/highscores.sav", "/games/highscores.sav.bak");
++  }
++  Storage.rename("/games/highscores.sav.tmp", "/games/highscores.sav");
++}
 +
 +class HomeByteReader final : public inkcards::ByteReader {
 + public:
@@ -6420,7 +6595,7 @@ index 2d8d7d5..a6cdd36
    return count;
  }
  
-@@ -299,6 +420,59 @@ void HomeActivity::onEnter() {
+@@ -299,6 +461,59 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -6480,7 +6655,7 @@ index 2d8d7d5..a6cdd36
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,6 +555,12 @@ void HomeActivity::loop() {
+@@ -381,11 +596,72 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -6493,7 +6668,67 @@ index 2d8d7d5..a6cdd36
        default:
          break;
      }
-@@ -555,66 +735,141 @@ void HomeActivity::render(RenderLock&&) {
+   };
+ 
++  // Long-press Select opens/closes Field Instrument Quick-Command overlay (preserves single-press nav).
++  if (!coverGridUi && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
++    quickCmdOpen = !quickCmdOpen;
++    quickCmdSel = 0;
++    quickCmdSuppressRelease = true;
++    requestUpdate();
++    return;
++  }
++  if (quickCmdOpen) {
++    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && quickCmdSuppressRelease) {
++      quickCmdSuppressRelease = false;
++      return;
++    }
++    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
++      quickCmdOpen = false;
++      requestUpdate();
++      return;
++    }
++    buttonNavigator.onNext([this] {
++      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 4);
++      requestUpdate();
++    });
++    buttonNavigator.onPrevious([this] {
++      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 4);
++      requestUpdate();
++    });
++    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
++      const int pick = quickCmdSel;
++      if (pick == 0) {
++        quickCmdOpen = false;
++        activityManager.goToSleep(false);
++        return;
++      }
++      if (pick == 1) {
++        quickCmdOpen = false;
++        activityManager.goToInkCards();
++        return;
++      }
++      if (pick == 2) {
++        quickCmdOpen = false;
++        activityManager.goToGames();
++        return;
++      }
++      // 04 THEME TOGGLE: Night Ink (1) -> Paper Classic (0) -> Retro Term (2) -> Night Ink (1)
++      homeThemeId = (homeThemeId == 1u) ? 0u : (homeThemeId == 0u ? 2u : 1u);
++      saveHomeThemeId(homeThemeId);
++      requestUpdate();
++    }
++    return;
++  }
++  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && quickCmdSuppressRelease) {
++    quickCmdSuppressRelease = false;
++    return;
++  }
++
+   // Cover grid home splits navigation by button group (see below); the flat
+   // next/previous cycle is for the classic list home only.
+   if (!coverGridUi) {
+@@ -555,66 +831,172 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -6540,6 +6775,10 @@ index 2d8d7d5..a6cdd36
 +  const std::string pctStr = std::to_string(battPct) + "%";
 +  const std::string streakBadge = homeStreakDays > 0u ? (std::to_string(homeStreakDays) + "D") : "";
 +
++  // Stippled botanical watermark centered behind the launcher grid (auto-polarity, zero Flash bloat).
++  x4c::drawBotanicalWatermark(renderer, pageWidth / 2, (pageHeight + x4c::kHeaderH + 220) / 2,
++                              std::min(pageWidth - 2 * pad, 340) / 2, p.ink);
++
 +  // A. Instrument Status Bar (top 44px)
 +  x4c::drawStatusBar(renderer, pageWidth, "X4C", "// OS", streakBadge.empty() ? nullptr : streakBadge.c_str(),
 +                     pctStr.c_str(), true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
@@ -6567,10 +6806,7 @@ index 2d8d7d5..a6cdd36
 +  } else {
 +    renderer.drawRect(thumbX, thumbY, thumbW, thumbH, 1, p.ink);
 +  }
- 
--  if (slotItem() != HomeMenuItem::NONE) {
--    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
--    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
++
 +  // Right column strict vertical stack (no overlapping text, no "DUE" InkCards badge!)
 +  const int infoX = thumbX + thumbW + 18;
 +  const int infoRight = pad + innerW - 18;
@@ -6612,12 +6848,8 @@ index 2d8d7d5..a6cdd36
 +    const int barH = 12;
 +    const int barY = cardY + cardH - coverPad - barH;
 +    x4c::drawSegmentedBar(renderer, infoX, barY, infoW, barH, 0u, 100u, 16, p.ink);
-   }
++  }
  
--  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
--    // Insert Continue Reading at the top if enabled in theme
--    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
--    menuIcons.insert(menuIcons.begin(), Book);
 +  // C. Sculptural Compact 2-Column x 3-Row Launcher Grid with 01-06 indices
 +  struct TileSpec {
 +    const char* label;
@@ -6626,19 +6858,16 @@ index 2d8d7d5..a6cdd36
 +  std::vector<TileSpec> tiles = {
 +      {"BROWSE", 0}, {"LIBRARY", 1}, {"TRANSFER", 2}, {"SETTINGS", 3}, {"INKCARDS", 4}, {"GAMES", 5},
 +  };
-+  if (slotItem() != HomeMenuItem::NONE) {
+   if (slotItem() != HomeMenuItem::NONE) {
+-    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+-    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
 +    tiles.insert(tiles.begin() + 2, {hasPlugins ? "PLUGINS" : "OPDS", 6});
    }
  
--  GUI.drawButtonMenu(
--      renderer,
--      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
--           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
--                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
--      static_cast<int>(menuItems.size()),
--      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
--      [&menuItems](int index) { return std::string(menuItems[index]); },
--      [&menuIcons](int index) { return menuIcons[index]; });
+-  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+-    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+-    menuIcons.insert(menuIcons.begin(), Book);
 +  const int hintH = metrics.buttonHintsHeight;
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
@@ -6673,13 +6902,49 @@ index 2d8d7d5..a6cdd36
 +    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
 +    renderer.drawText(UI_10_FONT_ID, tx + (tileW - lw) / 2, ty + tileH - renderer.getLineHeight(UI_10_FONT_ID) - 10,
 +                      tiles[i].label, fg, EpdFontFamily::BOLD);
+   }
+ 
+-  GUI.drawButtonMenu(
+-      renderer,
+-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
+-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
+-      static_cast<int>(menuItems.size()),
+-      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
+-      [&menuItems](int index) { return std::string(menuItems[index]); },
+-      [&menuIcons](int index) { return menuIcons[index]; });
++  // Quick-Command Overlay (hold Select)
++  if (quickCmdOpen) {
++    const int ow = std::min(340, innerW - 12);
++    const int oh = 256;
++    const int ox = (pageWidth - ow) / 2;
++    const int oy = (pageHeight - hintH - oh) / 2;
++    renderer.fillRect(ox - 4, oy - 4, ow + 8, oh + 8, p.bg);
++    x4c::drawCardFrame(renderer, ox, oy, ow, oh, p, true);
++    x4c::drawPillTag(renderer, SMALL_FONT_ID, ox + 14, oy + 12, "QUICK CMD", p.ink, p.bg, 7, 2);
++    const std::string tTag = homeThemeName(homeThemeId);
++    const int tw = renderer.getTextWidth(SMALL_FONT_ID, tTag.c_str(), EpdFontFamily::BOLD);
++    renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
++    static const char* kCmds[4] = {"SLEEP NOW", "INKCARDS", "GAMES / TOOLS", "THEME TOGGLE"};
++    const int rowY0 = oy + 46;
++    const int rowH = 48;
++    for (int i = 0; i < 4; ++i) {
++      const char* rb = (i == 3) ? tTag.c_str() : nullptr;
++      x4c::drawIndexRow(renderer, ox + 12, rowY0 + i * rowH, ow - 24, rowH, i + 1, kCmds[i], rb, i == quickCmdSel,
++                        p, UI_10_FONT_ID, SMALL_FONT_ID);
++    }
 +  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
 -                                            tr(STR_DIR_DOWN));
 -  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 +  // D. Full-Width Clean Footer Bar
-+  const char* footLabels[4] = {recentBooks.empty() ? "" : "Resume", "Select", "Up", "Down"};
++  const char* footLabels[4] = {
++      quickCmdOpen ? "Close" : (recentBooks.empty() ? "" : "Resume"),
++      quickCmdOpen ? "Run" : "Select",
++      "Up",
++      "Down",
++  };
 +  x4c::drawFooterBar(renderer, pageWidth, pageHeight, hintH, footLabels, p, SMALL_FONT_ID);
  
    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);

@@ -27,7 +27,7 @@ from pathlib import Path
 import struct
 import sys
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 PORTRAIT_W = 480
 PORTRAIT_H = 800
@@ -232,6 +232,157 @@ def update_baselines(baselines_path: Path, out_dir: Path) -> None:
     baselines_path.write_text(json.dumps(dict(sorted(rows.items())), indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+def draw_diamond(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, fill: int | None = None, outline: int = 255) -> None:
+    pts = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+    draw.polygon(pts, fill=fill, outline=outline)
+
+
+def draw_four_point_star(draw: ImageDraw.ImageDraw, cx: int, cy: int, outer: int, inner: int = 2, fill: int = 255) -> None:
+    pts = [
+        (cx, cy - outer), (cx + inner, cy - inner),
+        (cx + outer, cy), (cx + inner, cy + inner),
+        (cx, cy + outer), (cx - inner, cy + inner),
+        (cx - outer, cy), (cx - inner, cy - inner),
+    ]
+    draw.polygon(pts, fill=fill)
+
+
+def draw_botanical_corner(draw: ImageDraw.ImageDraw, ox: int, oy: int, sx: int, sy: int) -> None:
+    # Crisp symmetrical 1-bit leaf-scroll flourish rooted at inner corner (ox, oy).
+    draw.line([(ox, oy), (ox + sx * 22, oy + sy * 22)], fill=255, width=1)
+    # Three delicate leaflet diamonds along the diagonal spray
+    for step, r in ((9, 4), (17, 5), (26, 3)):
+        lx = ox + sx * step
+        ly = oy + sy * step
+        draw_diamond(draw, lx, ly, r, fill=0, outline=255)
+    # Two curling side fronds
+    draw.line([(ox + sx * 6, oy + sy * 6), (ox + sx * 28, oy + sy * 4)], fill=255, width=1)
+    draw_diamond(draw, ox + sx * 30, oy + sy * 4, 3, fill=255, outline=255)
+    draw.line([(ox + sx * 6, oy + sy * 6), (ox + sx * 4, oy + sy * 28)], fill=255, width=1)
+    draw_diamond(draw, ox + sx * 4, oy + sy * 30, 3, fill=255, outline=255)
+
+
+def gild_bits(slot: int, bits: bytearray) -> bytearray:
+    """Apply precision 1-bit white-on-black ornamental gilding to Slots 1, 4, 5, 6 only."""
+    if slot in (2, 3):
+        return bits  # Keep full-bleed Sonoran Nights and Smoke Dragon unframed!
+
+    im = Image.new("L", (PORTRAIT_W, PORTRAIT_H))
+    im.putdata([255 if b else 0 for b in bits])
+    d = ImageDraw.Draw(im)
+    W, H = PORTRAIT_W, PORTRAIT_H
+
+    if slot == 1:
+        # Pine Squirrel: double hairline border (18px margin, 6px gap) + corner diamond filigree + top/bottom finials
+        m1, m2 = 18, 24
+        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=255, width=1)
+        # Corner diamond filigree
+        for cx, cy in ((m1 + 3, m1 + 3), (W - 1 - m1 - 3, m1 + 3), (m1 + 3, H - 1 - m1 - 3), (W - 1 - m1 - 3, H - 1 - m1 - 3)):
+            draw_diamond(d, cx, cy, 8, fill=0, outline=255)
+            draw_diamond(d, cx, cy, 3, fill=255, outline=255)
+        # Tiny top/bottom center finials
+        for fy, dy in ((m1, 1), (H - 1 - m1, -1)):
+            d.rectangle([W // 2 - 22, fy - 4, W // 2 + 22, fy + 10 if dy > 0 else fy + 4], fill=0)
+            d.line([(W // 2 - 22, fy), (W // 2 + 22, fy)], fill=255, width=1)
+            d.line([(W // 2 - 14, fy + dy * 6), (W // 2 + 14, fy + dy * 6)], fill=255, width=1)
+            draw_diamond(d, W // 2, fy + dy * 3, 5, fill=255, outline=255)
+            draw_diamond(d, W // 2 - 18, fy + dy * 3, 2, fill=255, outline=255)
+            draw_diamond(d, W // 2 + 18, fy + dy * 3, 2, fill=255, outline=255)
+
+    elif slot == 4:
+        # Desert Owl: Almanac double border with notched corner cutouts, midpoint tick marks, top-corner 4-pt stars
+        m1, m2, notch = 12, 18, 16
+        # Outer notched frame
+        outer_pts = [
+            (m1 + notch, m1), (W - 1 - m1 - notch, m1),
+            (W - 1 - m1, m1 + notch), (W - 1 - m1, H - 1 - m1 - notch),
+            (W - 1 - m1 - notch, H - 1 - m1), (m1 + notch, H - 1 - m1),
+            (m1, H - 1 - m1 - notch), (m1, m1 + notch),
+        ]
+        d.polygon(outer_pts, outline=255)
+        # Inner notched frame
+        ni = notch - 3
+        inner_pts = [
+            (m2 + ni, m2), (W - 1 - m2 - ni, m2),
+            (W - 1 - m2, m2 + ni), (W - 1 - m2, H - 1 - m2 - ni),
+            (W - 1 - m2 - ni, H - 1 - m2), (m2 + ni, H - 1 - m2),
+            (m2, H - 1 - m2 - ni), (m2, m2 + ni),
+        ]
+        d.polygon(inner_pts, outline=255)
+        # Midpoint tick marks (top/bottom/left/right)
+        for tx in (W // 2 - 8, W // 2, W // 2 + 8):
+            h_len = 12 if tx == W // 2 else 7
+            d.line([(tx, m1 - 4), (tx, m1 + h_len)], fill=255, width=1)
+            d.line([(tx, H - 1 - m1 + 4), (tx, H - 1 - m1 - h_len)], fill=255, width=1)
+        for ty in (H // 2 - 8, H // 2, H // 2 + 8):
+            w_len = 12 if ty == H // 2 else 7
+            d.line([(m1 - 4, ty), (m1 + w_len, ty)], fill=255, width=1)
+            d.line([(W - 1 - m1 + 4, ty), (W - 1 - m1 - w_len, ty)], fill=255, width=1)
+        # Crisp 4-point star accents in empty top corners (well clear of owl bbox x=96..386)
+        draw_four_point_star(d, 52, 56, 12, 3, fill=255)
+        draw_four_point_star(d, 74, 38, 5, 1, fill=255)
+        draw_four_point_star(d, W - 52, 56, 12, 3, fill=255)
+        draw_four_point_star(d, W - 74, 38, 5, 1, fill=255)
+
+    elif slot == 5:
+        # Botanica: ornate apothecary specimen frame + beaded inner rule + corner flourishes + caption
+        m1, m2, m3 = 10, 14, 19
+        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=255, width=1)
+        # Inner beaded/dashed rule
+        for x in range(m3, W - m3, 8):
+            d.line([(x, m3), (min(x + 3, W - 1 - m3), m3)], fill=255, width=1)
+            d.line([(x, H - 1 - m3), (min(x + 3, W - 1 - m3), H - 1 - m3)], fill=255, width=1)
+        for y in range(m3, H - m3, 8):
+            d.line([(m3, y), (m3, min(y + 3, H - 1 - m3))], fill=255, width=1)
+            d.line([(W - 1 - m3, y), (W - 1 - m3, min(y + 3, H - 1 - m3))], fill=255, width=1)
+        # Symmetrical botanical corner flourishes
+        draw_botanical_corner(d, m3 + 2, m3 + 2, 1, 1)
+        draw_botanical_corner(d, W - 1 - m3 - 2, m3 + 2, -1, 1)
+        draw_botanical_corner(d, m3 + 2, H - 1 - m3 - 2, 1, -1)
+        draw_botanical_corner(d, W - 1 - m3 - 2, H - 1 - m3 - 2, -1, -1)
+        # Tiny bottom plate caption (FIG. 05 // BOTANICA) well below botanica bbox (ends y=690)
+        caption = "FIG. 05 // BOTANICA"
+        try:
+            font = ImageFont.truetype("C:/Windows/Fonts/consola.ttf", 14)
+        except Exception:
+            font = ImageFont.load_default()
+        bbox = d.textbbox((0, 0), caption, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        tx = (W - tw) // 2
+        ty = 738
+        d.line([(tx - 38, ty + th // 2 + 1), (tx - 12, ty + th // 2 + 1)], fill=255, width=1)
+        d.line([(tx + tw + 12, ty + th // 2 + 1), (tx + tw + 38, ty + th // 2 + 1)], fill=255, width=1)
+        d.text((tx, ty), caption, fill=255, font=font)
+
+    elif slot == 6:
+        # Botanical Skull / Memento Mori: Victorian double border, stepped corners, rules above/below skull
+        m1, m2, st = 16, 22, 18
+        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=255, width=1)
+        # Stepped corner ornaments
+        for cx, sx in ((m1, 1), (W - 1 - m1, -1)):
+            for cy, sy in ((m1, 1), (H - 1 - m1, -1)):
+                d.rectangle([min(cx, cx + sx * st), min(cy, cy + sy * st),
+                             max(cx, cx + sx * st), max(cy, cy + sy * st)], outline=255, width=1)
+                d.rectangle([min(cx + sx * 6, cx + sx * (st + 10)), min(cy + sy * 6, cy + sy * (st + 10)),
+                             max(cx + sx * 6, cx + sx * (st + 10)), max(cy + sy * 6, cy + sy * (st + 10))], outline=255, width=1)
+                draw_diamond(d, cx + sx * 12, cy + sy * 12, 3, fill=255, outline=255)
+        # Subtle horizontal rule accents above (y=152) and below (y=632) skull bbox (y=192..587)
+        for ry in (150, 636):
+            d.line([(72, ry), (W // 2 - 14, ry)], fill=255, width=1)
+            d.line([(W // 2 + 14, ry), (W - 72, ry)], fill=255, width=1)
+            draw_diamond(d, W // 2, ry, 5, fill=0, outline=255)
+            draw_diamond(d, W // 2, ry, 2, fill=255, outline=255)
+            d.rectangle([70, ry - 1, 74, ry + 1], fill=255)
+            d.rectangle([W - 74, ry - 1, W - 70, ry + 1], fill=255)
+
+    # Snap strictly to pure 1-bit {0, 1} with zero grey speckle.
+    raw = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    return bytearray(1 if p >= 128 else 0 for p in raw)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Convert all 6 upright 480x800 sleep screens for X4C.")
     parser.add_argument("--src-dir", type=Path, default=Path("tools/art_src"))
@@ -239,10 +390,32 @@ def main() -> int:
     parser.add_argument("--sd-dir", type=Path, default=Path("dist/sd_assets/screensavers"))
     parser.add_argument("--baselines", type=Path, default=Path("tools/sim/baselines.json"))
     parser.add_argument("--invert", action="store_true", help="Output dark-background scratchboard plates (white ink on black)")
+    parser.add_argument("--gild", action="store_true", help="Apply 1-bit white-on-black gilding frames to Slots 1,4,5,6 (keeps Slots 2,3 untouched)")
     args = parser.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.sd_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.gild:
+        # Gild strictly from the existing packed .bin plates so Slots 2 & 3 stay bit-for-bit identical
+        # and Slot 6 keeps its flood-filled true-polarity hollow eye socket!
+        print("Applying --gild pass to SD assets (Slots 1, 4, 5, 6; Slots 2 & 3 untouched):")
+        for slot in (1, 4, 5, 6):
+            bmp_name = SLOT_META[slot][1]
+            with Image.open(args.out_dir / bmp_name) as im:
+                g = im.convert("L")
+                raw = g.get_flattened_data() if hasattr(g, "get_flattened_data") else g.getdata()
+                bits = bytearray(1 if p >= 128 else 0 for p in raw)
+            gilded = gild_bits(slot, bits)
+            panel_bytes = pack_portrait_to_panel(gilded)
+            save_upright_bmp_from_bits(gilded, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
+            (args.sd_dir / f"slot{slot}.bin").write_bytes(panel_bytes)
+            dark = dark_pct_from_panel(panel_bytes)
+            sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
+            print(f"  Slot {slot}  {bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  dark={dark:5.2f}%  white={100-dark:5.2f}%  sha256={sha}...")
+        update_baselines(args.baselines, args.out_dir)
+        print(f"Updated {args.baselines}")
+        return 0
 
     mode_label = "DARK SCRATCHBOARD" if args.invert else "LIGHT PYROGRAPHY"
     print(f"Sleep Screen Summary ({mode_label}, all 6 upright 480x800):")

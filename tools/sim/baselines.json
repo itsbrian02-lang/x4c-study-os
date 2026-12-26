@@ -28,8 +28,8 @@
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 86.32,
-    "payloadSha256": "b255f6111d1a6221aaaf9a71a4e7717b9fc200858ee43a9237a78b799842d179"
+    "darkPct": 85.01,
+    "payloadSha256": "78fdb021e6561dc6ce2f1b1ab72cb517154afd2a9e4650671616ff18aacc2d75"
   },
   "sleep_02_sonoran.bmp": {
     "width": 480,
@@ -52,23 +52,23 @@
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 90.27,
-    "payloadSha256": "49920bb3462ecfc5e1ac0a4ee56f3ecec7cfda32fc1d2957a02656ae1d2fa906"
+    "darkPct": 88.9,
+    "payloadSha256": "27c695680315893fec243a94dc7680596d12ed7fbedfad7dd2832b303cd1514b"
   },
   "sleep_05_botanica.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 92.7,
-    "payloadSha256": "6a8b349fe534e209816094b98d8c2dc95a44dbd95c1a02da613b18d3ef65448c"
+    "darkPct": 90.85,
+    "payloadSha256": "73073cc3c3d18549c0067dbb909c7461df99e3d2ea8f47756c64fe5ac1dfcc2b"
   },
   "sleep_06_botanical_skull.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 82.32,
-    "payloadSha256": "618626f5cf08b01694746928063124500fe0542953438e5c9f2edb89c08923b4"
+    "darkPct": 80.78,
+    "payloadSha256": "31aa36dcd8d703314b03fb86529d17138ab8443ae73cfe6adf6aec8a67d951d1"
   }
 }
