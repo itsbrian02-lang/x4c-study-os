@@ -632,7 +632,39 @@ void testReadingStats() {
          loaded.booksFinished == 1u && loaded.lastBookPercent == 100u &&
          loaded.pagesPerDay[2] == 12u && loaded.pagesPerDay[6] == 7u);
 
-  // Corrupt primary falls back cleanly to .rev.bak.
+  // Corrupt primary falls back cleanly to .rev.bak (header, payload, CRC trailer flips, and truncations).
+  const size_t flipPos[3] = {4u, 20u, mw.bytes().size() - 1u};
+  for (size_t pos : flipPos) {
+    std::vector<uint8_t> corrupt = mw.bytes();
+    corrupt[pos] ^= 0xA5u;
+    inkcards::MemoryReader pr(corrupt);
+    inkcards::MemoryReader bk(mw.bytes());
+    inkcards::ReadingStats recFlip;
+    bool usedBk = false;
+    assert(inkcards::ReadingStats::loadWithBackup(pr, &bk, recFlip, usedBk));
+    assert(usedBk && recFlip.totalPages == 39u && recFlip.booksFinished == 1u);
+  }
+  const size_t truncLens[3] = {0u, 127u, mw.bytes().size() - 1u};
+  for (size_t tlen : truncLens) {
+    std::vector<uint8_t> trunc(mw.bytes().begin(), mw.bytes().begin() + static_cast<std::ptrdiff_t>(tlen));
+    inkcards::MemoryReader pr(trunc);
+    inkcards::MemoryReader bk(mw.bytes());
+    inkcards::ReadingStats recTrunc;
+    bool usedBk = false;
+    assert(inkcards::ReadingStats::loadWithBackup(pr, &bk, recTrunc, usedBk));
+    assert(usedBk && recTrunc.totalPages == 39u && recTrunc.booksFinished == 1u);
+  }
+  // Dual corruption (both primary and backup invalid) returns false cleanly without crashing.
+  {
+    std::vector<uint8_t> badP = mw.bytes();
+    badP[20] ^= 0x55u;
+    std::vector<uint8_t> badB(16u, 0xFFu);
+    inkcards::MemoryReader pr(badP);
+    inkcards::MemoryReader bk(badB);
+    inkcards::ReadingStats emptyRec;
+    bool usedBk = true;
+    assert(!inkcards::ReadingStats::loadWithBackup(pr, &bk, emptyRec, usedBk));
+  }
   std::vector<uint8_t> corrupt = mw.bytes();
   corrupt[20] ^= 0xA5u;
   inkcards::MemoryReader pr(corrupt);

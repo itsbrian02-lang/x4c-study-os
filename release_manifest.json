@@ -1,7 +1,7 @@
 {
-  "version": "v9.8",
-  "generatedAt": "2026-12-26T16:02:31.056738+00:00",
-  "baseCommit": "ee60cff",
+  "version": "v9.9",
+  "generatedAt": "2026-12-26T16:16:09.164210+00:00",
+  "baseCommit": "6177662",
   "sleepSlots": 10,
   "rollbackFirmware": {
     "tag": "v9.5",

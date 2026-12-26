@@ -237,6 +237,50 @@ void testChessAndHighScores() {
          back.sleepPolarityMode == 2u);
   buf[10] ^= 0x55u;
   assert(!back.deserialize(buf.data(), buf.size()));
+
+  // v9.9 adversarial fault-recovery drill: single-byte flips, truncations, oversize, and out-of-bounds payloads.
+  std::vector<uint8_t> good;
+  hs.serialize(good);
+  const size_t flipOffsets[5] = {0u, 4u, 24u, 27u, games::HighScoreData::kTotalSize - 1u};
+  for (size_t off : flipOffsets) {
+    std::vector<uint8_t> bad = good;
+    bad[off] ^= 0x01u;
+    games::HighScoreData fresh;
+    assert(!fresh.deserialize(bad.data(), bad.size()));
+    assert(fresh.sleepMask == 0x03FFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu &&
+           fresh.themeId == 1u && fresh.sleepPolarityMode == 0u);
+  }
+  const size_t badSizes[4] = {0u, 4u, 28u, games::HighScoreData::kTotalSize - 1u};
+  for (size_t sz : badSizes) {
+    games::HighScoreData fresh;
+    assert(!fresh.deserialize(sz == 0u ? nullptr : good.data(), sz));
+    assert(fresh.sleepMask == 0x03FFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu);
+  }
+  std::vector<uint8_t> over = good;
+  over.push_back(0xAAu);
+  games::HighScoreData freshOver;
+  assert(!freshOver.deserialize(over.data(), over.size()));
+  assert(freshOver.sleepMask == 0x03FFu && freshOver.pinnedSleep == 0xFFu);
+
+  // Valid CRC with invalid pinnedSleep (>9 and != 0xFF), zero sleepMask, and invalid themeId (>2).
+  {
+    std::vector<uint8_t> adv = good;
+    adv[25] = 0x00u;
+    adv[26] = 10u;
+    adv[27] = static_cast<uint8_t>(adv[27] | (0x03u << 5));  // hi bits inverted => slots 9 & 10 disabled -> mask=0
+    games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
+                       games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
+    games::HighScoreData advBack;
+    assert(advBack.deserialize(adv.data(), adv.size()));
+    assert(advBack.sleepMask == 0x03FFu && advBack.pinnedSleep == 0xFFu);
+
+    adv[24] = 3u;
+    games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
+                       games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
+    games::HighScoreData badTheme;
+    assert(!badTheme.deserialize(adv.data(), adv.size()));
+    assert(badTheme.themeId == 1u && badTheme.sleepMask == 0x03FFu);
+  }
 }
 
 }  // namespace

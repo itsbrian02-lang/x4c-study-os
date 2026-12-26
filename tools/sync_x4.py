@@ -590,13 +590,15 @@ def run_self_test() -> int:
     assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES) is True
     assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES + 1) is False
 
-    # 3. Verify firmware patch still enforces the 32 KB guard (fail-closed)
+    # 3. Verify firmware patch still enforces the 32 KB guard, undo pill, and <10% battery write guards
     patch_path = Path("inkcards-x4c.patch")
     if patch_path.is_file():
         patch_text = patch_path.read_text(encoding="utf-8")
         assert "32768" in patch_text and "kHighlightsPath" in patch_text, "Missing 32 KB highlights guard in patch"
+        assert "HL UNDONE" in patch_text and "undoLastQuickHighlight" in patch_text, "Missing highlight undo guard"
+        assert patch_text.count("getBatteryPercentage() < 10u") >= 4, "Missing <10% low-battery SD write guards"
 
-    # 4. Atomic snapshot + rollback + deterministic schema check
+    # 4. Atomic snapshot + rollback + deterministic schema check + mock HTTP mid-sync failure drill
     with tempfile.TemporaryDirectory() as td:
         sync_dir = Path(td) / "sync"
         state_dir = sync_dir / "state"
@@ -621,16 +623,79 @@ def run_self_test() -> int:
         assert not (state_dir / "new_partial.rev.tmp").exists()
         assert not (sync_dir / "inbox_digest.json").exists()
 
-        # Verify deterministic digest schema
+        # Verify deterministic digest schema (including oversized >32 KB flag)
         hl_dig = write_text_digest(sync_dir / "highlights.md", sync_dir / "highlights_digest.json", "highlights")
         assert hl_dig["schema"] == "x4c.digest.v1" and hl_dig["within32kGuard"] is True
         assert hl_dig["guardLimitBytes"] == HIGHLIGHTS_GUARD_BYTES and hl_dig["uniqueCount"] == 1
+        oversized_md = sync_dir / "oversized_highlights.md"
+        oversized_md.write_text("- line\n" * 5000, encoding="utf-8", newline="\n")
+        over_dig = write_text_digest(oversized_md, sync_dir / "oversized_digest.json", "highlights")
+        assert over_dig["byteSize"] > HIGHLIGHTS_GUARD_BYTES and over_dig["within32kGuard"] is False
         in_dig = write_text_digest(sync_dir / "inbox_notes.txt", sync_dir / "inbox_digest.json", "inbox_notes")
         assert in_dig["schema"] == "x4c.digest.v1" and in_dig["count"] == 0
         st_dig = write_study_status(state_dir, sync_dir / "study_status.json")
         assert st_dig["schema"] == "x4c.study_status.v1" and "reading" in st_dig
 
-    print("SELF-TEST OK: lossless dedupe, 32 KB highlights guard, atomic rollback, and deterministic schemas verified")
+        # 5. Live mock HTTP --all --snapshot mid-sync failure drill (HTTP 500 on highlights.md)
+        import http.server
+        import subprocess
+        import threading
+
+        new_rev = b"INKR" + b"\x02\x00\x00\x00" + b"\x09" * 16
+
+        class FaultHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                p = qs.get("path", [""])[0]
+                if parsed.path == "/api/files" and p == "/inkcards/state":
+                    body = json.dumps([{"name": "deck1.rev", "size": len(new_rev), "isDirectory": False}]).encode()
+                elif parsed.path == "/api/files" and p == "/sync":
+                    body = json.dumps([{"name": "highlights.md", "size": 40, "isDirectory": False}]).encode()
+                elif parsed.path == "/download" and p == "/inkcards/state/deck1.rev":
+                    body = new_rev
+                elif parsed.path == "/download" and p == "/sync/highlights.md":
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), FaultHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            mock_cwd = Path(td) / "cli"
+            mock_state = mock_cwd / "sync" / "state"
+            mock_state.mkdir(parents=True, exist_ok=True)
+            (mock_state / "deck1.rev").write_bytes(orig_rev)
+            (mock_cwd / "sync" / "highlights.md").write_text("- Original\n", encoding="utf-8", newline="\n")
+            proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(port), "--all", "--snapshot"],
+                cwd=mock_cwd,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert proc.returncode != 0, f"Expected non-zero exit on mid-sync HTTP 500, got {proc.returncode}"
+            assert "SYNC FAILURE REPORT" in proc.stderr and "ROLLBACK" in proc.stderr, f"Missing rollback report: {proc.stderr}"
+            assert (mock_state / "deck1.rev").read_bytes() == orig_rev, "deck1.rev was not rolled back!"
+            assert (mock_cwd / "sync" / "highlights.md").read_text(encoding="utf-8") == "- Original\n"
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    print("SELF-TEST OK: dedupe, 32 KB guard, <10% batt guards, mock-HTTP rollback, and schemas verified")
     return 0
 
 
