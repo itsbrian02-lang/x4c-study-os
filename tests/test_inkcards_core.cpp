@@ -17,6 +17,7 @@
 #include "ReviewState.h"
 #include "Session.h"
 #include "Sm2.h"
+#include "StudyEngine.h"
 #include "TimeUtil.h"
 
 namespace {
@@ -541,6 +542,65 @@ void testSessionAndBackwardClock() {
   assert(inkcards::dayNumber(86400u * 10u, 0) == 10u);
 }
 
+void testStudyEngineAndExam() {
+  // Cloze deletion parsing
+  const auto c1 = inkcards::parseCloze("The capital of France is {{c1::Paris}}.");
+  assert(c1.hasCloze);
+  assert(c1.maskedPrompt == "The capital of France is [...].");
+  assert(c1.answerText == "Paris");
+
+  const auto c2 = inkcards::parseCloze("MV = {{c1::PY::price x output}}");
+  assert(c2.hasCloze);
+  assert(c2.maskedPrompt == "MV = [price x output]");
+  assert(c2.answerText == "PY");
+  assert(c2.clozeHint == "price x output");
+
+  const auto plain = inkcards::parseCloze("Plain prompt without cloze");
+  assert(!plain.hasCloze && plain.maskedPrompt == "Plain prompt without cloze");
+
+  // Readiness index bounds
+  inkcards::ReadinessInputs ri;
+  ri.totalCards = 20u;
+  ri.masteredCards = 10u;
+  ri.totalReps = 18u;
+  ri.totalLapses = 2u;
+  ri.streakDays = 7u;
+  const uint8_t score = inkcards::computeReadinessScore(ri);
+  assert(score >= 65u && score <= 100u);
+
+  inkcards::ReadinessInputs empty;
+  assert(inkcards::computeReadinessScore(empty) == 0u);
+
+  // Weak-card filter does not mutate store
+  inkcards::ReviewStore st;
+  inkcards::CardSchedule weak;
+  weak.lapses = 2u;
+  weak.lastGrade = inkcards::GRADE_AGAIN;
+  inkcards::CardSchedule strong;
+  strong.reps = 4u;
+  strong.lastGrade = inkcards::GRADE_EASY;
+  st.upsert(10u, weak);
+  st.upsert(20u, strong);
+  std::vector<uint32_t> ids = {10u, 20u, 30u};
+  std::vector<uint32_t> weakIdx;
+  inkcards::filterWeakCardIndices(ids, st, weakIdx);
+  assert(weakIdx.size() == 1u && weakIdx[0] == 0u);
+
+  // Timed exam session
+  inkcards::ExamSession ex;
+  ex.start(4u, 120u, 1000u);
+  ex.recordAnswer(0u, true);
+  ex.recordAnswer(1u, false);
+  ex.recordAnswer(2u, true);
+  ex.recordAnswer(3u, true);
+  ex.finish(1040u);
+  assert(ex.scorePercent() == 75u);
+  assert(ex.elapsedSeconds(1200u) == 40u);
+  assert(ex.remainingSeconds(1040u) == 80u);
+  assert(ex.avgSecPerQuestion(1040u) == 10u);
+  assert(ex.missedIndices().size() == 1u && ex.missedIndices()[0] == 1u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -553,6 +613,7 @@ int main(int argc, char** argv) {
   testSm2PropertyInvariants();
   testDeckReaderFuzz();
   testSessionAndBackwardClock();
+  testStudyEngineAndExam();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

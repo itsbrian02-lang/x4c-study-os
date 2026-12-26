@@ -6,7 +6,9 @@
 #include <iostream>
 #include <vector>
 
+#include "ChessPuzzleCore.h"
 #include "Game2048Core.h"
+#include "HighScoreStore.h"
 #include "MinesweeperCore.h"
 #include "SudokuCore.h"
 
@@ -154,12 +156,44 @@ void testMinesweeper() {
   assert(m.moveCount() == 3);
 }
 
+void testChessAndHighScores() {
+  games::ChessPuzzleCore cp;
+  cp.loadPuzzle(0u);
+  assert(cp.pieceAt(7u, 3u) == 'R');
+  assert(cp.selectOrMove() == 0u);  // pick Rd1
+  assert(cp.hasSelection());
+  cp.moveCursor(-7, 0);             // move cursor to d8
+  assert(cp.selectOrMove() == 2u);  // solved!
+  assert(cp.isSolved());
+
+  cp.nextPuzzle();
+  assert(cp.puzzleIndex() == 1u && !cp.isSolved());
+
+  games::HighScoreData hs;
+  hs.sudokuSolved = 5u;
+  hs.best2048 = 4096u;
+  hs.minesWon = 3u;
+  hs.chessSolved = 6u;
+  hs.maxInkStreak = 12u;
+  hs.themeId = 2u;
+  hs.sleepMask = 0x3Du;
+  hs.pinnedSleep = 0xFFu;
+  std::vector<uint8_t> buf;
+  hs.serialize(buf);
+  games::HighScoreData back;
+  assert(back.deserialize(buf.data(), buf.size()));
+  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x3Du);
+  buf[10] ^= 0x55u;
+  assert(!back.deserialize(buf.data(), buf.size()));
+}
+
 }  // namespace
 
 int main() {
   testSudoku();
   testGame2048();
   testMinesweeper();
+  testChessAndHighScores();
   std::cout << "ALL GAMES CORE HOST TESTS PASSED\n";
   return 0;
 }
