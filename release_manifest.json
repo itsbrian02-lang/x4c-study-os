@@ -1,15 +1,23 @@
 {
-  "version": "v9.5",
-  "generatedAt": "2026-12-26T15:36:15.374444+00:00",
-  "baseCommit": "63dd4de",
+  "version": "v9.6",
+  "generatedAt": "2026-12-26T15:50:36.395073+00:00",
+  "baseCommit": "d113a0c",
   "sleepSlots": 10,
+  "rollbackFirmware": {
+    "tag": "v9.5",
+    "commit": "d113a0c",
+    "runId": 51969184278,
+    "artifactName": "inkcards-x4c-firmware",
+    "artifactBytes": 3809419,
+    "runUrl": "https://github.com/itsbrian02-lang/x4c-study-os/actions/runs/51969184278"
+  },
   "patch": {
     "files": 46,
     "hunks": 70,
-    "safeCloseCalls": 45,
+    "safeCloseCalls": 48,
     "rawCloseCalls": 0,
-    "bytes": 318142,
-    "sha256": "11b9e92e90ca958b122d9b4b3275eb3777a047c75b70c354becfc4252b190fde"
+    "bytes": 320274,
+    "sha256": "61562dd03daed7c4925431a8bd1c48a634ef20eaeb980bd298fdf56dde69a60c"
   },
   "sdScreensaversDark": {
     "slot1.bin": {

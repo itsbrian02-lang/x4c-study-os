@@ -722,6 +722,50 @@ void testReadingStats() {
   assert(finLoaded.booksFinished == 2u);
 }
 
+void testSeededDeckShuffle(const char* triviaPath) {
+  const auto bytes = readFileBytes(triviaPath);
+  inkcards::MemoryReader reader(bytes);
+  inkcards::DeckReader deck;
+  assert(deck.open(reader));
+  const uint32_t total = deck.cardCount();
+  assert(total >= 10u);
+
+  inkcards::ReviewStore store;
+  auto collectOrder = [&](uint32_t seed) {
+    inkcards::SessionConfig cfg;
+    cfg.includeAll = true;
+    cfg.shuffleSeed = seed;
+    inkcards::Session s(deck, store, cfg);
+    assert(s.build(100u));
+    std::vector<uint32_t> out;
+    while (s.hasCurrent()) {
+      out.push_back(s.currentIndex());
+      s.grade(inkcards::GRADE_GOOD, 100u);
+    }
+    return out;
+  };
+
+  // Seed 0 = natural deck order (0, 1, 2, ..., total-1).
+  const auto nat = collectOrder(0u);
+  assert(nat.size() == total);
+  for (uint32_t i = 0u; i < total; ++i) assert(nat[i] == i);
+
+  // Seeded permutation covers every card exactly once (no drops, no duplicates).
+  const auto s1a = collectOrder(0xA5A55A5Au);
+  const auto s1b = collectOrder(0xA5A55A5Au);
+  const auto s2 = collectOrder(0x12345678u);
+  assert(s1a.size() == total && s1b.size() == total && s2.size() == total);
+  assert(s1a == s1b);  // Resume with same seed reproduces exact card sequence.
+  assert(s1a != nat);
+  assert(s1a != s2);
+  std::vector<uint8_t> seen(total, 0u);
+  for (uint32_t idx : s1a) {
+    assert(idx < total);
+    assert(seen[idx] == 0u);
+    seen[idx] = 1u;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -736,6 +780,7 @@ int main(int argc, char** argv) {
   testSessionAndBackwardClock();
   testStudyEngineAndExam();
   testReadingStats();
+  testSeededDeckShuffle(triviaPath);
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

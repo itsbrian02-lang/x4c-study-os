@@ -3170,247 +3170,6 @@ index 0000000..0000001
 +}
 +
 +}  // namespace inkcards
-diff --git a/lib/inkcards_core/Session.h b/lib/inkcards_core/Session.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/inkcards_core/Session.h
-@@ -0,0 +1,103 @@
-+// A study session: turns a deck plus its review state into an ordered queue of
-+// cards to review today (or flagged-only cram mode), and applies grades back.
-+#pragma once
-+
-+#include <cstddef>
-+#include <cstdint>
-+#include <vector>
-+
-+#include "DeckReader.h"
-+#include "InkCardsFormat.h"
-+#include "ReviewState.h"
-+
-+namespace inkcards {
-+
-+struct SessionConfig {
-+  uint16_t newCardsPerDay = 20;
-+  uint16_t maxReviews = 0;
-+  bool flaggedOnly = false;  // Cram mode: queue only flagged cards regardless of dueDay.
-+  bool includeAll = false;   // Study all cards in deck without due-date lockouts.
-+};
-+
-+struct SessionStats {
-+  uint32_t dueReviews = 0;
-+  uint32_t newCards = 0;
-+  uint32_t reviewedToday = 0;
-+  uint32_t remaining = 0;
-+  uint32_t streakDays = 0;
-+};
-+
-+class Session {
-+ public:
-+  Session(DeckReader& deck, ReviewStore& store, const SessionConfig& config)
-+      : deck_(deck), store_(store), config_(config) {}
-+
-+  bool build(uint32_t todayDay);
-+
-+  bool hasCurrent() const { return pos_ < queue_.size(); }
-+  uint32_t currentIndex() const { return queue_[pos_].deckIndex; }
-+  uint32_t currentCardId() const { return queue_[pos_].cardId; }
-+  bool currentIsNew() const { return queue_[pos_].isNew; }
-+  bool isFlaggedOnly() const { return config_.flaggedOnly; }
-+
-+  void grade(Grade g, uint32_t todayDay);
-+
-+  uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
-+
-+  struct Snapshot {
-+    size_t pos = 0;
-+    uint32_t reviewedToday = 0;
-+    ReviewStore store;
-+    std::vector<uint32_t> deckIndices;
-+    std::vector<uint32_t> cardIds;
-+    std::vector<uint8_t> isNewFlags;
-+  };
-+  Snapshot snapshot() const {
-+    Snapshot s;
-+    s.pos = pos_;
-+    s.reviewedToday = reviewedToday_;
-+    s.store = store_;
-+    s.deckIndices.reserve(queue_.size());
-+    s.cardIds.reserve(queue_.size());
-+    s.isNewFlags.reserve(queue_.size());
-+    for (const auto& it : queue_) {
-+      s.deckIndices.push_back(it.deckIndex);
-+      s.cardIds.push_back(it.cardId);
-+      s.isNewFlags.push_back(it.isNew ? 1u : 0u);
-+    }
-+    return s;
-+  }
-+  void restore(const Snapshot& s) {
-+    pos_ = s.pos;
-+    reviewedToday_ = s.reviewedToday;
-+    store_ = s.store;
-+    queue_.clear();
-+    queue_.reserve(s.cardIds.size());
-+    for (size_t i = 0; i < s.cardIds.size(); ++i) {
-+      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0u});
-+    }
-+  }
-+
-+  SessionStats stats() const;
-+
-+ private:
-+  struct QueueItem {
-+    uint32_t deckIndex;
-+    uint32_t cardId;
-+    bool isNew;
-+  };
-+
-+  DeckReader& deck_;
-+  ReviewStore& store_;
-+  SessionConfig config_;
-+
-+  std::vector<QueueItem> queue_;
-+  size_t pos_ = 0;
-+  uint32_t reviewedToday_ = 0;
-+  uint32_t dueReviews_ = 0;
-+  uint32_t newCards_ = 0;
-+
-+  void recordReviewDay(uint32_t todayDay);
-+};
-+
-+}  // namespace inkcards
-diff --git a/lib/inkcards_core/Session.cpp b/lib/inkcards_core/Session.cpp
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/lib/inkcards_core/Session.cpp
-@@ -0,0 +1,126 @@
-+#include "Session.h"
-+
-+#include <algorithm>
-+#include <cstddef>
-+
-+namespace inkcards {
-+
-+bool Session::build(uint32_t todayDay) {
-+  queue_.clear();
-+  pos_ = 0;
-+  reviewedToday_ = 0;
-+  dueReviews_ = 0;
-+  newCards_ = 0;
-+  if (!deck_.isOpen()) return false;
-+
-+  const uint32_t total = deck_.cardCount();
-+  if (config_.flaggedOnly) {
-+    // Cram mode: queue all flagged cards regardless of dueDay or new-card budget.
-+    for (uint32_t i = 0; i < total; ++i) {
-+      uint32_t cardId = 0;
-+      if (!deck_.readCardId(i, cardId)) continue;
-+      if (store_.isFlagged(cardId)) {
-+        queue_.push_back(QueueItem{i, cardId, false});
-+        ++dueReviews_;
-+      }
-+    }
-+    return true;
-+  }
-+
-+  if (config_.includeAll) {
-+    // Queue every card in the deck without due-date or daily-new lockouts.
-+    for (uint32_t i = 0; i < total; ++i) {
-+      uint32_t cardId = 0;
-+      if (!deck_.readCardId(i, cardId)) continue;
-+      const bool isNew = (store_.find(cardId) == nullptr);
-+      queue_.push_back(QueueItem{i, cardId, isNew});
-+      if (isNew) ++newCards_;
-+      else ++dueReviews_;
-+    }
-+    return true;
-+  }
-+
-+  const bool keepIntroduced = (store_.lastReviewDay != 0u && todayDay <= store_.lastReviewDay);
-+  const uint16_t introducedToday = keepIntroduced ? store_.newIntroduced : 0u;
-+  uint16_t newBudget = 0;
-+  if (config_.newCardsPerDay > introducedToday) {
-+    newBudget = static_cast<uint16_t>(config_.newCardsPerDay - introducedToday);
-+  }
-+
-+  std::vector<QueueItem> newItems;
-+  for (uint32_t i = 0; i < total; ++i) {
-+    uint32_t cardId = 0;
-+    if (!deck_.readCardId(i, cardId)) continue;
-+
-+    const CardSchedule* sched = store_.find(cardId);
-+    if (sched != nullptr) {
-+      if (isDue(*sched, todayDay)) {
-+        if (config_.maxReviews == 0u || dueReviews_ < config_.maxReviews) {
-+          queue_.push_back(QueueItem{i, cardId, false});
-+          ++dueReviews_;
-+        }
-+      }
-+    } else if (newCards_ < newBudget) {
-+      newItems.push_back(QueueItem{i, cardId, true});
-+      ++newCards_;
-+    }
-+  }
-+
-+  for (const auto& it : newItems) queue_.push_back(it);
-+  return true;
-+}
-+
-+void Session::recordReviewDay(uint32_t todayDay) {
-+  if (store_.lastReviewDay == 0u) {
-+    store_.streakDays = 1;
-+    store_.lastReviewDay = todayDay;
-+    store_.newIntroduced = 0;
-+    return;
-+  }
-+  if (todayDay <= store_.lastReviewDay) return;
-+
-+  if (store_.lastReviewDay + 1u == todayDay) {
-+    store_.streakDays += 1u;
-+  } else {
-+    store_.streakDays = 1u;
-+  }
-+  store_.lastReviewDay = todayDay;
-+  store_.newIntroduced = 0;
-+}
-+
-+void Session::grade(Grade g, uint32_t todayDay) {
-+  if (!hasCurrent()) return;
-+
-+  recordReviewDay(todayDay);
-+
-+  const QueueItem item = queue_[pos_];
-+  const CardSchedule* prev = store_.find(item.cardId);
-+  const CardSchedule base = prev != nullptr ? *prev : CardSchedule{};
-+  const CardSchedule updated = sm2Apply(base, g, todayDay);
-+  store_.upsert(item.cardId, updated);
-+
-+  if (item.isNew && store_.newIntroduced < 0xFFFFu) {
-+    store_.newIntroduced = static_cast<uint16_t>(store_.newIntroduced + 1u);
-+  }
-+
-+  if (g == GRADE_AGAIN) {
-+    const size_t insertPos = std::min(pos_ + 3u, queue_.size());
-+    queue_.insert(queue_.begin() + static_cast<std::ptrdiff_t>(insertPos),
-+                  QueueItem{item.deckIndex, item.cardId, false});
-+  }
-+
-+  ++reviewedToday_;
-+  ++pos_;
-+}
-+
-+SessionStats Session::stats() const {
-+  SessionStats s;
-+  s.dueReviews = dueReviews_;
-+  s.newCards = newCards_;
-+  s.reviewedToday = reviewedToday_;
-+  s.remaining = (pos_ < queue_.size()) ? static_cast<uint32_t>(queue_.size() - pos_) : 0u;
-+  s.streakDays = store_.streakDays;
-+  return s;
-+}
-+
-+}  // namespace inkcards
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
 index 6f93a33..1fbde67
 --- a/src/activities/reader/EpubReaderActivity.cpp
@@ -4832,1397 +4591,6 @@ index 0000000..0000001
 +  void loop() override;
 +  void render(RenderLock&&) override;
 +};
-diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1385 @@
-+#include "InkCardsActivity.h"
-+
-+#include <Fnv.h>
-+#include <HalClock.h>
-+#include <Arduino.h>
-+#include <HalStorage.h>
-+#include <Logging.h>
-+#include <TimeUtil.h>
-+#include <esp_random.h>
-+
-+#include <algorithm>
-+#include <cctype>
-+#include <cstdlib>
-+#include <ctime>
-+
-+#include <HalDisplay.h>
-+#include <HighScoreStore.h>
-+#include "activities/X4cTheme.h"
-+#include "activities/boot_sleep/SleepActivity.h"
-+#include "components/UITheme.h"
-+#include "fontIds.h"
-+
-+namespace {
-+constexpr char kRoot[] = "/inkcards";
-+constexpr char kDecks[] = "/inkcards/decks";
-+constexpr char kState[] = "/inkcards/state";
-+constexpr char kConfigPath[] = "/inkcards/config.ini";
-+constexpr size_t kQuizLength = 20;
-+constexpr int kMargin = 24;
-+constexpr int kFooterPad = 12;
-+
-+// Reset HalFile without ever calling HalFile::close() (avoids impl==nullptr assert
-+// and double-close): ~Impl() takes StorageLock, closes FsFile, and nulls impl.
-+void safeClose(HalFile& f) { f = HalFile{}; }
-+
-+// 0 means the clock is not set. Converts local civil date to whole days using
-+// inkcards::dayNumber() so timezone/DST quirks in mktime() never skew due dates.
-+uint32_t rtcToday() {
-+  struct tm local = {};
-+  if (!halClock.localTime(local) || local.tm_year < 120) return 0;
-+  int64_t y = local.tm_year + 1900;
-+  const unsigned m = static_cast<unsigned>(local.tm_mon + 1);
-+  const unsigned d = static_cast<unsigned>(local.tm_mday);
-+  y -= (m <= 2);
-+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
-+  const unsigned yoe = static_cast<unsigned>(y - era * 400);
-+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-+  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
-+  if (days <= 0) return 0;
-+  return inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0);
-+}
-+
-+std::string filenameStem(const std::string& filename) {
-+  if (filename.size() > 5 && filename.compare(filename.size() - 5, 5, ".deck") == 0) {
-+    return filename.substr(0, filename.size() - 5);
-+  }
-+  return filename;
-+}
-+
-+std::string statePath(const std::string& filename) {
-+  return std::string(kState) + "/" + inkcards::deckIdHex(filename) + ".rev";
-+}
-+
-+std::string backupPath(const std::string& filename) { return statePath(filename) + ".bak"; }
-+
-+std::string trimAscii(const std::string& s) {
-+  size_t a = 0;
-+  while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-+  size_t b = s.size();
-+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
-+  return s.substr(a, b - a);
-+}
-+
-+std::string lowerAscii(std::string s) {
-+  for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-+  return s;
-+}
-+
-+bool hasSingleHint(const std::string& hint) {
-+  return !trimAscii(hint).empty() && hint.find('|') == std::string::npos;
-+}
-+
-+const char* flipDirectionLabel(int dir) {
-+  switch (dir) {
-+    case 1: return "Back->Front";
-+    case 2: return "Random";
-+    default: return "Front->Back";
-+  }
-+}
-+
-+const char* rankBadge(uint32_t totalReviews) {
-+  if (totalReviews >= 400u) return "GRANDMASTER";
-+  if (totalReviews >= 150u) return "SAGE";
-+  if (totalReviews >= 50u) return "ALCHEMIST";
-+  if (totalReviews >= 10u) return "SCHOLAR";
-+  return "FRESHMAN";
-+}
-+
-+uint16_t nextValue(uint16_t cur, const uint16_t* vals, size_t n) {
-+  for (size_t i = 0; i < n; ++i) {
-+    if (vals[i] == cur) return vals[(i + 1) % n];
-+  }
-+  return vals[0];
-+}
-+
-+class FileWriter final : public inkcards::ByteWriter {
-+ public:
-+  HalFile file;
-+  bool ok = true;
-+  size_t write(const void* src, size_t n) override {
-+    if (!file) {
-+      ok = false;
-+      return 0u;
-+    }
-+    const size_t done = file.write(src, n);
-+    ok = ok && done == n;
-+    return done;
-+  }
-+};
-+
-+void shuffle(std::vector<uint32_t>& v) {
-+  for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[esp_random() % i]);
-+}
-+
-+// Optional hand-written wrong answers: a hint field of the form "a|b|c".
-+// Trims whitespace, deduplicates case-insensitively, and excludes the answer.
-+std::vector<std::string> splitHint(const std::string& hint, const std::string& correctAnswer) {
-+  std::vector<std::string> out;
-+  std::vector<std::string> seen;
-+  seen.push_back(lowerAscii(trimAscii(correctAnswer)));
-+  size_t start = 0;
-+  while (start <= hint.size()) {
-+    const size_t end = std::min(hint.find('|', start), hint.size());
-+    const std::string item = trimAscii(hint.substr(start, end - start));
-+    const std::string key = lowerAscii(item);
-+    if (!item.empty() && std::find(seen.begin(), seen.end(), key) == seen.end()) {
-+      seen.push_back(key);
-+      out.push_back(item);
-+    }
-+    if (end == hint.size()) break;
-+    start = end + 1;
-+  }
-+  return out;
-+}
-+}  // namespace
-+
-+uint32_t InkCardsActivity::effectiveDay() const {
-+  if (dayOverride != 0) return dayOverride;
-+  const uint32_t r = rtcToday();
-+  if (r != 0) return r;
-+  return config.clocklessDay > 0 ? config.clocklessDay : 1u;
-+}
-+
-+void InkCardsActivity::loadConfig() {
-+  config = Config{};
-+  if (!Storage.exists(kConfigPath)) {
-+    LOG_INF("INK", "loadConfig: missing");
-+    return;
-+  }
-+  HalFile f;
-+  if (!Storage.openFileForRead("INK", kConfigPath, f) || !f) {
-+    LOG_INF("INK", "loadConfig: open failed");
-+    safeClose(f);
-+    return;
-+  }
-+  const uint32_t sz = f.size();
-+  LOG_INF("INK", "loadConfig: reading %u bytes", static_cast<unsigned>(sz));
-+  std::string text;
-+  if (sz > 0 && sz <= 2048) {
-+    text.resize(sz);
-+    const int got = f.read(&text[0], sz);
-+    if (got > 0) text.resize(static_cast<size_t>(got));
-+    else text.clear();
-+  }
-+  safeClose(f);
-+  LOG_INF("INK", "loadConfig: closed");
-+
-+  size_t start = 0;
-+  while (start < text.size()) {
-+    size_t end = text.find('\n', start);
-+    if (end == std::string::npos) end = text.size();
-+    const std::string line = trimAscii(text.substr(start, end - start));
-+    start = end + 1;
-+    if (line.empty() || line[0] == '#') continue;
-+    const size_t eq = line.find('=');
-+    if (eq == std::string::npos) continue;
-+    const std::string k = trimAscii(line.substr(0, eq));
-+    const std::string v = trimAscii(line.substr(eq + 1));
-+    const long n = std::strtol(v.c_str(), nullptr, 10);
-+    if (k == "dailyNewCap" && n >= 1 && n <= 200) config.dailyNewCap = static_cast<uint16_t>(n);
-+    else if (k == "fullRefreshEvery" && n >= 1 && n <= 100) config.fullRefreshEvery = static_cast<uint16_t>(n);
-+    else if (k == "flipDirection" && n >= 0 && n <= 2) config.flipDirection = static_cast<int>(n);
-+    else if (k == "clocklessDay" && n >= 1) config.clocklessDay = static_cast<uint32_t>(n);
-+  }
-+}
-+
-+bool InkCardsActivity::saveConfig() {
-+  std::string out;
-+  out += "dailyNewCap=" + std::to_string(config.dailyNewCap) + "\n";
-+  out += "fullRefreshEvery=" + std::to_string(config.fullRefreshEvery) + "\n";
-+  out += "flipDirection=" + std::to_string(config.flipDirection) + "\n";
-+  out += "clocklessDay=" + std::to_string(config.clocklessDay) + "\n";
-+
-+  const std::string temp = std::string(kConfigPath) + ".tmp";
-+  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
-+    safeClose(writer.file);
-+    return false;
-+  }
-+  const bool ok = writer.write(out.data(), out.size()) == out.size() && writer.ok;
-+  safeClose(writer.file);
-+  if (!ok) {
-+    Storage.remove(temp.c_str());
-+    return false;
-+  }
-+  if (!Storage.replaceFile(temp.c_str(), kConfigPath)) {
-+    Storage.remove(temp.c_str());
-+    return false;
-+  }
-+  return true;
-+}
-+
-+namespace {
-+bool s_openReadingStatsNext = false;
-+int s_lastDeckSel = 0;
-+}
-+
-+void InkCardsActivity::openReadingStatsNext() { s_openReadingStatsNext = true; }
-+
-+void InkCardsActivity::onEnter() {
-+  LOG_INF("INK", "onEnter start build=%s %s", __DATE__, __TIME__);
-+  Activity::onEnter();
-+  flipsSinceFullRefresh = 0;
-+  dayOverride = 0;
-+  hasUndo = false;
-+  // Load persisted UI theme (defaults to Night Ink = 1).
-+  uiThemeId = 1u;
-+  {
-+    HalFile tf;
-+    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("INK", "/games/highscores.sav", tf) && tf) {
-+      const size_t sz = tf.size();
-+      if (sz == games::HighScoreData::kTotalSize) {
-+        std::vector<uint8_t> buf(sz);
-+        if (tf.read(buf.data(), sz) == static_cast<int>(sz)) {
-+          games::HighScoreData hs;
-+          if (hs.deserialize(buf.data(), buf.size())) {
-+            uiThemeId = hs.themeId;
-+            deckShuffle = hs.deckShuffle;
-+            refreshCadenceIdx = hs.refreshCadenceIdx;
-+          }
-+        }
-+      }
-+    }
-+    safeClose(tf);
-+  }
-+  LOG_INF("INK", "onEnter mkdir");
-+  Storage.mkdir(kRoot);
-+  Storage.mkdir(kDecks);
-+  Storage.mkdir(kState);
-+  LOG_INF("INK", "onEnter loadConfig");
-+  loadConfig();
-+  LOG_INF("INK", "onEnter scanDecks");
-+  scanDecks();
-+  LOG_INF("INK", "onEnter show count=%u", static_cast<unsigned>(decks.size()));
-+  if (s_openReadingStatsNext) {
-+    s_openReadingStatsNext = false;
-+    statsShowReading = true;
-+    computeGlobalStats();
-+    show(Screen::Stats);
-+  } else {
-+    show(Screen::Decks);
-+  }
-+  LOG_INF("INK", "onEnter done");
-+}
-+
-+void InkCardsActivity::onExit() {
-+  LOG_INF("INK", "onExit start");
-+  hasUndo = false;
-+  session.reset();
-+  deck.reset();
-+  safeClose(source.file);
-+  LOG_INF("INK", "onExit done");
-+  Activity::onExit();
-+}
-+
-+void InkCardsActivity::scanDecks() {
-+  decks.clear();
-+  const uint32_t day = effectiveDay();
-+  auto scanDir = [&](const char* dirPath) {
-+    LOG_INF("INK", "scanDir open %s", dirPath);
-+    HalFile dir = Storage.open(dirPath);
-+    if (!dir || !dir.isDirectory()) {
-+      LOG_INF("INK", "scanDir skip %s open=%d", dirPath, dir ? 1 : 0);
-+      safeClose(dir);
-+      return;
-+    }
-+    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-+      char buf[256] = {};
-+      entry.getName(buf, sizeof(buf));
-+      const std::string name = buf;
-+      const bool isDir = entry.isDirectory();
-+      safeClose(entry);
-+      LOG_INF("INK", "scanDir entry %s isDir=%d", name.c_str(), isDir ? 1 : 0);
-+      if (isDir || name.size() <= 5 || name[0] == '.' || name.compare(name.size() - 5, 5, ".deck") != 0) continue;
-+      const bool duplicate = std::any_of(decks.begin(), decks.end(),
-+                                         [&](const DeckEntry& existing) { return existing.filename == name; });
-+      if (duplicate) continue;
-+
-+      DeckEntry info;
-+      info.filename = name;
-+      info.path = std::string(dirPath) + "/" + name;
-+      info.title = filenameStem(name);
-+
-+      FileReader dr;
-+      LOG_INF("INK", "scanDir read %s", info.path.c_str());
-+      if (Storage.openFileForRead("INK", info.path, dr.file) && dr.file) {
-+        inkcards::DeckReader reader(dr);
-+        if (reader.open()) {
-+          if (!reader.header().name.empty()) info.title = reader.header().name;
-+          info.cardCount = reader.cardCount();
-+          if (info.cardCount > 0) {
-+            inkcards::ReviewStore st;
-+            const std::string rev = statePath(name);
-+            FileReader rr;
-+            if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
-+              if (!st.load(rr)) st.reset();
-+            }
-+            safeClose(rr.file);
-+            uint32_t due = 0;
-+            uint32_t unseen = 0;
-+            for (uint32_t i = 0; i < info.cardCount; ++i) {
-+              uint32_t cid = 0;
-+              if (!reader.readCardId(i, cid)) continue;
-+              const auto* sched = st.find(cid);
-+              if (!sched) {
-+                ++unseen;
-+              } else if (inkcards::isDue(*sched, day)) {
-+                ++due;
-+              }
-+            }
-+            const uint16_t introduced = (st.lastReviewDay != 0 && day <= st.lastReviewDay) ? st.newIntroduced : 0;
-+            const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
-+            info.dueCount = due + std::min(unseen, budget);
-+            info.lastReviewDay = st.lastReviewDay;
-+          }
-+        }
-+      }
-+      safeClose(dr.file);
-+      LOG_INF("INK", "scanDir deck %s cards=%u", info.filename.c_str(), static_cast<unsigned>(info.cardCount));
-+      decks.push_back(std::move(info));
-+    }
-+    safeClose(dir);
-+    LOG_INF("INK", "scanDir done %s", dirPath);
-+  };
-+  scanDir(kDecks);
-+  scanDir(kRoot);
-+  sortDecks();
-+}
-+
-+void InkCardsActivity::sortDecks() {
-+  std::sort(decks.begin(), decks.end(), [this](const DeckEntry& a, const DeckEntry& b) {
-+    if (deckSortMode == 1u && a.lastReviewDay != b.lastReviewDay) return a.lastReviewDay > b.lastReviewDay;
-+    return a.filename < b.filename;
-+  });
-+  if (s_lastDeckSel >= 0 && s_lastDeckSel < static_cast<int>(decks.size())) deckSel = s_lastDeckSel;
-+  else if (deckSel >= static_cast<int>(decks.size())) deckSel = 0;
-+}
-+
-+// Physical position (0 = leftmost) of the bottom button released this frame, or -1.
-+// Uses MappedInputManager::mapLabels so hints and presses stay aligned across
-+// Portrait and Landscape orientations.
-+int InkCardsActivity::releasedSlot() const {
-+  static constexpr MappedInputManager::Button kButtons[4] = {
-+      MappedInputManager::Button::Back,
-+      MappedInputManager::Button::Confirm,
-+      MappedInputManager::Button::Left,
-+      MappedInputManager::Button::Right,
-+  };
-+  const auto m = mappedInput.mapLabels("0", "1", "2", "3");
-+  const char* at[4] = {m.btn1, m.btn2, m.btn3, m.btn4};
-+  for (int i = 0; i < 4; ++i) {
-+    if (!at[i] || at[i][0] < '0' || at[i][0] > '3' || at[i][1] != '\0') continue;
-+    const int idx = at[i][0] - '0';
-+    if (mappedInput.wasReleased(kButtons[idx])) return i;
-+  }
-+  return -1;
-+}
-+
-+void InkCardsActivity::show(Screen s) {
-+  screen = s;
-+  requestUpdate();
-+}
-+
-+void InkCardsActivity::fail(const char* text) {
-+  message = text;
-+  show(Screen::Message);
-+}
-+
-+void InkCardsActivity::openDeck() {
-+  RenderLock lock(*this);
-+  hasUndo = false;
-+  session.reset();
-+  deck.reset();
-+  safeClose(source.file);
-+  deckKey = decks[deckSel].filename;
-+  deckTitle = decks[deckSel].title;
-+  const std::string path = decks[deckSel].path;
-+  LOG_INF("INK", "openDeck %s", path.c_str());
-+  if (!Storage.openFileForRead("INK", path, source.file) || !source.file) {
-+    safeClose(source.file);
-+    return fail("Cannot open deck");
-+  }
-+  deck = std::make_unique<inkcards::DeckReader>(source);
-+  if (!deck->open() || deck->cardCount() == 0) {
-+    deck.reset();
-+    safeClose(source.file);
-+    return fail("Deck is empty or damaged");
-+  }
-+  if (!deck->header().name.empty()) deckTitle = deck->header().name;
-+
-+  store.reset();
-+  statusNotice.clear();
-+  const std::string state = statePath(deckKey);
-+  const std::string bak = backupPath(deckKey);
-+  FileReader primary;
-+  FileReader backup;
-+  const bool hasPrimary =
-+      Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, primary.file) && primary.file;
-+  const bool hasBackup =
-+      Storage.exists(bak.c_str()) && Storage.openFileForRead("INK", bak, backup.file) && backup.file;
-+  if (hasPrimary || hasBackup) {
-+    bool usedBackup = false;
-+    if (hasPrimary) {
-+      inkcards::ReviewStore::loadWithBackup(primary, hasBackup ? &backup : nullptr, store, usedBackup);
-+    } else if (hasBackup && store.load(backup)) {
-+      usedBackup = true;
-+    }
-+    if (usedBackup) statusNotice = "Recovered backup";
-+  }
-+  safeClose(primary.file);
-+  safeClose(backup.file);
-+  refreshModeStats();
-+  show(Screen::Modes);
-+}
-+
-+void InkCardsActivity::computeGlobalStats() {
-+  globalStats = GlobalStats{};
-+  globalStats.totalDecks = static_cast<uint32_t>(decks.size());
-+  readingStats.reset();
-+  {
-+    const std::string rsPath = std::string(kState) + "/reading_stats.rev";
-+    const std::string rsBak = rsPath + ".bak";
-+    FileReader rpr, rbk;
-+    const bool hasRp = Storage.exists(rsPath.c_str()) && Storage.openFileForRead("INK", rsPath, rpr.file) && rpr.file;
-+    const bool hasRb = Storage.exists(rsBak.c_str()) && Storage.openFileForRead("INK", rsBak, rbk.file) && rbk.file;
-+    if (hasRp || hasRb) {
-+      bool usedBk = false;
-+      if (hasRp) (void)inkcards::ReadingStats::loadWithBackup(rpr, hasRb ? &rbk : nullptr, readingStats, usedBk);
-+      else if (hasRb) (void)readingStats.load(rbk);
-+    }
-+    safeClose(rpr.file);
-+    safeClose(rbk.file);
-+  }
-+  const uint32_t day = effectiveDay();
-+  for (const auto& d : decks) {
-+    globalStats.totalCards += d.cardCount;
-+    FileReader dr;
-+    if (!Storage.openFileForRead("INK", d.path, dr.file) || !dr.file) {
-+      safeClose(dr.file);
-+      continue;
-+    }
-+    inkcards::DeckReader reader(dr);
-+    if (reader.open() && reader.cardCount() > 0u) {
-+      inkcards::ReviewStore st;
-+      const std::string rev = statePath(d.filename);
-+      FileReader rr;
-+      if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
-+        if (!st.load(rr)) st.reset();
-+      }
-+      safeClose(rr.file);
-+      if (st.streakDays > globalStats.maxStreak) globalStats.maxStreak = st.streakDays;
-+      // Map active streak window onto the 7-day bar chart (index 6 = today).
-+      if (st.lastReviewDay != 0u && day >= st.lastReviewDay) {
-+        const uint32_t age = day - st.lastReviewDay;
-+        const uint32_t activeDays = st.streakDays > 0u ? st.streakDays : 1u;
-+        for (uint32_t s = 0u; s < activeDays && s < 7u; ++s) {
-+          const uint32_t offset = age + s;
-+          if (offset < 7u) {
-+            const uint32_t weight = (offset == age && st.newIntroduced > 0u) ? st.newIntroduced : 1u;
-+            globalStats.last7Days[6u - offset] += weight;
-+          }
-+        }
-+      }
-+      for (const auto& rec : st.records()) {
-+        globalStats.totalReps += rec.sched.reps;
-+        globalStats.totalLapses += rec.sched.lapses;
-+        if (rec.sched.reps > 0u) {
-+          if (rec.sched.easinessMilli < 2200u) ++globalStats.hardCount;
-+          else if (rec.sched.easinessMilli > 2700u) ++globalStats.easyCount;
-+          else ++globalStats.goodCount;
-+        }
-+      }
-+      for (uint32_t i = 0u; i < reader.cardCount(); ++i) {
-+        uint32_t cid = 0u;
-+        if (!reader.readCardId(i, cid)) continue;
-+        const auto* sched = st.find(cid);
-+        if (!sched) {
-+          ++globalStats.newCards;
-+        } else if (inkcards::isDue(*sched, day)) {
-+          ++globalStats.dueToday;
-+        } else if (sched->reps >= 2u && sched->intervalDays >= 7u) {
-+          ++globalStats.mastered;
-+        } else {
-+          ++globalStats.learning;
-+        }
-+      }
-+    }
-+    safeClose(dr.file);
-+  }
-+}
-+
-+void InkCardsActivity::drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total) {
-+  renderer.drawRect(x, y, w, h, 1, true);
-+  if (total == 0u || value == 0u) return;
-+  const uint32_t clamped = value > total ? total : value;
-+  const int inner = w - 4;
-+  if (inner <= 0) return;
-+  const int fillW = static_cast<int>((static_cast<uint64_t>(inner) * clamped) / total);
-+  if (fillW > 0) renderer.fillRect(x + 2, y + 2, fillW, h - 4, true);
-+}
-+
-+void InkCardsActivity::refreshModeStats() {
-+  modeDueCount = 0;
-+  modeNewCount = 0;
-+  modeFlaggedCount = store.flaggedCount();
-+  if (!deck || !deck->isOpen()) return;
-+  const uint32_t day = effectiveDay();
-+  uint32_t unseen = 0;
-+  for (uint32_t i = 0; i < deck->cardCount(); ++i) {
-+    uint32_t cid = 0;
-+    if (!deck->readCardId(i, cid)) continue;
-+    const auto* sched = store.find(cid);
-+    if (!sched) {
-+      ++unseen;
-+    } else if (inkcards::isDue(*sched, day)) {
-+      ++modeDueCount;
-+    }
-+  }
-+  const uint16_t introduced = (store.lastReviewDay != 0 && day <= store.lastReviewDay) ? store.newIntroduced : 0;
-+  const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
-+  modeNewCount = std::min(unseen, budget);
-+  uint32_t mastered = 0u, reps = 0u, lapses = 0u;
-+  for (const auto& rec : store.records()) {
-+    reps += rec.sched.reps;
-+    lapses += rec.sched.lapses;
-+    if (rec.sched.reps >= 2u && rec.sched.intervalDays >= 7u) ++mastered;
-+  }
-+  inkcards::ReadinessInputs ri{deck->cardCount(), mastered, reps, lapses, store.streakDays};
-+  modeReadiness = inkcards::computeReadinessScore(ri);
-+}
-+
-+bool InkCardsActivity::saveState() {
-+  const std::string path = statePath(deckKey);
-+  const std::string bak = backupPath(deckKey);
-+  const std::string temp = path + ".tmp";
-+  FileWriter writer;
-+  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
-+    safeClose(writer.file);
-+    return false;
-+  }
-+  const bool ok = store.save(writer) && writer.ok;
-+  safeClose(writer.file);
-+  if (!ok) {
-+    Storage.remove(temp.c_str());
-+    return false;
-+  }
-+  // Verify written size + CRC32 before rotating the previous good save to .bak.
-+  FileReader verify;
-+  const bool verified = Storage.openFileForRead("INK", temp, verify.file) && verify.file &&
-+                        verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
-+                        inkcards::ReviewStore::verifyCrc(verify);
-+  safeClose(verify.file);
-+  if (!verified) {
-+    Storage.remove(temp.c_str());
-+    return false;
-+  }
-+  if (Storage.exists(path.c_str())) {
-+    Storage.replaceFile(path.c_str(), bak.c_str());
-+  }
-+  if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
-+    Storage.remove(temp.c_str());
-+    return false;
-+  }
-+  return true;
-+}
-+
-+void InkCardsActivity::startStudy(bool flaggedOnly, bool weakOnly) {
-+  hasUndo = false;
-+  weakFilterMode = weakOnly;
-+  sessionReviewed = 0u;
-+  sessionGoodCount = 0u;
-+  mode = Mode::Study;
-+  inkcards::SessionConfig cfg;
-+  cfg.newCardsPerDay = config.dailyNewCap;
-+  cfg.flaggedOnly = flaggedOnly;
-+  cfg.includeAll = !flaggedOnly;
-+  session = std::make_unique<inkcards::Session>(*deck, store, cfg);
-+  if (!session->build(effectiveDay())) return fail("Could not start session");
-+  if (flaggedOnly && !session->hasCurrent()) return fail("No flagged cards yet. Use Side Next while studying.");
-+  loadStudyCard();
-+}
-+
-+void InkCardsActivity::startExam() {
-+  if (!deck || deck->cardCount() == 0u) return fail("Open a deck first");
-+  std::vector<uint32_t> cards;
-+  for (uint32_t i = 0u; i < deck->cardCount(); ++i) cards.push_back(i);
-+  shuffle(cards);
-+  if (cards.size() > 15u) cards.resize(15u);
-+  queue = std::move(cards);
-+  missed.clear();
-+  pos = 0u;
-+  score = 0;
-+  mode = Mode::Exam;
-+  examStartMs = millis();
-+  examLastDrawnMin = 9999u;
-+  exam.start(static_cast<uint32_t>(queue.size()), static_cast<uint32_t>(queue.size()) * 30u, examStartMs / 1000u);
-+  loadQuestion();
-+}
-+
-+void InkCardsActivity::loadStudyCard() {
-+  if (!session->hasCurrent()) {
-+    refreshModeStats();
-+    if (sessionReviewed > 0u) return show(Screen::SessionSummary);
-+    return fail("Nothing more due. Use Side Next -> New Day to study ahead.");
-+  }
-+  if (!deck->readCard(session->currentIndex(), card)) return fail("Card read error");
-+  cloze = inkcards::parseCloze(card.front);
-+  hintShown = false;
-+  if (config.flipDirection == 1) {
-+    cardReversed = true;
-+  } else if (config.flipDirection == 2) {
-+    cardReversed = (esp_random() & 1u) != 0;
-+  } else {
-+    cardReversed = false;
-+  }
-+  show(Screen::Front);
-+}
-+
-+void InkCardsActivity::startQuiz(Mode m, std::vector<uint32_t> cards) {
-+  mode = m;
-+  if (cards.empty()) {
-+    for (uint32_t i = 0; i < deck->cardCount(); ++i) cards.push_back(i);
-+    shuffle(cards);
-+    if (cards.size() > kQuizLength) cards.resize(kQuizLength);
-+  }
-+  queue = std::move(cards);
-+  missed.clear();
-+  pos = 0;
-+  score = 0;
-+  loadQuestion();
-+}
-+
-+void InkCardsActivity::loadQuestion() {
-+  if (pos >= queue.size()) {
-+    if (mode == Mode::Exam) {
-+      exam.finish(millis() / 1000u);
-+      return show(Screen::ExamSummary);
-+    }
-+    return show(Screen::Results);
-+  }
-+  if (!deck->readCard(queue[pos], card)) return fail("Card read error");
-+
-+  std::vector<std::string> wrong = splitHint(card.hint, card.back);
-+  // A single hint without '|' is an ordinary hint, not a wrong answer.
-+  if (card.hint.find('|') == std::string::npos) wrong.clear();
-+  const size_t need = mode == Mode::Choice ? 3 : 1;
-+  inkcards::DeckCard other;
-+  auto consider = [&](uint32_t i) {
-+    if (wrong.size() >= need || !deck->readCard(i, other)) return;
-+    const std::string cand = trimAscii(other.back);
-+    const std::string candKey = lowerAscii(cand);
-+    if (cand.empty() || candKey == lowerAscii(trimAscii(card.back))) return;
-+    for (const auto& w : wrong) {
-+      if (lowerAscii(w) == candKey) return;
-+    }
-+    wrong.push_back(cand);
-+  };
-+  const uint32_t count = deck->cardCount();
-+  for (int tries = 0; tries < 24 && wrong.size() < need; ++tries) consider(esp_random() % count);
-+  for (uint32_t i = 0; i < count && wrong.size() < need; ++i) consider(i);
-+  if (wrong.size() < need) return fail("This quiz needs more distinct answers in the deck");
-+
-+  if (mode == Mode::Choice || mode == Mode::Exam) {
-+    correct = esp_random() % 4;
-+    for (int i = 0, w = 0; i < 4; ++i) options[i] = i == correct ? card.back : wrong[w++];
-+  } else {
-+    correct = esp_random() % 2;  // 0 = shown answer is true, 1 = false
-+    options[0] = correct == 0 ? card.back : wrong[0];
-+  }
-+  show(mode == Mode::Exam ? Screen::Exam : Screen::Question);
-+}
-+
-+void InkCardsActivity::advanceDay() {
-+  const uint32_t r = rtcToday();
-+  if (r == 0) {
-+    config.clocklessDay = std::max(config.clocklessDay, store.lastReviewDay) + 1;
-+    saveConfig();
-+    dayOverride = 0;
-+  } else {
-+    const uint32_t base = std::max(effectiveDay(), store.lastReviewDay);
-+    dayOverride = base + 1;
-+  }
-+  hasUndo = false;
-+  refreshModeStats();
-+  fail("Advanced to next study day");
-+}
-+
-+void InkCardsActivity::resetDeckProgress() {
-+  const std::string rev = statePath(deckKey);
-+  const std::string bak = backupPath(deckKey);
-+  if (Storage.exists(rev.c_str())) Storage.remove(rev.c_str());
-+  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
-+  store.reset();
-+  session.reset();
-+  statusNotice.clear();
-+  hasUndo = false;
-+  dayOverride = 0;
-+  refreshModeStats();
-+  fail("Deck progress reset");
-+}
-+
-+void InkCardsActivity::loop() {
-+  // Side "page forward": Stats from Decks, Tools from Modes, Next Sleep from Settings, or Star/Unstar in Study.
-+  if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
-+    if (screen == Screen::Decks) {
-+      statsShowReading = false;
-+      computeGlobalStats();
-+      return show(Screen::Stats);
-+    }
-+    if (screen == Screen::Stats) {
-+      if (statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
-+      else statsShowReading = true;
-+      return requestUpdate();
-+    }
-+    if (screen == Screen::Settings) {
-+      (void)SleepActivity::nextArtIndex();
-+      return requestUpdate();
-+    }
-+    if (screen == Screen::Modes && deck && deck->isOpen()) return show(Screen::Tools);
-+    if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent()) {
-+      RenderLock lock(*this);
-+      const uint32_t cid = session->currentCardId();
-+      const bool prevFlag = store.isFlagged(cid);
-+      store.setFlagged(cid, !prevFlag);
-+      if (!saveState()) {
-+        store.setFlagged(cid, prevFlag);
-+        return fail("Could not save flag");
-+      }
-+      refreshModeStats();
-+      return requestUpdate();
-+    }
-+  }
-+  // Side "page back": undo last grade in Study when available; otherwise step up one level.
-+  if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
-+    if ((screen == Screen::Front || screen == Screen::Back) && hasUndo && session) {
-+      RenderLock lock(*this);
-+      const auto current = session->snapshot();
-+      session->restore(lastSnap);
-+      if (!saveState()) {
-+        session->restore(current);
-+        return fail("Could not undo last grade");
-+      }
-+      hasUndo = false;
-+      refreshModeStats();
-+      return loadStudyCard();
-+    }
-+    if (screen == Screen::Decks) return onGoHome();
-+    if (screen == Screen::Stats) return show(Screen::Decks);
-+    if (screen == Screen::Modes || !deck || !deck->isOpen()) {
-+      scanDecks();
-+      return show(Screen::Decks);
-+    }
-+    refreshModeStats();
-+    return show(Screen::Modes);
-+  }
-+  if (screen == Screen::Decks && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
-+    deckSortMode = static_cast<uint8_t>((deckSortMode + 1u) % 2u);
-+    sortDecks();
-+    deckSel = 0;
-+    return requestUpdate();
-+  }
-+  const int slot = releasedSlot();
-+  if (slot < 0) return;
-+
-+  switch (screen) {
-+    case Screen::Decks: {
-+      if (slot == 0) return onGoHome();
-+      if (decks.empty()) return;
-+      const int n = static_cast<int>(decks.size());
-+      if (slot == 1) { s_lastDeckSel = deckSel; return openDeck(); }
-+      deckSel = (deckSel + (slot == 2 ? n - 1 : 1)) % n;
-+      s_lastDeckSel = deckSel;
-+      return requestUpdate();
-+    }
-+    case Screen::Stats:
-+      if (slot == 0) return show(Screen::Decks);
-+      if (slot == 1 && statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
-+      else statsShowReading = !statsShowReading;
-+      return requestUpdate();
-+    case Screen::Modes: {
-+      RenderLock lock(*this);
-+      if (slot == 0) {
-+        scanDecks();
-+        return show(Screen::Decks);
-+      }
-+      if (slot == 1) return startStudy(false);
-+      return startQuiz(slot == 2 ? Mode::Choice : Mode::TrueFalse, {});
-+    }
-+    case Screen::Tools: {
-+      RenderLock lock(*this);
-+      if (slot == 0) return startStudy(true, false);
-+      if (slot == 1) return startExam();
-+      if (slot == 2) return show(Screen::Settings);
-+      if (slot == 3) return show(Screen::ConfirmReset);
-+      return;
-+    }
-+    case Screen::Settings: {
-+      static constexpr uint16_t kNewCaps[] = {5, 10, 15, 20, 30, 50, 100};
-+      static constexpr uint16_t kRefreshOpts[] = {4, 8, 12, 20, 40};
-+      if (slot == 0) {
-+        if (!saveConfig()) return fail("Could not save config");
-+        refreshModeStats();
-+        return show(Screen::Modes);
-+      }
-+      if (slot == 1) config.dailyNewCap = nextValue(config.dailyNewCap, kNewCaps, 7);
-+      if (slot == 2) config.fullRefreshEvery = nextValue(config.fullRefreshEvery, kRefreshOpts, 5);
-+      if (slot == 3) config.flipDirection = (config.flipDirection + 1) % 3;
-+      return requestUpdate();
-+    }
-+    case Screen::ConfirmReset: {
-+      if (slot == 0) return show(Screen::Modes);
-+      if (slot == 1) return resetDeckProgress();
-+      return;
-+    }
-+    case Screen::Front:
-+      if (slot == 0 && hasSingleHint(card.hint)) {
-+        hintShown = !hintShown;
-+        return requestUpdate();
-+      }
-+      return show(Screen::Back);
-+    case Screen::Back: {
-+      RenderLock lock(*this);
-+      if (!session) return show(Screen::Modes);
-+      const auto snap = session->snapshot();
-+      if (!weakFilterMode) {
-+        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
-+        if (!saveState()) {
-+          session->restore(snap);
-+          return fail("Could not save progress");
-+        }
-+      } else {
-+        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
-+        session->restore(snap);
-+      }
-+      ++sessionReviewed;
-+      if (slot >= 2) ++sessionGoodCount;
-+      lastSnap = snap;
-+      hasUndo = !weakFilterMode;
-+      refreshModeStats();
-+      loadStudyCard();
-+      return;
-+    }
-+    case Screen::Exam: {
-+      const bool ok = (slot == correct);
-+      exam.recordAnswer(queue[pos], ok);
-+      if (ok) ++score;
-+      else missed.push_back(queue[pos]);
-+      ++pos;
-+      return loadQuestion();
-+    }
-+    case Screen::ExamSummary:
-+      if (slot == 0) {
-+        refreshModeStats();
-+        return show(Screen::Modes);
-+      }
-+      if (slot == 1 && !missed.empty()) return startQuiz(Mode::Choice, missed);
-+      return;
-+    case Screen::SessionSummary:
-+      refreshModeStats();
-+      return show(Screen::Modes);
-+    case Screen::Question:
-+      if (mode == Mode::TrueFalse && slot > 1) return;
-+      chosen = slot;
-+      if (chosen == correct) {
-+        ++score;
-+      } else {
-+        missed.push_back(queue[pos]);
-+      }
-+      return show(Screen::Feedback);
-+    case Screen::Feedback: {
-+      RenderLock lock(*this);
-+      ++pos;
-+      return loadQuestion();
-+    }
-+    case Screen::Results: {
-+      RenderLock lock(*this);
-+      if (slot == 0) {
-+        refreshModeStats();
-+        return show(Screen::Modes);
-+      }
-+      if (slot == 1 && !missed.empty()) return startQuiz(mode, missed);
-+      return;
-+    }
-+    case Screen::Message:
-+      if (deck && deck->isOpen()) {
-+        refreshModeStats();
-+        return show(Screen::Modes);
-+      }
-+      scanDecks();
-+      return show(Screen::Decks);
-+  }
-+}
-+
-+int InkCardsActivity::drawBlock(int font, int y, const std::string& text, int maxLines, int maxBottomY) {
-+  const auto p = x4c::makePalette(uiThemeId);
-+  const int lh = renderer.getLineHeight(font);
-+  if (y + lh > maxBottomY) return y;
-+  for (const auto& line : renderer.wrappedText(font, text.c_str(), renderer.getScreenWidth() - 2 * x4c::kEdgeMargin, maxLines)) {
-+    if (y + lh > maxBottomY) break;
-+    renderer.drawText(font, x4c::kEdgeMargin, y, line.c_str(), p.ink);
-+    y += lh;
-+  }
-+  return std::min(y + 14, maxBottomY);
-+}
-+
-+void InkCardsActivity::render(RenderLock&&) {
-+  const auto p = x4c::makePalette(uiThemeId);
-+  display.setInverted(false);
-+  renderer.clearScreen(p.bgByte);
-+
-+  const int screenW = renderer.getScreenWidth();
-+  const int screenH = renderer.getScreenHeight();
-+  const int footerH = UITheme::getInstance().getMetrics().buttonHintsHeight;
-+  const int pad = x4c::kEdgeMargin;
-+  const int innerW = screenW - 2 * pad;
-+  const int maxBottomY = screenH - footerH - 12;
-+  const char* hint[4] = {"", "", "", ""};
-+  auto set = [&hint](const char* a, const char* b, const char* c, const char* d) {
-+    hint[0] = a, hint[1] = b, hint[2] = c, hint[3] = d;
-+  };
-+  int y = x4c::kHeaderH + 16;
-+
-+  auto drawBarChart = [&](const char* heading, const uint32_t vals[7]) {
-+    if (y + 104 > maxBottomY) return;
-+    renderer.drawText(SMALL_FONT_ID, pad, y, heading, p.ink, EpdFontFamily::BOLD);
-+    uint32_t peak = 0u;
-+    int peakIdx = 0;
-+    for (int d = 0; d < 7; ++d) {
-+      if (vals[d] > peak) {
-+        peak = vals[d];
-+        peakIdx = d;
-+      }
-+    }
-+    const uint32_t scale = peak > 0u ? peak : 1u;
-+    const int labelY = y + 20;
-+    const int chartY = labelY + renderer.getLineHeight(SMALL_FONT_ID) + 2;
-+    const int chartH = std::max(44, std::min(72, maxBottomY - chartY - 26));
-+    const int colW = innerW / 7;
-+    static const char* kDays[7] = {"M", "T", "W", "T", "F", "S", "S"};
-+    for (int d = 0; d < 7; ++d) {
-+      const int bx = pad + d * colW + 5;
-+      const int bw = std::max(10, colW - 10);
-+      const int bh = static_cast<int>((static_cast<uint64_t>(chartH) * vals[d]) / scale);
-+      renderer.drawRect(bx, chartY, bw, chartH, 1, p.ink);
-+      if (bh > 0) renderer.fillRect(bx + 2, chartY + chartH - bh, bw - 4, bh, p.ink);
-+      if (peak > 0u && d == peakIdx) {
-+        const std::string pk = std::to_string(peak);
-+        const int pw = renderer.getTextWidth(SMALL_FONT_ID, pk.c_str(), EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, bx + (bw - pw) / 2, labelY, pk.c_str(), p.ink, EpdFontFamily::BOLD);
-+      }
-+      const int dw = renderer.getTextWidth(SMALL_FONT_ID, kDays[d]);
-+      renderer.drawText(SMALL_FONT_ID, bx + (bw - dw) / 2, chartY + chartH + 5, kDays[d], p.ink);
-+    }
-+  };
-+
-+  switch (screen) {
-+    case Screen::Decks: {
-+      const int total = static_cast<int>(decks.size());
-+      const int pages = total > 0 ? (total + 9) / 10 : 1;
-+      const int page = total > 0 ? (deckSel / 10) + 1 : 1;
-+      const char* sortLbl = deckSortMode == 1u ? "LAST" : "A-Z";
-+      const std::string badge = total > 10 ? (std::string(sortLbl) + " P" + std::to_string(page) + "/" + std::to_string(pages))
-+                                           : (std::string(sortLbl) + " " + std::to_string(total));
-+      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// DECKS", badge.c_str(), "STATS>", false, 0u, p,
-+                         UI_10_FONT_ID, SMALL_FONT_ID);
-+      if (decks.empty()) {
-+        x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);
-+        renderer.drawCenteredText(UI_10_FONT_ID, y + 40, "No decks found", p.ink, EpdFontFamily::BOLD);
-+        renderer.drawCenteredText(SMALL_FONT_ID, y + 72, "Add .deck files to /inkcards/", p.ink);
-+      } else {
-+        const int first = deckSel / 10 * 10;
-+        const int rowH = 54;
-+        for (int i = first; i < total && i < first + 10 && y + rowH <= maxBottomY; ++i) {
-+          const auto& d = decks[i];
-+          std::string rightTag = d.cardCount > 0 ? std::to_string(d.cardCount) : "";
-+          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, d.title.c_str(),
-+                            rightTag.empty() ? nullptr : rightTag.c_str(), i == deckSel, p, UI_10_FONT_ID,
-+                            SMALL_FONT_ID);
-+          y += rowH;
-+        }
-+      }
-+      set("Home", "Open", "Up", "Down");
-+      break;
-+    }
-+    case Screen::Stats: {
-+      uint32_t readPulse[7];
-+      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
-+      const int pulseH = 66;
-+      if (statsShowReading) {
-+        const char* winTag = statsWindowMode == 0u ? "W 7D" : (statsWindowMode == 1u ? "M 30D" : "Y 12M");
-+        const uint32_t winPages = statsWindowMode == 0u ? readingStats.weeklyPages()
-+                                : (statsWindowMode == 1u ? readingStats.monthlyPages() : readingStats.yearlyPagesSum());
-+        const uint32_t winMins = statsWindowMode == 0u ? readingStats.weeklyMinutes()
-+                               : (statsWindowMode == 1u ? readingStats.monthlyMinutes : readingStats.yearlyMinutesSum());
-+        x4c::drawStatusBar(renderer, screenW, "STATS", "// READING", winTag, "TAB 2/2", false, 0u, p,
-+                           UI_10_FONT_ID, SMALL_FONT_ID);
-+        x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
-+                           "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
-+        y += pulseH + 14;
-+        x4c::drawCardFrame(renderer, pad, y, innerW, 162, p, false);
-+        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 12, winTag, p.ink, p.bg, 7, 2);
-+        const std::string wLbl = std::string(statsWindowMode == 0u ? "[W] " : " W  ") +
-+                                 (statsWindowMode == 1u ? "[M] " : " M  ") +
-+                                 (statsWindowMode == 2u ? "[Y]" : " Y");
-+        const int ww = renderer.getTextWidth(SMALL_FONT_ID, wLbl.c_str(), EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, pad + innerW - ww - 14, y + 14, wLbl.c_str(), p.ink, EpdFontFamily::BOLD);
-+        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 42,
-+                          (std::to_string(winPages) + "p  |  " + std::to_string(winMins) + "m  |  " +
-+                           std::to_string(readingStats.streakDays) + "d") .c_str(),
-+                          p.ink, EpdFontFamily::BOLD);
-+        const std::string gLbl = "GOAL " + std::to_string(readingStats.todayMinutes) + "/" +
-+                                 std::to_string(readingStats.dailyGoalMinutes) + "m (" +
-+                                 std::to_string(readingStats.goalProgressPercent()) + "%)";
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 76, gLbl.c_str(), p.ink, EpdFontFamily::BOLD);
-+        x4c::drawSegmentedBar(renderer, pad + 14, y + 96, innerW - 28, 10, readingStats.todayMinutes,
-+                              readingStats.dailyGoalMinutes > 0u ? readingStats.dailyGoalMinutes : 20u, 14, p.ink);
-+        const std::string lastBook = readingStats.lastBookTitle[0] != '\0' ? readingStats.lastBookTitle : "None yet";
-+        const std::string bookDur = inkcards::ReadingStats::formatDuration(readingStats.lastBookMinutes);
-+        const std::string lastLine = "Last: " + lastBook + " (" + std::to_string(readingStats.lastBookPercent) + "%" +
-+                                     (bookDur.empty() ? ")" : (", " + bookDur + ")"));
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 114, lastLine.c_str(), p.ink);
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 136,
-+                          ("All: " + std::to_string(readingStats.totalPages) + "p  Done: " +
-+                           std::to_string(readingStats.booksFinished) + "  Today: " +
-+                           std::to_string(readingStats.todayPages) + "p").c_str(),
-+                          p.ink);
-+        y += 180;
-+        uint32_t pageVals[7];
-+        for (int d = 0; d < 7; ++d) pageVals[d] = readingStats.pagesPerDay[d];
-+        drawBarChart("7-DAY PAGES READ", pageVals);
-+        set("Back", "W/M/Y", "Cards", "Cards");
-+        break;
-+      }
-+      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
-+      const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
-+      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "TAB 1/2", false, 0u, p,
-+                         UI_10_FONT_ID, SMALL_FONT_ID);
-+      x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
-+                         "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
-+      y += pulseH + 14;
-+      x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, false);
-+      renderer.drawText(UI_12_FONT_ID, pad + 14, y + 18,
-+                        (std::to_string(globalStats.totalDecks) + " decks  |  " +
-+                         std::to_string(globalStats.totalCards) + " cards")
-+                            .c_str(),
-+                        p.ink, EpdFontFamily::BOLD);
-+      const std::string retStr = reviews > 0u ? (std::to_string(retention) + "%") : "--";
-+      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 58,
-+                        ("Streak: " + std::to_string(globalStats.maxStreak) + "d   Retention: " + retStr +
-+                         "   Reviews: " + std::to_string(reviews))
-+                            .c_str(),
-+                        p.ink);
-+      y += 104;
-+      auto rowBar = [&](const char* label, uint32_t val) {
-+        if (y + 30 > maxBottomY) return;
-+        const std::string ltxt = std::string(label) + "  " + std::to_string(val);
-+        renderer.drawText(SMALL_FONT_ID, pad, y + 1, ltxt.c_str(), p.ink, EpdFontFamily::BOLD);
-+        x4c::drawSegmentedBar(renderer, pad + 118, y + 2, innerW - 118, 12, val, globalStats.totalCards, 14, p.ink);
-+        y += 30;
-+      };
-+      rowBar("DUE", globalStats.dueToday);
-+      rowBar("NEW", globalStats.newCards);
-+      rowBar("LEARN", globalStats.learning);
-+      rowBar("MASTER", globalStats.mastered);
-+      if (y + 38 < maxBottomY) {
-+        const uint32_t totB = globalStats.totalLapses + globalStats.hardCount + globalStats.goodCount + globalStats.easyCount;
-+        const std::string rLbl = "RET  A" + std::to_string(globalStats.totalLapses) + " H" +
-+                                 std::to_string(globalStats.hardCount) + " G" + std::to_string(globalStats.goodCount) +
-+                                 " E" + std::to_string(globalStats.easyCount);
-+        renderer.drawText(SMALL_FONT_ID, pad, y, rLbl.c_str(), p.ink, EpdFontFamily::BOLD);
-+        y += renderer.getLineHeight(SMALL_FONT_ID) + 2;
-+        renderer.drawRect(pad, y, innerW, 10, 1, p.ink);
-+        if (totB > 0u) {
-+          int cx = pad + 1;
-+          const int usable = innerW - 2;
-+          const int wA = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.totalLapses) / totB);
-+          const int wH = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.hardCount) / totB);
-+          const int wG = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.goodCount) / totB);
-+          const int wE = std::max(0, usable - wA - wH - wG);
-+          if (wA > 0) { renderer.fillRect(cx, y + 1, wA, 8, p.ink); cx += wA; }
-+          if (wH > 0) { for (int dx = 0; dx < wH; dx += 3) renderer.fillRect(cx + dx, y + 1, 2, 8, p.ink); cx += wH; }
-+          if (wG > 0) { renderer.fillRect(cx, y + 3, wG, 4, p.ink); cx += wG; }
-+          if (wE > 0) { renderer.fillRect(cx, y + 1, wE, 2, p.ink); renderer.fillRect(cx, y + 7, wE, 2, p.ink); }
-+        }
-+        y += 16;
-+      }
-+      drawBarChart("7-DAY STUDY ACTIVITY", globalStats.last7Days);
-+      set("Back", "Reading", "Reading", "Reading");
-+      break;
-+    }
-+    case Screen::Modes: {
-+      x4c::drawStatusBar(renderer, screenW, "DECK", "// MODE",
-+                         (std::to_string(modeReadiness) + "% READY").c_str(), nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y, innerW, 134, p, false);
-+      y = y + 16;
-+      const auto tLines = renderer.wrappedText(UI_12_FONT_ID, deckTitle.c_str(), innerW - 28, 2);
-+      for (const auto& ln : tLines) {
-+        renderer.drawText(UI_12_FONT_ID, pad + 14, y, ln.c_str(), p.ink, EpdFontFamily::BOLD);
-+        y += renderer.getLineHeight(UI_12_FONT_ID);
-+      }
-+      const std::string meta = std::to_string(deck->cardCount()) + " cards  |  " + std::to_string(modeDueCount) +
-+                               " due  |  " + std::to_string(modeNewCount) + " new";
-+      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 10, meta.c_str(), p.ink);
-+      y += 42;
-+      x4c::drawSegmentedBar(renderer, pad + 14, y, innerW - 28, 12, modeReadiness, 100u, 16, p.ink);
-+      y = x4c::kHeaderH + 174;
-+      if (!statusNotice.empty()) y = drawBlock(SMALL_FONT_ID, y, statusNotice, 1, maxBottomY);
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Study (SM-2 Spaced Rep)", "SEL", true, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      y += 58;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Multiple Choice Quiz", "QUIZ", false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      y += 58;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "True / False Rapid", "T/F", false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      y += 68;
-+      if (y + 20 < maxBottomY) {
-+        renderer.drawText(SMALL_FONT_ID, pad, y,
-+                          ("Side Next: Options  (" + std::to_string(modeFlaggedCount) + " flagged)").c_str(), p.ink);
-+      }
-+      set("Back", "Study", "Quiz", "T/F");
-+      break;
-+    }
-+    case Screen::Tools: {
-+      x4c::drawStatusBar(renderer, screenW, "DECK", "// OPTIONS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Cram Flagged Cards",
-+                        std::to_string(modeFlaggedCount).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Timed Mock Exam", "EXAM", false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Deck Settings",
-+                        std::to_string(config.dailyNewCap).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      set("Flagged", "Exam", "Settings", "Reset");
-+      break;
-+    }
-+    case Screen::Settings: {
-+      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// SETTINGS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Daily New Cap", std::to_string(config.dailyNewCap).c_str(),
-+                        false, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Full Refresh Every",
-+                        (std::to_string(config.fullRefreshEvery) + " FLIPS").c_str(), false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Flip Direction", flipDirectionLabel(config.flipDirection),
-+                        false, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Sleep Art (Side Next)",
-+                        SleepActivity::artName(SleepActivity::currentArtIndex()), false, p, UI_10_FONT_ID,
-+                        SMALL_FONT_ID);
-+      set("Save", "New+", "Refr+", "Flip");
-+      break;
-+    }
-+    case Screen::ConfirmReset: {
-+      x4c::drawStatusBar(renderer, screenW, "RESET", "// CONFIRM", "WARN", nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y + 40, innerW, 170, p, true);
-+      renderer.drawCenteredText(UI_12_FONT_ID, y + 70, "Reset Progress?", p.ink, EpdFontFamily::BOLD);
-+      const auto wl = renderer.wrappedText(SMALL_FONT_ID,
-+                                           (std::string("Delete saved .rev history for \"") + deckTitle + "\"? Your .deck stays.").c_str(),
-+                                           innerW - 40, 3);
-+      int wy = y + 114;
-+      for (const auto& ln : wl) {
-+        renderer.drawCenteredText(SMALL_FONT_ID, wy, ln.c_str(), p.ink);
-+        wy += renderer.getLineHeight(SMALL_FONT_ID) + 2;
-+      }
-+      set("Cancel", "Reset", "", "");
-+      break;
-+    }
-+    case Screen::Front:
-+    case Screen::Back: {
-+      std::string pill = session && session->isFlaggedOnly() ? "CRAM" : (session && session->currentIsNew() ? "NEW" : "STUDY");
-+      std::string rightTxt;
-+      if (session) {
-+        const auto st = session->stats();
-+        rightTxt = std::to_string(st.remaining) + " LEFT";
-+      }
-+      x4c::drawStatusBar(renderer, screenW, "STUDY", "// CARD", pill.c_str(),
-+                         rightTxt.empty() ? nullptr : rightTxt.c_str(), false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      const std::string clozePrompt = cloze.hasCloze ? cloze.maskedPrompt : card.front;
-+      const std::string clozeAnswer = cloze.hasCloze ? cloze.answerText : card.back;
-+      const std::string& prompt = cardReversed ? clozeAnswer : clozePrompt;
-+      const std::string& answer = cardReversed ? clozePrompt : clozeAnswer;
-+
-+      const int cardH = screen == Screen::Front ? std::min(340, maxBottomY - y - 48) : std::min(220, (maxBottomY - y) / 2 - 12);
-+      x4c::drawCardFrame(renderer, pad, y, innerW, cardH, p, false);
-+      int py = y + 18;
-+      if (store.isFlagged(session ? session->currentCardId() : 0u)) {
-+        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, py, "FLAGGED", p.ink, p.bg, 6, 2);
-+        py += renderer.getLineHeight(SMALL_FONT_ID) + 12;
-+      }
-+      for (const auto& ln : renderer.wrappedText(UI_12_FONT_ID, prompt.c_str(), innerW - 32, 7)) {
-+        if (py + renderer.getLineHeight(UI_12_FONT_ID) > y + cardH - 12) break;
-+        renderer.drawText(UI_12_FONT_ID, pad + 16, py, ln.c_str(), p.ink, EpdFontFamily::BOLD);
-+        py += renderer.getLineHeight(UI_12_FONT_ID);
-+      }
-+
-+      if (screen == Screen::Front) {
-+        const bool canHint = hasSingleHint(card.hint);
-+        if (canHint && hintShown) {
-+          y += cardH + 16;
-+          drawBlock(UI_10_FONT_ID, y, "Hint: " + trimAscii(card.hint), 3, maxBottomY);
-+        }
-+        set(canHint ? (hintShown ? "Hide" : "Hint") : "Show", "Show", "Show", "Show");
-+        break;
-+      }
-+
-+      y += cardH + 16;
-+      const int ansH = std::max(120, maxBottomY - y - 10);
-+      x4c::drawCardFrame(renderer, pad, y, innerW, ansH, p, true);
-+      int ay = y + 16;
-+      x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, ay, "ANSWER", p.ink, p.bg, 7, 2);
-+      ay += renderer.getLineHeight(SMALL_FONT_ID) + 12;
-+      const std::string* fields[] = {&card.pinyin, &answer, &card.example, &card.notes};
-+      for (const std::string* field : fields) {
-+        if (field->empty()) continue;
-+        const int fid = (field == &answer) ? UI_12_FONT_ID : UI_10_FONT_ID;
-+        const auto sty = (field == &answer) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-+        for (const auto& ln : renderer.wrappedText(fid, field->c_str(), innerW - 32, 4)) {
-+          if (ay + renderer.getLineHeight(fid) > y + ansH - 12) break;
-+          renderer.drawText(fid, pad + 16, ay, ln.c_str(), p.ink, sty);
-+          ay += renderer.getLineHeight(fid);
-+        }
-+        ay += 6;
-+      }
-+      set("Again", "Hard", "Good", "Easy");
-+      break;
-+    }
-+    case Screen::Question:
-+    case Screen::Feedback: {
-+      const std::string qCount = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
-+      x4c::drawStatusBar(renderer, screenW, "QUIZ", "// ACTIVE", qCount.c_str(), nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
-+      const bool done = screen == Screen::Feedback;
-+      if (mode == Mode::Choice) {
-+        for (int i = 0; i < 4; ++i) {
-+          const bool sel = done && i == correct;
-+          const std::string tag = done ? (i == correct ? "OK" : (i == chosen ? "YOU" : "")) : "";
-+          const int rowH = 54;
-+          if (y + rowH > maxBottomY) break;
-+          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, options[i].c_str(),
-+                            tag.empty() ? nullptr : tag.c_str(), sel, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+          y += rowH + 6;
-+        }
-+        set("A", "B", "C", "D");
-+      } else {
-+        x4c::drawCardFrame(renderer, pad, y + 12, innerW, 120, p, false);
-+        renderer.drawCenteredText(UI_12_FONT_ID, y + 54, (options[0] + " ?").c_str(), p.ink, EpdFontFamily::BOLD);
-+        y += 148;
-+        set("True", "False", "", "");
-+      }
-+      if (done) {
-+        x4c::drawPillTag(renderer, UI_10_FONT_ID, pad, y + 6, chosen == correct ? "CORRECT" : "WRONG", p.ink, p.bg, 8, 3);
-+        y += 40;
-+        if (mode == Mode::TrueFalse && correct == 1) y = drawBlock(UI_10_FONT_ID, y, "Answer: " + card.back, 2, maxBottomY);
-+        if (!card.notes.empty()) drawBlock(SMALL_FONT_ID, y, card.notes, 3, maxBottomY);
-+        set("Next", "Next", "Next", "Next");
-+      }
-+      break;
-+    }
-+    case Screen::Exam: {
-+      const uint32_t nowSec = millis() / 1000u;
-+      const uint32_t rem = exam.remainingSeconds(nowSec);
-+      const std::string tStr = std::to_string(rem / 60u) + ":" + (rem % 60u < 10u ? "0" : "") + std::to_string(rem % 60u);
-+      const std::string qBadge = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
-+      x4c::drawStatusBar(renderer, screenW, "EXAM", "// TIMED", qBadge.c_str(), tStr.c_str(), false, 0u, p,
-+                         UI_10_FONT_ID, SMALL_FONT_ID);
-+      x4c::drawSegmentedBar(renderer, pad, y, innerW, 12, rem, exam.limitSeconds(), 20, p.ink);
-+      y += 28;
-+      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
-+      for (int i = 0; i < 4; ++i) {
-+        const int rowH = 54;
-+        if (y + rowH > maxBottomY) break;
-+        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, options[i].c_str(), nullptr, false, p, UI_10_FONT_ID,
-+                          SMALL_FONT_ID);
-+        y += rowH + 6;
-+      }
-+      set("A", "B", "C", "D");
-+      break;
-+    }
-+    case Screen::ExamSummary: {
-+      const uint32_t nowSec = millis() / 1000u;
-+      x4c::drawStatusBar(renderer, screenW, "EXAM", "// COMPLETE", (std::to_string(exam.scorePercent()) + "%").c_str(),
-+                         nullptr, false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y + 20, innerW, 190, p, true);
-+      renderer.drawCenteredText(UI_12_FONT_ID, y + 50, ("SCORE: " + std::to_string(exam.scorePercent()) + "%").c_str(),
-+                                p.ink, EpdFontFamily::BOLD);
-+      renderer.drawCenteredText(UI_10_FONT_ID, y + 96,
-+                                (std::to_string(exam.correctCount()) + "/" + std::to_string(exam.totalQuestions()) +
-+                                 "  |  " + std::to_string(exam.avgSecPerQuestion(nowSec)) + "s/q")
-+                                    .c_str(),
-+                                p.ink);
-+      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("DECK READINESS: " + std::to_string(modeReadiness) + "%").c_str(),
-+                                p.ink);
-+      x4c::drawSegmentedBar(renderer, pad + 24, y + 162, innerW - 48, 12, exam.scorePercent(), 100u, 16, p.ink);
-+      set("Done", missed.empty() ? "" : "Mistakes", "", "");
-+      break;
-+    }
-+    case Screen::SessionSummary: {
-+      const uint32_t acc = sessionReviewed > 0u ? (sessionGoodCount * 100u) / sessionReviewed : 0u;
-+      x4c::drawStatusBar(renderer, screenW, "SESSION", "// SUMMARY", "DONE", nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y + 20, innerW, 190, p, true);
-+      renderer.drawCenteredText(UI_12_FONT_ID, y + 50, ("+" + std::to_string(sessionReviewed) + " REVIEWED").c_str(),
-+                                p.ink, EpdFontFamily::BOLD);
-+      renderer.drawCenteredText(UI_10_FONT_ID, y + 96, ("ACCURACY: " + std::to_string(acc) + "%").c_str(), p.ink);
-+      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("READINESS: " + std::to_string(modeReadiness) + "%").c_str(),
-+                                p.ink);
-+      x4c::drawSegmentedBar(renderer, pad + 24, y + 162, innerW - 48, 12, acc, 100u, 16, p.ink);
-+      set("Done", "Done", "Done", "Done");
-+      break;
-+    }
-+    case Screen::Results:
-+      x4c::drawStatusBar(renderer, screenW, "QUIZ", "// RESULTS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y + 30, innerW, 150, p, true);
-+      renderer.drawCenteredText(UI_12_FONT_ID, y + 66,
-+                                ("SCORE: " + std::to_string(score) + " / " + std::to_string(queue.size())).c_str(), p.ink,
-+                                EpdFontFamily::BOLD);
-+      x4c::drawSegmentedBar(renderer, pad + 24, y + 124, innerW - 48, 12, static_cast<uint32_t>(score),
-+                            static_cast<uint32_t>(queue.size()), 12, p.ink);
-+      set("Done", missed.empty() ? "" : "Missed", "", "");
-+      break;
-+    case Screen::Message:
-+      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// NOTICE", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
-+      x4c::drawCardFrame(renderer, pad, y + 40, innerW, 160, p, false);
-+      drawBlock(UI_10_FONT_ID, y + 70, message, 4, maxBottomY);
-+      set("OK", "OK", "OK", "OK");
-+      break;
-+  }
-+
-+  x4c::drawFooterBar(renderer, screenW, screenH, footerH, hint, p, SMALL_FONT_ID);
-+  const uint16_t cfgCad = games::HighScoreData::cadenceTurns(refreshCadenceIdx);
-+  const int refreshEvery = cfgCad > 0u ? (uiThemeId == 2u ? std::max(4, static_cast<int>(cfgCad / 2u)) : static_cast<int>(cfgCad))
-+                                       : (config.fullRefreshEvery > 0 ? config.fullRefreshEvery : 0);
-+  const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != uiThemeId);
-+  lastRenderedThemeId = uiThemeId;
-+  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged) {
-+    flipsSinceFullRefresh = 0;
-+    renderer.displayBuffer(themeChanged ? HalDisplay::HALF_REFRESH : HalDisplay::FULL_REFRESH);
-+  } else {
-+    ++flipsSinceFullRefresh;
-+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
-+  }
-+}
 diff --git a/src/activities/screensaver_art.h b/src/activities/screensaver_art.h
 new file mode 100644
 index 0000000..0000001
@@ -8232,6 +6600,1703 @@ index 0000000..0000001
 +  } else {
 +    ++movesSinceFullRefresh;
 +    ++partialRefreshes;
++    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++  }
++}
+diff --git a/lib/inkcards_core/Session.h b/lib/inkcards_core/Session.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/inkcards_core/Session.h
+@@ -0,0 +1,104 @@
++// A study session: turns a deck plus its review state into an ordered queue of
++// cards to review today (or flagged-only cram mode), and applies grades back.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++#include "DeckReader.h"
++#include "InkCardsFormat.h"
++#include "ReviewState.h"
++
++namespace inkcards {
++
++struct SessionConfig {
++  uint16_t newCardsPerDay = 20;
++  uint16_t maxReviews = 0;
++  bool flaggedOnly = false;   // Cram mode: queue only flagged cards regardless of dueDay.
++  bool includeAll = false;    // Study all cards in deck without due-date lockouts.
++  uint32_t shuffleSeed = 0u;  // 0 = natural deck order; != 0 = deterministic xorshift32 Fisher-Yates.
++};
++
++struct SessionStats {
++  uint32_t dueReviews = 0;
++  uint32_t newCards = 0;
++  uint32_t reviewedToday = 0;
++  uint32_t remaining = 0;
++  uint32_t streakDays = 0;
++};
++
++class Session {
++ public:
++  Session(DeckReader& deck, ReviewStore& store, const SessionConfig& config)
++      : deck_(deck), store_(store), config_(config) {}
++
++  bool build(uint32_t todayDay);
++
++  bool hasCurrent() const { return pos_ < queue_.size(); }
++  uint32_t currentIndex() const { return queue_[pos_].deckIndex; }
++  uint32_t currentCardId() const { return queue_[pos_].cardId; }
++  bool currentIsNew() const { return queue_[pos_].isNew; }
++  bool isFlaggedOnly() const { return config_.flaggedOnly; }
++
++  void grade(Grade g, uint32_t todayDay);
++
++  uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
++
++  struct Snapshot {
++    size_t pos = 0;
++    uint32_t reviewedToday = 0;
++    ReviewStore store;
++    std::vector<uint32_t> deckIndices;
++    std::vector<uint32_t> cardIds;
++    std::vector<uint8_t> isNewFlags;
++  };
++  Snapshot snapshot() const {
++    Snapshot s;
++    s.pos = pos_;
++    s.reviewedToday = reviewedToday_;
++    s.store = store_;
++    s.deckIndices.reserve(queue_.size());
++    s.cardIds.reserve(queue_.size());
++    s.isNewFlags.reserve(queue_.size());
++    for (const auto& it : queue_) {
++      s.deckIndices.push_back(it.deckIndex);
++      s.cardIds.push_back(it.cardId);
++      s.isNewFlags.push_back(it.isNew ? 1u : 0u);
++    }
++    return s;
++  }
++  void restore(const Snapshot& s) {
++    pos_ = s.pos;
++    reviewedToday_ = s.reviewedToday;
++    store_ = s.store;
++    queue_.clear();
++    queue_.reserve(s.cardIds.size());
++    for (size_t i = 0; i < s.cardIds.size(); ++i) {
++      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0u});
++    }
++  }
++
++  SessionStats stats() const;
++
++ private:
++  struct QueueItem {
++    uint32_t deckIndex;
++    uint32_t cardId;
++    bool isNew;
++  };
++
++  DeckReader& deck_;
++  ReviewStore& store_;
++  SessionConfig config_;
++
++  std::vector<QueueItem> queue_;
++  size_t pos_ = 0;
++  uint32_t reviewedToday_ = 0;
++  uint32_t dueReviews_ = 0;
++  uint32_t newCards_ = 0;
++
++  void recordReviewDay(uint32_t todayDay);
++};
++
++}  // namespace inkcards
+diff --git a/lib/inkcards_core/Session.cpp b/lib/inkcards_core/Session.cpp
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/lib/inkcards_core/Session.cpp
+@@ -0,0 +1,152 @@
++#include "Session.h"
++
++#include <algorithm>
++#include <cstddef>
++
++namespace inkcards {
++
++namespace {
++
++uint32_t xorshift32Next(uint32_t& state) {
++  uint32_t x = state != 0u ? state : 0x9E3779B9u;
++  x ^= x << 13;
++  x ^= x >> 17;
++  x ^= x << 5;
++  state = x;
++  return x;
++}
++
++template <typename T>
++void deterministicShuffle(std::vector<T>& items, uint32_t seed) {
++  if (seed == 0u || items.size() <= 1u) return;
++  uint32_t st = seed;
++  for (size_t i = items.size() - 1u; i > 0u; --i) {
++    const uint32_t r = xorshift32Next(st);
++    const size_t j = static_cast<size_t>(r % static_cast<uint32_t>(i + 1u));
++    std::swap(items[i], items[j]);
++  }
++}
++
++}  // namespace
++
++bool Session::build(uint32_t todayDay) {
++  queue_.clear();
++  pos_ = 0;
++  reviewedToday_ = 0;
++  dueReviews_ = 0;
++  newCards_ = 0;
++  if (!deck_.isOpen()) return false;
++
++  const uint32_t total = deck_.cardCount();
++  if (config_.flaggedOnly) {
++    // Cram mode: queue all flagged cards regardless of dueDay or new-card budget.
++    for (uint32_t i = 0; i < total; ++i) {
++      uint32_t cardId = 0;
++      if (!deck_.readCardId(i, cardId)) continue;
++      if (store_.isFlagged(cardId)) {
++        queue_.push_back(QueueItem{i, cardId, false});
++        ++dueReviews_;
++      }
++    }
++    return true;
++  }
++
++  if (config_.includeAll) {
++    // Queue every card in the deck without due-date or daily-new lockouts.
++    for (uint32_t i = 0; i < total; ++i) {
++      uint32_t cardId = 0;
++      if (!deck_.readCardId(i, cardId)) continue;
++      const bool isNew = (store_.find(cardId) == nullptr);
++      queue_.push_back(QueueItem{i, cardId, isNew});
++      if (isNew) ++newCards_;
++      else ++dueReviews_;
++    }
++    deterministicShuffle(queue_, config_.shuffleSeed);
++    return true;
++  }
++
++  const bool keepIntroduced = (store_.lastReviewDay != 0u && todayDay <= store_.lastReviewDay);
++  const uint16_t introducedToday = keepIntroduced ? store_.newIntroduced : 0u;
++  uint16_t newBudget = 0;
++  if (config_.newCardsPerDay > introducedToday) {
++    newBudget = static_cast<uint16_t>(config_.newCardsPerDay - introducedToday);
++  }
++
++  std::vector<QueueItem> newItems;
++  for (uint32_t i = 0; i < total; ++i) {
++    uint32_t cardId = 0;
++    if (!deck_.readCardId(i, cardId)) continue;
++
++    const CardSchedule* sched = store_.find(cardId);
++    if (sched != nullptr) {
++      if (isDue(*sched, todayDay)) {
++        if (config_.maxReviews == 0u || dueReviews_ < config_.maxReviews) {
++          queue_.push_back(QueueItem{i, cardId, false});
++          ++dueReviews_;
++        }
++      }
++    } else if (newCards_ < newBudget) {
++      newItems.push_back(QueueItem{i, cardId, true});
++      ++newCards_;
++    }
++  }
++
++  for (const auto& it : newItems) queue_.push_back(it);
++  deterministicShuffle(queue_, config_.shuffleSeed);
++  return true;
++}
++
++void Session::recordReviewDay(uint32_t todayDay) {
++  if (store_.lastReviewDay == 0u) {
++    store_.streakDays = 1;
++    store_.lastReviewDay = todayDay;
++    store_.newIntroduced = 0;
++    return;
++  }
++  if (todayDay <= store_.lastReviewDay) return;
++
++  if (store_.lastReviewDay + 1u == todayDay) {
++    store_.streakDays += 1u;
++  } else {
++    store_.streakDays = 1u;
++  }
++  store_.lastReviewDay = todayDay;
++  store_.newIntroduced = 0;
++}
++
++void Session::grade(Grade g, uint32_t todayDay) {
++  if (!hasCurrent()) return;
++
++  recordReviewDay(todayDay);
++
++  const QueueItem item = queue_[pos_];
++  const CardSchedule* prev = store_.find(item.cardId);
++  const CardSchedule base = prev != nullptr ? *prev : CardSchedule{};
++  const CardSchedule updated = sm2Apply(base, g, todayDay);
++  store_.upsert(item.cardId, updated);
++
++  if (item.isNew && store_.newIntroduced < 0xFFFFu) {
++    store_.newIntroduced = static_cast<uint16_t>(store_.newIntroduced + 1u);
++  }
++
++  if (g == GRADE_AGAIN) {
++    const size_t insertPos = std::min(pos_ + 3u, queue_.size());
++    queue_.insert(queue_.begin() + static_cast<std::ptrdiff_t>(insertPos),
++                  QueueItem{item.deckIndex, item.cardId, false});
++  }
++
++  ++reviewedToday_;
++  ++pos_;
++}
++
++SessionStats Session::stats() const {
++  SessionStats s;
++  s.dueReviews = dueReviews_;
++  s.newCards = newCards_;
++  s.reviewedToday = reviewedToday_;
++  s.remaining = (pos_ < queue_.size()) ? static_cast<uint32_t>(queue_.size() - pos_) : 0u;
++  s.streakDays = store_.streakDays;
++  return s;
++}
++
++}  // namespace inkcards
+diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/src/activities/inkcards/InkCardsActivity.cpp
+@@ -0,0 +1,1423 @@
++#include "InkCardsActivity.h"
++
++#include <Fnv.h>
++#include <HalClock.h>
++#include <Arduino.h>
++#include <HalStorage.h>
++#include <Logging.h>
++#include <TimeUtil.h>
++#include <esp_random.h>
++
++#include <algorithm>
++#include <cctype>
++#include <cstdlib>
++#include <ctime>
++
++#include <HalDisplay.h>
++#include <HighScoreStore.h>
++#include "activities/X4cTheme.h"
++#include "activities/boot_sleep/SleepActivity.h"
++#include "components/UITheme.h"
++#include "fontIds.h"
++
++namespace {
++constexpr char kRoot[] = "/inkcards";
++constexpr char kDecks[] = "/inkcards/decks";
++constexpr char kState[] = "/inkcards/state";
++constexpr char kConfigPath[] = "/inkcards/config.ini";
++constexpr size_t kQuizLength = 20;
++constexpr int kMargin = 24;
++constexpr int kFooterPad = 12;
++
++// Reset HalFile without ever calling HalFile::close() (avoids impl==nullptr assert
++// and double-close): ~Impl() takes StorageLock, closes FsFile, and nulls impl.
++void safeClose(HalFile& f) { f = HalFile{}; }
++
++// 0 means the clock is not set. Converts local civil date to whole days using
++// inkcards::dayNumber() so timezone/DST quirks in mktime() never skew due dates.
++uint32_t rtcToday() {
++  struct tm local = {};
++  if (!halClock.localTime(local) || local.tm_year < 120) return 0;
++  int64_t y = local.tm_year + 1900;
++  const unsigned m = static_cast<unsigned>(local.tm_mon + 1);
++  const unsigned d = static_cast<unsigned>(local.tm_mday);
++  y -= (m <= 2);
++  const int64_t era = (y >= 0 ? y : y - 399) / 400;
++  const unsigned yoe = static_cast<unsigned>(y - era * 400);
++  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
++  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
++  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
++  if (days <= 0) return 0;
++  return inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0);
++}
++
++std::string filenameStem(const std::string& filename) {
++  if (filename.size() > 5 && filename.compare(filename.size() - 5, 5, ".deck") == 0) {
++    return filename.substr(0, filename.size() - 5);
++  }
++  return filename;
++}
++
++std::string statePath(const std::string& filename) {
++  return std::string(kState) + "/" + inkcards::deckIdHex(filename) + ".rev";
++}
++
++std::string backupPath(const std::string& filename) { return statePath(filename) + ".bak"; }
++
++std::string trimAscii(const std::string& s) {
++  size_t a = 0;
++  while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
++  size_t b = s.size();
++  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
++  return s.substr(a, b - a);
++}
++
++std::string lowerAscii(std::string s) {
++  for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++  return s;
++}
++
++bool hasSingleHint(const std::string& hint) {
++  return !trimAscii(hint).empty() && hint.find('|') == std::string::npos;
++}
++
++const char* flipDirectionLabel(int dir) {
++  switch (dir) {
++    case 1: return "Back->Front";
++    case 2: return "Random";
++    default: return "Front->Back";
++  }
++}
++
++const char* rankBadge(uint32_t totalReviews) {
++  if (totalReviews >= 400u) return "GRANDMASTER";
++  if (totalReviews >= 150u) return "SAGE";
++  if (totalReviews >= 50u) return "ALCHEMIST";
++  if (totalReviews >= 10u) return "SCHOLAR";
++  return "FRESHMAN";
++}
++
++uint16_t nextValue(uint16_t cur, const uint16_t* vals, size_t n) {
++  for (size_t i = 0; i < n; ++i) {
++    if (vals[i] == cur) return vals[(i + 1) % n];
++  }
++  return vals[0];
++}
++
++class FileWriter final : public inkcards::ByteWriter {
++ public:
++  HalFile file;
++  bool ok = true;
++  size_t write(const void* src, size_t n) override {
++    if (!file) {
++      ok = false;
++      return 0u;
++    }
++    const size_t done = file.write(src, n);
++    ok = ok && done == n;
++    return done;
++  }
++};
++
++void shuffle(std::vector<uint32_t>& v) {
++  for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[esp_random() % i]);
++}
++
++// Optional hand-written wrong answers: a hint field of the form "a|b|c".
++// Trims whitespace, deduplicates case-insensitively, and excludes the answer.
++std::vector<std::string> splitHint(const std::string& hint, const std::string& correctAnswer) {
++  std::vector<std::string> out;
++  std::vector<std::string> seen;
++  seen.push_back(lowerAscii(trimAscii(correctAnswer)));
++  size_t start = 0;
++  while (start <= hint.size()) {
++    const size_t end = std::min(hint.find('|', start), hint.size());
++    const std::string item = trimAscii(hint.substr(start, end - start));
++    const std::string key = lowerAscii(item);
++    if (!item.empty() && std::find(seen.begin(), seen.end(), key) == seen.end()) {
++      seen.push_back(key);
++      out.push_back(item);
++    }
++    if (end == hint.size()) break;
++    start = end + 1;
++  }
++  return out;
++}
++}  // namespace
++
++uint32_t InkCardsActivity::effectiveDay() const {
++  if (dayOverride != 0) return dayOverride;
++  const uint32_t r = rtcToday();
++  if (r != 0) return r;
++  return config.clocklessDay > 0 ? config.clocklessDay : 1u;
++}
++
++void InkCardsActivity::loadConfig() {
++  config = Config{};
++  if (!Storage.exists(kConfigPath)) {
++    LOG_INF("INK", "loadConfig: missing");
++    return;
++  }
++  HalFile f;
++  if (!Storage.openFileForRead("INK", kConfigPath, f) || !f) {
++    LOG_INF("INK", "loadConfig: open failed");
++    safeClose(f);
++    return;
++  }
++  const uint32_t sz = f.size();
++  LOG_INF("INK", "loadConfig: reading %u bytes", static_cast<unsigned>(sz));
++  std::string text;
++  if (sz > 0 && sz <= 2048) {
++    text.resize(sz);
++    const int got = f.read(&text[0], sz);
++    if (got > 0) text.resize(static_cast<size_t>(got));
++    else text.clear();
++  }
++  safeClose(f);
++  LOG_INF("INK", "loadConfig: closed");
++
++  size_t start = 0;
++  while (start < text.size()) {
++    size_t end = text.find('\n', start);
++    if (end == std::string::npos) end = text.size();
++    const std::string line = trimAscii(text.substr(start, end - start));
++    start = end + 1;
++    if (line.empty() || line[0] == '#') continue;
++    const size_t eq = line.find('=');
++    if (eq == std::string::npos) continue;
++    const std::string k = trimAscii(line.substr(0, eq));
++    const std::string v = trimAscii(line.substr(eq + 1));
++    const long n = std::strtol(v.c_str(), nullptr, 10);
++    if (k == "dailyNewCap" && n >= 1 && n <= 200) config.dailyNewCap = static_cast<uint16_t>(n);
++    else if (k == "fullRefreshEvery" && n >= 1 && n <= 100) config.fullRefreshEvery = static_cast<uint16_t>(n);
++    else if (k == "flipDirection" && n >= 0 && n <= 2) config.flipDirection = static_cast<int>(n);
++    else if (k == "clocklessDay" && n >= 1) config.clocklessDay = static_cast<uint32_t>(n);
++  }
++}
++
++bool InkCardsActivity::saveConfig() {
++  std::string out;
++  out += "dailyNewCap=" + std::to_string(config.dailyNewCap) + "\n";
++  out += "fullRefreshEvery=" + std::to_string(config.fullRefreshEvery) + "\n";
++  out += "flipDirection=" + std::to_string(config.flipDirection) + "\n";
++  out += "clocklessDay=" + std::to_string(config.clocklessDay) + "\n";
++
++  const std::string temp = std::string(kConfigPath) + ".tmp";
++  FileWriter writer;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
++    safeClose(writer.file);
++    return false;
++  }
++  const bool ok = writer.write(out.data(), out.size()) == out.size() && writer.ok;
++  safeClose(writer.file);
++  if (!ok) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  if (!Storage.replaceFile(temp.c_str(), kConfigPath)) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  return true;
++}
++
++namespace {
++bool s_openReadingStatsNext = false;
++int s_lastDeckSel = 0;
++}
++
++void InkCardsActivity::openReadingStatsNext() { s_openReadingStatsNext = true; }
++
++namespace {
++void saveDeckShuffleSetting(bool shuffleOn) {
++  games::HighScoreData hs;
++  HalFile rf;
++  if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("INK", "/games/highscores.sav", rf) && rf) {
++    const size_t sz = rf.size();
++    if (sz == games::HighScoreData::kTotalSize) {
++      std::vector<uint8_t> buf(sz);
++      if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
++        (void)hs.deserialize(buf.data(), buf.size());
++      }
++    }
++  }
++  safeClose(rf);
++  hs.deckShuffle = shuffleOn;
++  Storage.mkdir("/games");
++  std::vector<uint8_t> out;
++  hs.serialize(out);
++  HalFile wf;
++  if (!Storage.openFileForWrite("INK", "/games/highscores.sav.tmp", wf) || !wf) {
++    safeClose(wf);
++    return;
++  }
++  const size_t wrote = wf.write(out.data(), out.size());
++  safeClose(wf);
++  if (wrote != out.size()) {
++    Storage.remove("/games/highscores.sav.tmp");
++    return;
++  }
++  Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav");
++}
++}  // namespace
++
++void InkCardsActivity::onEnter() {
++  LOG_INF("INK", "onEnter start build=%s %s", __DATE__, __TIME__);
++  Activity::onEnter();
++  flipsSinceFullRefresh = 0;
++  dayOverride = 0;
++  hasUndo = false;
++  // Load persisted UI theme (defaults to Night Ink = 1).
++  uiThemeId = 1u;
++  {
++    HalFile tf;
++    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("INK", "/games/highscores.sav", tf) && tf) {
++      const size_t sz = tf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        std::vector<uint8_t> buf(sz);
++        if (tf.read(buf.data(), sz) == static_cast<int>(sz)) {
++          games::HighScoreData hs;
++          if (hs.deserialize(buf.data(), buf.size())) {
++            uiThemeId = hs.themeId;
++            deckShuffle = hs.deckShuffle;
++            refreshCadenceIdx = hs.refreshCadenceIdx;
++          }
++        }
++      }
++    }
++    safeClose(tf);
++  }
++  LOG_INF("INK", "onEnter mkdir");
++  Storage.mkdir(kRoot);
++  Storage.mkdir(kDecks);
++  Storage.mkdir(kState);
++  LOG_INF("INK", "onEnter loadConfig");
++  loadConfig();
++  LOG_INF("INK", "onEnter scanDecks");
++  scanDecks();
++  LOG_INF("INK", "onEnter show count=%u", static_cast<unsigned>(decks.size()));
++  if (s_openReadingStatsNext) {
++    s_openReadingStatsNext = false;
++    statsShowReading = true;
++    computeGlobalStats();
++    show(Screen::Stats);
++  } else {
++    show(Screen::Decks);
++  }
++  LOG_INF("INK", "onEnter done");
++}
++
++void InkCardsActivity::onExit() {
++  LOG_INF("INK", "onExit start");
++  hasUndo = false;
++  session.reset();
++  deck.reset();
++  safeClose(source.file);
++  LOG_INF("INK", "onExit done");
++  Activity::onExit();
++}
++
++void InkCardsActivity::scanDecks() {
++  decks.clear();
++  const uint32_t day = effectiveDay();
++  auto scanDir = [&](const char* dirPath) {
++    LOG_INF("INK", "scanDir open %s", dirPath);
++    HalFile dir = Storage.open(dirPath);
++    if (!dir || !dir.isDirectory()) {
++      LOG_INF("INK", "scanDir skip %s open=%d", dirPath, dir ? 1 : 0);
++      safeClose(dir);
++      return;
++    }
++    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
++      char buf[256] = {};
++      entry.getName(buf, sizeof(buf));
++      const std::string name = buf;
++      const bool isDir = entry.isDirectory();
++      safeClose(entry);
++      LOG_INF("INK", "scanDir entry %s isDir=%d", name.c_str(), isDir ? 1 : 0);
++      if (isDir || name.size() <= 5 || name[0] == '.' || name.compare(name.size() - 5, 5, ".deck") != 0) continue;
++      const bool duplicate = std::any_of(decks.begin(), decks.end(),
++                                         [&](const DeckEntry& existing) { return existing.filename == name; });
++      if (duplicate) continue;
++
++      DeckEntry info;
++      info.filename = name;
++      info.path = std::string(dirPath) + "/" + name;
++      info.title = filenameStem(name);
++
++      FileReader dr;
++      LOG_INF("INK", "scanDir read %s", info.path.c_str());
++      if (Storage.openFileForRead("INK", info.path, dr.file) && dr.file) {
++        inkcards::DeckReader reader(dr);
++        if (reader.open()) {
++          if (!reader.header().name.empty()) info.title = reader.header().name;
++          info.cardCount = reader.cardCount();
++          if (info.cardCount > 0) {
++            inkcards::ReviewStore st;
++            const std::string rev = statePath(name);
++            FileReader rr;
++            if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
++              if (!st.load(rr)) st.reset();
++            }
++            safeClose(rr.file);
++            uint32_t due = 0;
++            uint32_t unseen = 0;
++            for (uint32_t i = 0; i < info.cardCount; ++i) {
++              uint32_t cid = 0;
++              if (!reader.readCardId(i, cid)) continue;
++              const auto* sched = st.find(cid);
++              if (!sched) {
++                ++unseen;
++              } else if (inkcards::isDue(*sched, day)) {
++                ++due;
++              }
++            }
++            const uint16_t introduced = (st.lastReviewDay != 0 && day <= st.lastReviewDay) ? st.newIntroduced : 0;
++            const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
++            info.dueCount = due + std::min(unseen, budget);
++            info.lastReviewDay = st.lastReviewDay;
++          }
++        }
++      }
++      safeClose(dr.file);
++      LOG_INF("INK", "scanDir deck %s cards=%u", info.filename.c_str(), static_cast<unsigned>(info.cardCount));
++      decks.push_back(std::move(info));
++    }
++    safeClose(dir);
++    LOG_INF("INK", "scanDir done %s", dirPath);
++  };
++  scanDir(kDecks);
++  scanDir(kRoot);
++  sortDecks();
++}
++
++void InkCardsActivity::sortDecks() {
++  std::sort(decks.begin(), decks.end(), [this](const DeckEntry& a, const DeckEntry& b) {
++    if (deckSortMode == 1u && a.lastReviewDay != b.lastReviewDay) return a.lastReviewDay > b.lastReviewDay;
++    return a.filename < b.filename;
++  });
++  if (s_lastDeckSel >= 0 && s_lastDeckSel < static_cast<int>(decks.size())) deckSel = s_lastDeckSel;
++  else if (deckSel >= static_cast<int>(decks.size())) deckSel = 0;
++}
++
++// Physical position (0 = leftmost) of the bottom button released this frame, or -1.
++// Uses MappedInputManager::mapLabels so hints and presses stay aligned across
++// Portrait and Landscape orientations.
++int InkCardsActivity::releasedSlot() const {
++  static constexpr MappedInputManager::Button kButtons[4] = {
++      MappedInputManager::Button::Back,
++      MappedInputManager::Button::Confirm,
++      MappedInputManager::Button::Left,
++      MappedInputManager::Button::Right,
++  };
++  const auto m = mappedInput.mapLabels("0", "1", "2", "3");
++  const char* at[4] = {m.btn1, m.btn2, m.btn3, m.btn4};
++  for (int i = 0; i < 4; ++i) {
++    if (!at[i] || at[i][0] < '0' || at[i][0] > '3' || at[i][1] != '\0') continue;
++    const int idx = at[i][0] - '0';
++    if (mappedInput.wasReleased(kButtons[idx])) return i;
++  }
++  return -1;
++}
++
++void InkCardsActivity::show(Screen s) {
++  screen = s;
++  requestUpdate();
++}
++
++void InkCardsActivity::fail(const char* text) {
++  message = text;
++  show(Screen::Message);
++}
++
++void InkCardsActivity::openDeck() {
++  RenderLock lock(*this);
++  hasUndo = false;
++  session.reset();
++  deck.reset();
++  safeClose(source.file);
++  deckKey = decks[deckSel].filename;
++  deckTitle = decks[deckSel].title;
++  const std::string path = decks[deckSel].path;
++  LOG_INF("INK", "openDeck %s", path.c_str());
++  if (!Storage.openFileForRead("INK", path, source.file) || !source.file) {
++    safeClose(source.file);
++    return fail("Cannot open deck");
++  }
++  deck = std::make_unique<inkcards::DeckReader>(source);
++  if (!deck->open() || deck->cardCount() == 0) {
++    deck.reset();
++    safeClose(source.file);
++    return fail("Deck is empty or damaged");
++  }
++  if (!deck->header().name.empty()) deckTitle = deck->header().name;
++
++  store.reset();
++  statusNotice.clear();
++  const std::string state = statePath(deckKey);
++  const std::string bak = backupPath(deckKey);
++  FileReader primary;
++  FileReader backup;
++  const bool hasPrimary =
++      Storage.exists(state.c_str()) && Storage.openFileForRead("INK", state, primary.file) && primary.file;
++  const bool hasBackup =
++      Storage.exists(bak.c_str()) && Storage.openFileForRead("INK", bak, backup.file) && backup.file;
++  if (hasPrimary || hasBackup) {
++    bool usedBackup = false;
++    if (hasPrimary) {
++      inkcards::ReviewStore::loadWithBackup(primary, hasBackup ? &backup : nullptr, store, usedBackup);
++    } else if (hasBackup && store.load(backup)) {
++      usedBackup = true;
++    }
++    if (usedBackup) statusNotice = "Recovered backup";
++  }
++  safeClose(primary.file);
++  safeClose(backup.file);
++  refreshModeStats();
++  show(Screen::Modes);
++}
++
++void InkCardsActivity::computeGlobalStats() {
++  globalStats = GlobalStats{};
++  globalStats.totalDecks = static_cast<uint32_t>(decks.size());
++  readingStats.reset();
++  {
++    const std::string rsPath = std::string(kState) + "/reading_stats.rev";
++    const std::string rsBak = rsPath + ".bak";
++    FileReader rpr, rbk;
++    const bool hasRp = Storage.exists(rsPath.c_str()) && Storage.openFileForRead("INK", rsPath, rpr.file) && rpr.file;
++    const bool hasRb = Storage.exists(rsBak.c_str()) && Storage.openFileForRead("INK", rsBak, rbk.file) && rbk.file;
++    if (hasRp || hasRb) {
++      bool usedBk = false;
++      if (hasRp) (void)inkcards::ReadingStats::loadWithBackup(rpr, hasRb ? &rbk : nullptr, readingStats, usedBk);
++      else if (hasRb) (void)readingStats.load(rbk);
++    }
++    safeClose(rpr.file);
++    safeClose(rbk.file);
++  }
++  const uint32_t day = effectiveDay();
++  for (const auto& d : decks) {
++    globalStats.totalCards += d.cardCount;
++    FileReader dr;
++    if (!Storage.openFileForRead("INK", d.path, dr.file) || !dr.file) {
++      safeClose(dr.file);
++      continue;
++    }
++    inkcards::DeckReader reader(dr);
++    if (reader.open() && reader.cardCount() > 0u) {
++      inkcards::ReviewStore st;
++      const std::string rev = statePath(d.filename);
++      FileReader rr;
++      if (Storage.exists(rev.c_str()) && Storage.openFileForRead("INK", rev, rr.file) && rr.file) {
++        if (!st.load(rr)) st.reset();
++      }
++      safeClose(rr.file);
++      if (st.streakDays > globalStats.maxStreak) globalStats.maxStreak = st.streakDays;
++      // Map active streak window onto the 7-day bar chart (index 6 = today).
++      if (st.lastReviewDay != 0u && day >= st.lastReviewDay) {
++        const uint32_t age = day - st.lastReviewDay;
++        const uint32_t activeDays = st.streakDays > 0u ? st.streakDays : 1u;
++        for (uint32_t s = 0u; s < activeDays && s < 7u; ++s) {
++          const uint32_t offset = age + s;
++          if (offset < 7u) {
++            const uint32_t weight = (offset == age && st.newIntroduced > 0u) ? st.newIntroduced : 1u;
++            globalStats.last7Days[6u - offset] += weight;
++          }
++        }
++      }
++      for (const auto& rec : st.records()) {
++        globalStats.totalReps += rec.sched.reps;
++        globalStats.totalLapses += rec.sched.lapses;
++        if (rec.sched.reps > 0u) {
++          if (rec.sched.easinessMilli < 2200u) ++globalStats.hardCount;
++          else if (rec.sched.easinessMilli > 2700u) ++globalStats.easyCount;
++          else ++globalStats.goodCount;
++        }
++      }
++      for (uint32_t i = 0u; i < reader.cardCount(); ++i) {
++        uint32_t cid = 0u;
++        if (!reader.readCardId(i, cid)) continue;
++        const auto* sched = st.find(cid);
++        if (!sched) {
++          ++globalStats.newCards;
++        } else if (inkcards::isDue(*sched, day)) {
++          ++globalStats.dueToday;
++        } else if (sched->reps >= 2u && sched->intervalDays >= 7u) {
++          ++globalStats.mastered;
++        } else {
++          ++globalStats.learning;
++        }
++      }
++    }
++    safeClose(dr.file);
++  }
++}
++
++void InkCardsActivity::drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total) {
++  renderer.drawRect(x, y, w, h, 1, true);
++  if (total == 0u || value == 0u) return;
++  const uint32_t clamped = value > total ? total : value;
++  const int inner = w - 4;
++  if (inner <= 0) return;
++  const int fillW = static_cast<int>((static_cast<uint64_t>(inner) * clamped) / total);
++  if (fillW > 0) renderer.fillRect(x + 2, y + 2, fillW, h - 4, true);
++}
++
++void InkCardsActivity::refreshModeStats() {
++  modeDueCount = 0;
++  modeNewCount = 0;
++  modeFlaggedCount = store.flaggedCount();
++  if (!deck || !deck->isOpen()) return;
++  const uint32_t day = effectiveDay();
++  uint32_t unseen = 0;
++  for (uint32_t i = 0; i < deck->cardCount(); ++i) {
++    uint32_t cid = 0;
++    if (!deck->readCardId(i, cid)) continue;
++    const auto* sched = store.find(cid);
++    if (!sched) {
++      ++unseen;
++    } else if (inkcards::isDue(*sched, day)) {
++      ++modeDueCount;
++    }
++  }
++  const uint16_t introduced = (store.lastReviewDay != 0 && day <= store.lastReviewDay) ? store.newIntroduced : 0;
++  const uint32_t budget = config.dailyNewCap > introduced ? (config.dailyNewCap - introduced) : 0;
++  modeNewCount = std::min(unseen, budget);
++  uint32_t mastered = 0u, reps = 0u, lapses = 0u;
++  for (const auto& rec : store.records()) {
++    reps += rec.sched.reps;
++    lapses += rec.sched.lapses;
++    if (rec.sched.reps >= 2u && rec.sched.intervalDays >= 7u) ++mastered;
++  }
++  inkcards::ReadinessInputs ri{deck->cardCount(), mastered, reps, lapses, store.streakDays};
++  modeReadiness = inkcards::computeReadinessScore(ri);
++}
++
++bool InkCardsActivity::saveState() {
++  const std::string path = statePath(deckKey);
++  const std::string bak = backupPath(deckKey);
++  const std::string temp = path + ".tmp";
++  FileWriter writer;
++  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
++    safeClose(writer.file);
++    return false;
++  }
++  const bool ok = store.save(writer) && writer.ok;
++  safeClose(writer.file);
++  if (!ok) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  // Verify written size + CRC32 before rotating the previous good save to .bak.
++  FileReader verify;
++  const bool verified = Storage.openFileForRead("INK", temp, verify.file) && verify.file &&
++                        verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
++                        inkcards::ReviewStore::verifyCrc(verify);
++  safeClose(verify.file);
++  if (!verified) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  if (Storage.exists(path.c_str())) {
++    Storage.replaceFile(path.c_str(), bak.c_str());
++  }
++  if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
++    Storage.remove(temp.c_str());
++    return false;
++  }
++  return true;
++}
++
++void InkCardsActivity::startStudy(bool flaggedOnly, bool weakOnly) {
++  hasUndo = false;
++  weakFilterMode = weakOnly;
++  sessionReviewed = 0u;
++  sessionGoodCount = 0u;
++  mode = Mode::Study;
++  inkcards::SessionConfig cfg;
++  cfg.newCardsPerDay = config.dailyNewCap;
++  cfg.flaggedOnly = flaggedOnly;
++  cfg.includeAll = !flaggedOnly;
++  cfg.shuffleSeed = deckShuffle ? (effectiveDay() ^ 0xA5A55A5Au) : 0u;
++  session = std::make_unique<inkcards::Session>(*deck, store, cfg);
++  if (!session->build(effectiveDay())) return fail("Could not start session");
++  if (flaggedOnly && !session->hasCurrent()) return fail("No flagged cards yet. Use Side Next while studying.");
++  loadStudyCard();
++}
++
++void InkCardsActivity::startExam() {
++  if (!deck || deck->cardCount() == 0u) return fail("Open a deck first");
++  std::vector<uint32_t> cards;
++  for (uint32_t i = 0u; i < deck->cardCount(); ++i) cards.push_back(i);
++  shuffle(cards);
++  if (cards.size() > 15u) cards.resize(15u);
++  queue = std::move(cards);
++  missed.clear();
++  pos = 0u;
++  score = 0;
++  mode = Mode::Exam;
++  examStartMs = millis();
++  examLastDrawnMin = 9999u;
++  exam.start(static_cast<uint32_t>(queue.size()), static_cast<uint32_t>(queue.size()) * 30u, examStartMs / 1000u);
++  loadQuestion();
++}
++
++void InkCardsActivity::loadStudyCard() {
++  if (!session->hasCurrent()) {
++    refreshModeStats();
++    if (sessionReviewed > 0u) return show(Screen::SessionSummary);
++    return fail("Nothing more due. Use Side Next -> New Day to study ahead.");
++  }
++  if (!deck->readCard(session->currentIndex(), card)) return fail("Card read error");
++  cloze = inkcards::parseCloze(card.front);
++  hintShown = false;
++  if (config.flipDirection == 1) {
++    cardReversed = true;
++  } else if (config.flipDirection == 2) {
++    cardReversed = (esp_random() & 1u) != 0;
++  } else {
++    cardReversed = false;
++  }
++  show(Screen::Front);
++}
++
++void InkCardsActivity::startQuiz(Mode m, std::vector<uint32_t> cards) {
++  mode = m;
++  if (cards.empty()) {
++    for (uint32_t i = 0; i < deck->cardCount(); ++i) cards.push_back(i);
++    shuffle(cards);
++    if (cards.size() > kQuizLength) cards.resize(kQuizLength);
++  }
++  queue = std::move(cards);
++  missed.clear();
++  pos = 0;
++  score = 0;
++  loadQuestion();
++}
++
++void InkCardsActivity::loadQuestion() {
++  if (pos >= queue.size()) {
++    if (mode == Mode::Exam) {
++      exam.finish(millis() / 1000u);
++      return show(Screen::ExamSummary);
++    }
++    return show(Screen::Results);
++  }
++  if (!deck->readCard(queue[pos], card)) return fail("Card read error");
++
++  std::vector<std::string> wrong = splitHint(card.hint, card.back);
++  // A single hint without '|' is an ordinary hint, not a wrong answer.
++  if (card.hint.find('|') == std::string::npos) wrong.clear();
++  const size_t need = mode == Mode::Choice ? 3 : 1;
++  inkcards::DeckCard other;
++  auto consider = [&](uint32_t i) {
++    if (wrong.size() >= need || !deck->readCard(i, other)) return;
++    const std::string cand = trimAscii(other.back);
++    const std::string candKey = lowerAscii(cand);
++    if (cand.empty() || candKey == lowerAscii(trimAscii(card.back))) return;
++    for (const auto& w : wrong) {
++      if (lowerAscii(w) == candKey) return;
++    }
++    wrong.push_back(cand);
++  };
++  const uint32_t count = deck->cardCount();
++  for (int tries = 0; tries < 24 && wrong.size() < need; ++tries) consider(esp_random() % count);
++  for (uint32_t i = 0; i < count && wrong.size() < need; ++i) consider(i);
++  if (wrong.size() < need) return fail("This quiz needs more distinct answers in the deck");
++
++  if (mode == Mode::Choice || mode == Mode::Exam) {
++    correct = esp_random() % 4;
++    for (int i = 0, w = 0; i < 4; ++i) options[i] = i == correct ? card.back : wrong[w++];
++  } else {
++    correct = esp_random() % 2;  // 0 = shown answer is true, 1 = false
++    options[0] = correct == 0 ? card.back : wrong[0];
++  }
++  show(mode == Mode::Exam ? Screen::Exam : Screen::Question);
++}
++
++void InkCardsActivity::advanceDay() {
++  const uint32_t r = rtcToday();
++  if (r == 0) {
++    config.clocklessDay = std::max(config.clocklessDay, store.lastReviewDay) + 1;
++    saveConfig();
++    dayOverride = 0;
++  } else {
++    const uint32_t base = std::max(effectiveDay(), store.lastReviewDay);
++    dayOverride = base + 1;
++  }
++  hasUndo = false;
++  refreshModeStats();
++  fail("Advanced to next study day");
++}
++
++void InkCardsActivity::resetDeckProgress() {
++  const std::string rev = statePath(deckKey);
++  const std::string bak = backupPath(deckKey);
++  if (Storage.exists(rev.c_str())) Storage.remove(rev.c_str());
++  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
++  store.reset();
++  session.reset();
++  statusNotice.clear();
++  hasUndo = false;
++  dayOverride = 0;
++  refreshModeStats();
++  fail("Deck progress reset");
++}
++
++void InkCardsActivity::loop() {
++  // Side "page forward": Stats from Decks, Tools from Modes, Next Sleep from Settings, or Star/Unstar in Study.
++  if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
++    if (screen == Screen::Decks) {
++      statsShowReading = false;
++      computeGlobalStats();
++      return show(Screen::Stats);
++    }
++    if (screen == Screen::Stats) {
++      if (statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++      else statsShowReading = true;
++      return requestUpdate();
++    }
++    if (screen == Screen::Settings) {
++      deckShuffle = !deckShuffle;
++      saveDeckShuffleSetting(deckShuffle);
++      return requestUpdate();
++    }
++    if (screen == Screen::Modes && deck && deck->isOpen()) return show(Screen::Tools);
++    if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent()) {
++      RenderLock lock(*this);
++      const uint32_t cid = session->currentCardId();
++      const bool prevFlag = store.isFlagged(cid);
++      store.setFlagged(cid, !prevFlag);
++      if (!saveState()) {
++        store.setFlagged(cid, prevFlag);
++        return fail("Could not save flag");
++      }
++      refreshModeStats();
++      return requestUpdate();
++    }
++  }
++  // Side "page back": undo last grade in Study when available; otherwise step up one level.
++  if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
++    if ((screen == Screen::Front || screen == Screen::Back) && hasUndo && session) {
++      RenderLock lock(*this);
++      const auto current = session->snapshot();
++      session->restore(lastSnap);
++      if (!saveState()) {
++        session->restore(current);
++        return fail("Could not undo last grade");
++      }
++      hasUndo = false;
++      refreshModeStats();
++      return loadStudyCard();
++    }
++    if (screen == Screen::Decks) return onGoHome();
++    if (screen == Screen::Stats) return show(Screen::Decks);
++    if (screen == Screen::Modes || !deck || !deck->isOpen()) {
++      scanDecks();
++      return show(Screen::Decks);
++    }
++    refreshModeStats();
++    return show(Screen::Modes);
++  }
++  if (screen == Screen::Decks && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
++    deckSortMode = static_cast<uint8_t>((deckSortMode + 1u) % 2u);
++    sortDecks();
++    deckSel = 0;
++    return requestUpdate();
++  }
++  const int slot = releasedSlot();
++  if (slot < 0) return;
++
++  switch (screen) {
++    case Screen::Decks: {
++      if (slot == 0) return onGoHome();
++      if (decks.empty()) return;
++      const int n = static_cast<int>(decks.size());
++      if (slot == 1) { s_lastDeckSel = deckSel; return openDeck(); }
++      deckSel = (deckSel + (slot == 2 ? n - 1 : 1)) % n;
++      s_lastDeckSel = deckSel;
++      return requestUpdate();
++    }
++    case Screen::Stats:
++      if (slot == 0) return show(Screen::Decks);
++      if (slot == 1 && statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++      else statsShowReading = !statsShowReading;
++      return requestUpdate();
++    case Screen::Modes: {
++      RenderLock lock(*this);
++      if (slot == 0) {
++        scanDecks();
++        return show(Screen::Decks);
++      }
++      if (slot == 1) return startStudy(false);
++      return startQuiz(slot == 2 ? Mode::Choice : Mode::TrueFalse, {});
++    }
++    case Screen::Tools: {
++      RenderLock lock(*this);
++      if (slot == 0) return startStudy(true, false);
++      if (slot == 1) return startExam();
++      if (slot == 2) return show(Screen::Settings);
++      if (slot == 3) return show(Screen::ConfirmReset);
++      return;
++    }
++    case Screen::Settings: {
++      static constexpr uint16_t kNewCaps[] = {5, 10, 15, 20, 30, 50, 100};
++      static constexpr uint16_t kRefreshOpts[] = {4, 8, 12, 20, 40};
++      if (slot == 0) {
++        if (!saveConfig()) return fail("Could not save config");
++        refreshModeStats();
++        return show(Screen::Modes);
++      }
++      if (slot == 1) config.dailyNewCap = nextValue(config.dailyNewCap, kNewCaps, 7);
++      if (slot == 2) config.fullRefreshEvery = nextValue(config.fullRefreshEvery, kRefreshOpts, 5);
++      if (slot == 3) config.flipDirection = (config.flipDirection + 1) % 3;
++      return requestUpdate();
++    }
++    case Screen::ConfirmReset: {
++      if (slot == 0) return show(Screen::Modes);
++      if (slot == 1) return resetDeckProgress();
++      return;
++    }
++    case Screen::Front:
++      if (slot == 0 && hasSingleHint(card.hint)) {
++        hintShown = !hintShown;
++        return requestUpdate();
++      }
++      return show(Screen::Back);
++    case Screen::Back: {
++      RenderLock lock(*this);
++      if (!session) return show(Screen::Modes);
++      const auto snap = session->snapshot();
++      if (!weakFilterMode) {
++        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
++        if (!saveState()) {
++          session->restore(snap);
++          return fail("Could not save progress");
++        }
++      } else {
++        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
++        session->restore(snap);
++      }
++      ++sessionReviewed;
++      if (slot >= 2) ++sessionGoodCount;
++      lastSnap = snap;
++      hasUndo = !weakFilterMode;
++      refreshModeStats();
++      loadStudyCard();
++      return;
++    }
++    case Screen::Exam: {
++      const bool ok = (slot == correct);
++      exam.recordAnswer(queue[pos], ok);
++      if (ok) ++score;
++      else missed.push_back(queue[pos]);
++      ++pos;
++      return loadQuestion();
++    }
++    case Screen::ExamSummary:
++      if (slot == 0) {
++        refreshModeStats();
++        return show(Screen::Modes);
++      }
++      if (slot == 1 && !missed.empty()) return startQuiz(Mode::Choice, missed);
++      return;
++    case Screen::SessionSummary:
++      refreshModeStats();
++      return show(Screen::Modes);
++    case Screen::Question:
++      if (mode == Mode::TrueFalse && slot > 1) return;
++      chosen = slot;
++      if (chosen == correct) {
++        ++score;
++      } else {
++        missed.push_back(queue[pos]);
++      }
++      return show(Screen::Feedback);
++    case Screen::Feedback: {
++      RenderLock lock(*this);
++      ++pos;
++      return loadQuestion();
++    }
++    case Screen::Results: {
++      RenderLock lock(*this);
++      if (slot == 0) {
++        refreshModeStats();
++        return show(Screen::Modes);
++      }
++      if (slot == 1 && !missed.empty()) return startQuiz(mode, missed);
++      return;
++    }
++    case Screen::Message:
++      if (deck && deck->isOpen()) {
++        refreshModeStats();
++        return show(Screen::Modes);
++      }
++      scanDecks();
++      return show(Screen::Decks);
++  }
++}
++
++int InkCardsActivity::drawBlock(int font, int y, const std::string& text, int maxLines, int maxBottomY) {
++  const auto p = x4c::makePalette(uiThemeId);
++  const int lh = renderer.getLineHeight(font);
++  if (y + lh > maxBottomY) return y;
++  for (const auto& line : renderer.wrappedText(font, text.c_str(), renderer.getScreenWidth() - 2 * x4c::kEdgeMargin, maxLines)) {
++    if (y + lh > maxBottomY) break;
++    renderer.drawText(font, x4c::kEdgeMargin, y, line.c_str(), p.ink);
++    y += lh;
++  }
++  return std::min(y + 14, maxBottomY);
++}
++
++void InkCardsActivity::render(RenderLock&&) {
++  const auto p = x4c::makePalette(uiThemeId);
++  display.setInverted(false);
++  renderer.clearScreen(p.bgByte);
++
++  const int screenW = renderer.getScreenWidth();
++  const int screenH = renderer.getScreenHeight();
++  const int footerH = UITheme::getInstance().getMetrics().buttonHintsHeight;
++  const int pad = x4c::kEdgeMargin;
++  const int innerW = screenW - 2 * pad;
++  const int maxBottomY = screenH - footerH - 12;
++  const char* hint[4] = {"", "", "", ""};
++  auto set = [&hint](const char* a, const char* b, const char* c, const char* d) {
++    hint[0] = a, hint[1] = b, hint[2] = c, hint[3] = d;
++  };
++  int y = x4c::kHeaderH + 16;
++
++  auto drawBarChart = [&](const char* heading, const uint32_t vals[7]) {
++    if (y + 104 > maxBottomY) return;
++    renderer.drawText(SMALL_FONT_ID, pad, y, heading, p.ink, EpdFontFamily::BOLD);
++    uint32_t peak = 0u;
++    int peakIdx = 0;
++    for (int d = 0; d < 7; ++d) {
++      if (vals[d] > peak) {
++        peak = vals[d];
++        peakIdx = d;
++      }
++    }
++    const uint32_t scale = peak > 0u ? peak : 1u;
++    const int labelY = y + 20;
++    const int chartY = labelY + renderer.getLineHeight(SMALL_FONT_ID) + 2;
++    const int chartH = std::max(44, std::min(72, maxBottomY - chartY - 26));
++    const int colW = innerW / 7;
++    static const char* kDays[7] = {"M", "T", "W", "T", "F", "S", "S"};
++    for (int d = 0; d < 7; ++d) {
++      const int bx = pad + d * colW + 5;
++      const int bw = std::max(10, colW - 10);
++      const int bh = static_cast<int>((static_cast<uint64_t>(chartH) * vals[d]) / scale);
++      renderer.drawRect(bx, chartY, bw, chartH, 1, p.ink);
++      if (bh > 0) renderer.fillRect(bx + 2, chartY + chartH - bh, bw - 4, bh, p.ink);
++      if (peak > 0u && d == peakIdx) {
++        const std::string pk = std::to_string(peak);
++        const int pw = renderer.getTextWidth(SMALL_FONT_ID, pk.c_str(), EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, bx + (bw - pw) / 2, labelY, pk.c_str(), p.ink, EpdFontFamily::BOLD);
++      }
++      const int dw = renderer.getTextWidth(SMALL_FONT_ID, kDays[d]);
++      renderer.drawText(SMALL_FONT_ID, bx + (bw - dw) / 2, chartY + chartH + 5, kDays[d], p.ink);
++    }
++  };
++
++  switch (screen) {
++    case Screen::Decks: {
++      const int total = static_cast<int>(decks.size());
++      const int pages = total > 0 ? (total + 9) / 10 : 1;
++      const int page = total > 0 ? (deckSel / 10) + 1 : 1;
++      const char* sortLbl = deckSortMode == 1u ? "LAST" : "A-Z";
++      const std::string badge = total > 10 ? (std::string(sortLbl) + " P" + std::to_string(page) + "/" + std::to_string(pages))
++                                           : (std::string(sortLbl) + " " + std::to_string(total));
++      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// DECKS", badge.c_str(), "STATS>", false, 0u, p,
++                         UI_10_FONT_ID, SMALL_FONT_ID);
++      if (decks.empty()) {
++        x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);
++        renderer.drawCenteredText(UI_10_FONT_ID, y + 40, "No decks found", p.ink, EpdFontFamily::BOLD);
++        renderer.drawCenteredText(SMALL_FONT_ID, y + 72, "Add .deck files to /inkcards/", p.ink);
++      } else {
++        const int first = deckSel / 10 * 10;
++        const int rowH = 54;
++        for (int i = first; i < total && i < first + 10 && y + rowH <= maxBottomY; ++i) {
++          const auto& d = decks[i];
++          std::string rightTag = d.cardCount > 0 ? std::to_string(d.cardCount) : "";
++          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, d.title.c_str(),
++                            rightTag.empty() ? nullptr : rightTag.c_str(), i == deckSel, p, UI_10_FONT_ID,
++                            SMALL_FONT_ID);
++          y += rowH;
++        }
++      }
++      set("Home", "Open", "Up", "Down");
++      break;
++    }
++    case Screen::Stats: {
++      uint32_t readPulse[7];
++      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
++      const int pulseH = 66;
++      if (statsShowReading) {
++        const char* winTag = statsWindowMode == 0u ? "W 7D" : (statsWindowMode == 1u ? "M 30D" : "Y 12M");
++        const uint32_t winPages = statsWindowMode == 0u ? readingStats.weeklyPages()
++                                : (statsWindowMode == 1u ? readingStats.monthlyPages() : readingStats.yearlyPagesSum());
++        const uint32_t winMins = statsWindowMode == 0u ? readingStats.weeklyMinutes()
++                               : (statsWindowMode == 1u ? readingStats.monthlyMinutes : readingStats.yearlyMinutesSum());
++        x4c::drawStatusBar(renderer, screenW, "STATS", "// READING", winTag, "TAB 2/2", false, 0u, p,
++                           UI_10_FONT_ID, SMALL_FONT_ID);
++        x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
++                           "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
++        y += pulseH + 14;
++        x4c::drawCardFrame(renderer, pad, y, innerW, 162, p, false);
++        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 12, winTag, p.ink, p.bg, 7, 2);
++        const std::string wLbl = std::string(statsWindowMode == 0u ? "[W] " : " W  ") +
++                                 (statsWindowMode == 1u ? "[M] " : " M  ") +
++                                 (statsWindowMode == 2u ? "[Y]" : " Y");
++        const int ww = renderer.getTextWidth(SMALL_FONT_ID, wLbl.c_str(), EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, pad + innerW - ww - 14, y + 14, wLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 42,
++                          (std::to_string(winPages) + "p  |  " + std::to_string(winMins) + "m  |  " +
++                           std::to_string(readingStats.streakDays) + "d") .c_str(),
++                          p.ink, EpdFontFamily::BOLD);
++        const std::string gLbl = "GOAL " + std::to_string(readingStats.todayMinutes) + "/" +
++                                 std::to_string(readingStats.dailyGoalMinutes) + "m (" +
++                                 std::to_string(readingStats.goalProgressPercent()) + "%)";
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 76, gLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++        x4c::drawSegmentedBar(renderer, pad + 14, y + 96, innerW - 28, 10, readingStats.todayMinutes,
++                              readingStats.dailyGoalMinutes > 0u ? readingStats.dailyGoalMinutes : 20u, 14, p.ink);
++        const std::string lastBook = readingStats.lastBookTitle[0] != '\0' ? readingStats.lastBookTitle : "None yet";
++        const std::string bookDur = inkcards::ReadingStats::formatDuration(readingStats.lastBookMinutes);
++        const std::string lastLine = "Last: " + lastBook + " (" + std::to_string(readingStats.lastBookPercent) + "%" +
++                                     (bookDur.empty() ? ")" : (", " + bookDur + ")"));
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 114, lastLine.c_str(), p.ink);
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 136,
++                          ("All: " + std::to_string(readingStats.totalPages) + "p  Done: " +
++                           std::to_string(readingStats.booksFinished) + "  Today: " +
++                           std::to_string(readingStats.todayPages) + "p").c_str(),
++                          p.ink);
++        y += 180;
++        uint32_t pageVals[7];
++        for (int d = 0; d < 7; ++d) pageVals[d] = readingStats.pagesPerDay[d];
++        drawBarChart("7-DAY PAGES READ", pageVals);
++        set("Back", "W/M/Y", "Cards", "Cards");
++        break;
++      }
++      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
++      const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
++      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "TAB 1/2", false, 0u, p,
++                         UI_10_FONT_ID, SMALL_FONT_ID);
++      x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
++                         "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
++      y += pulseH + 14;
++      x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, false);
++      renderer.drawText(UI_12_FONT_ID, pad + 14, y + 18,
++                        (std::to_string(globalStats.totalDecks) + " decks  |  " +
++                         std::to_string(globalStats.totalCards) + " cards")
++                            .c_str(),
++                        p.ink, EpdFontFamily::BOLD);
++      const std::string retStr = reviews > 0u ? (std::to_string(retention) + "%") : "--";
++      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 58,
++                        ("Streak: " + std::to_string(globalStats.maxStreak) + "d   Retention: " + retStr +
++                         "   Reviews: " + std::to_string(reviews))
++                            .c_str(),
++                        p.ink);
++      y += 104;
++      auto rowBar = [&](const char* label, uint32_t val) {
++        if (y + 30 > maxBottomY) return;
++        const std::string ltxt = std::string(label) + "  " + std::to_string(val);
++        renderer.drawText(SMALL_FONT_ID, pad, y + 1, ltxt.c_str(), p.ink, EpdFontFamily::BOLD);
++        x4c::drawSegmentedBar(renderer, pad + 118, y + 2, innerW - 118, 12, val, globalStats.totalCards, 14, p.ink);
++        y += 30;
++      };
++      rowBar("DUE", globalStats.dueToday);
++      rowBar("NEW", globalStats.newCards);
++      rowBar("LEARN", globalStats.learning);
++      rowBar("MASTER", globalStats.mastered);
++      if (y + 38 < maxBottomY) {
++        const uint32_t totB = globalStats.totalLapses + globalStats.hardCount + globalStats.goodCount + globalStats.easyCount;
++        const std::string rLbl = "RET  A" + std::to_string(globalStats.totalLapses) + " H" +
++                                 std::to_string(globalStats.hardCount) + " G" + std::to_string(globalStats.goodCount) +
++                                 " E" + std::to_string(globalStats.easyCount);
++        renderer.drawText(SMALL_FONT_ID, pad, y, rLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++        y += renderer.getLineHeight(SMALL_FONT_ID) + 2;
++        renderer.drawRect(pad, y, innerW, 10, 1, p.ink);
++        if (totB > 0u) {
++          int cx = pad + 1;
++          const int usable = innerW - 2;
++          const int wA = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.totalLapses) / totB);
++          const int wH = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.hardCount) / totB);
++          const int wG = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.goodCount) / totB);
++          const int wE = std::max(0, usable - wA - wH - wG);
++          if (wA > 0) { renderer.fillRect(cx, y + 1, wA, 8, p.ink); cx += wA; }
++          if (wH > 0) { for (int dx = 0; dx < wH; dx += 3) renderer.fillRect(cx + dx, y + 1, 2, 8, p.ink); cx += wH; }
++          if (wG > 0) { renderer.fillRect(cx, y + 3, wG, 4, p.ink); cx += wG; }
++          if (wE > 0) { renderer.fillRect(cx, y + 1, wE, 2, p.ink); renderer.fillRect(cx, y + 7, wE, 2, p.ink); }
++        }
++        y += 16;
++      }
++      drawBarChart("7-DAY STUDY ACTIVITY", globalStats.last7Days);
++      set("Back", "Reading", "Reading", "Reading");
++      break;
++    }
++    case Screen::Modes: {
++      x4c::drawStatusBar(renderer, screenW, "DECK", "// MODE",
++                         (std::to_string(modeReadiness) + "% READY").c_str(), nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y, innerW, 134, p, false);
++      y = y + 16;
++      const auto tLines = renderer.wrappedText(UI_12_FONT_ID, deckTitle.c_str(), innerW - 28, 2);
++      for (const auto& ln : tLines) {
++        renderer.drawText(UI_12_FONT_ID, pad + 14, y, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++        y += renderer.getLineHeight(UI_12_FONT_ID);
++      }
++      const std::string meta = std::to_string(deck->cardCount()) + " cards  |  " + std::to_string(modeDueCount) +
++                               " due  |  " + std::to_string(modeNewCount) + " new";
++      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 10, meta.c_str(), p.ink);
++      y += 42;
++      x4c::drawSegmentedBar(renderer, pad + 14, y, innerW - 28, 12, modeReadiness, 100u, 16, p.ink);
++      y = x4c::kHeaderH + 174;
++      if (!statusNotice.empty()) y = drawBlock(SMALL_FONT_ID, y, statusNotice, 1, maxBottomY);
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Study (SM-2 Spaced Rep)", "SEL", true, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      y += 58;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Multiple Choice Quiz", "QUIZ", false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      y += 58;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "True / False Rapid", "T/F", false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      y += 68;
++      if (y + 20 < maxBottomY) {
++        renderer.drawText(SMALL_FONT_ID, pad, y,
++                          ("Side Next: Options  (" + std::to_string(modeFlaggedCount) + " flagged)").c_str(), p.ink);
++      }
++      set("Back", "Study", "Quiz", "T/F");
++      break;
++    }
++    case Screen::Tools: {
++      x4c::drawStatusBar(renderer, screenW, "DECK", "// OPTIONS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Cram Flagged Cards",
++                        std::to_string(modeFlaggedCount).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Timed Mock Exam", "EXAM", false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Deck Settings",
++                        std::to_string(config.dailyNewCap).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      set("Flagged", "Exam", "Settings", "Reset");
++      break;
++    }
++    case Screen::Settings: {
++      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// SETTINGS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Daily New Cap", std::to_string(config.dailyNewCap).c_str(),
++                        false, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Full Refresh Every",
++                        (std::to_string(config.fullRefreshEvery) + " FLIPS").c_str(), false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Flip Direction", flipDirectionLabel(config.flipDirection),
++                        false, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Shuffle (Side Next)",
++                        deckShuffle ? "ON" : "OFF", false, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      y += 56;
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, "Sleep Art (10 Slots)",
++                        SleepActivity::artName(SleepActivity::currentArtIndex()), false, p, UI_10_FONT_ID,
++                        SMALL_FONT_ID);
++      set("Save", "New+", "Refr+", "Flip");
++      break;
++    }
++    case Screen::ConfirmReset: {
++      x4c::drawStatusBar(renderer, screenW, "RESET", "// CONFIRM", "WARN", nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y + 40, innerW, 170, p, true);
++      renderer.drawCenteredText(UI_12_FONT_ID, y + 70, "Reset Progress?", p.ink, EpdFontFamily::BOLD);
++      const auto wl = renderer.wrappedText(SMALL_FONT_ID,
++                                           (std::string("Delete saved .rev history for \"") + deckTitle + "\"? Your .deck stays.").c_str(),
++                                           innerW - 40, 3);
++      int wy = y + 114;
++      for (const auto& ln : wl) {
++        renderer.drawCenteredText(SMALL_FONT_ID, wy, ln.c_str(), p.ink);
++        wy += renderer.getLineHeight(SMALL_FONT_ID) + 2;
++      }
++      set("Cancel", "Reset", "", "");
++      break;
++    }
++    case Screen::Front:
++    case Screen::Back: {
++      std::string pill = session && session->isFlaggedOnly() ? "CRAM" : (session && session->currentIsNew() ? "NEW" : "STUDY");
++      std::string rightTxt;
++      if (session) {
++        const auto st = session->stats();
++        rightTxt = std::to_string(st.remaining) + " LEFT";
++      }
++      x4c::drawStatusBar(renderer, screenW, "STUDY", "// CARD", pill.c_str(),
++                         rightTxt.empty() ? nullptr : rightTxt.c_str(), false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      const std::string clozePrompt = cloze.hasCloze ? cloze.maskedPrompt : card.front;
++      const std::string clozeAnswer = cloze.hasCloze ? cloze.answerText : card.back;
++      const std::string& prompt = cardReversed ? clozeAnswer : clozePrompt;
++      const std::string& answer = cardReversed ? clozePrompt : clozeAnswer;
++
++      const int cardH = screen == Screen::Front ? std::min(340, maxBottomY - y - 48) : std::min(220, (maxBottomY - y) / 2 - 12);
++      x4c::drawCardFrame(renderer, pad, y, innerW, cardH, p, false);
++      int py = y + 18;
++      if (store.isFlagged(session ? session->currentCardId() : 0u)) {
++        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, py, "FLAGGED", p.ink, p.bg, 6, 2);
++        py += renderer.getLineHeight(SMALL_FONT_ID) + 12;
++      }
++      for (const auto& ln : renderer.wrappedText(UI_12_FONT_ID, prompt.c_str(), innerW - 32, 7)) {
++        if (py + renderer.getLineHeight(UI_12_FONT_ID) > y + cardH - 12) break;
++        renderer.drawText(UI_12_FONT_ID, pad + 16, py, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++        py += renderer.getLineHeight(UI_12_FONT_ID);
++      }
++
++      if (screen == Screen::Front) {
++        const bool canHint = hasSingleHint(card.hint);
++        if (canHint && hintShown) {
++          y += cardH + 16;
++          drawBlock(UI_10_FONT_ID, y, "Hint: " + trimAscii(card.hint), 3, maxBottomY);
++        }
++        set(canHint ? (hintShown ? "Hide" : "Hint") : "Show", "Show", "Show", "Show");
++        break;
++      }
++
++      y += cardH + 16;
++      const int ansH = std::max(120, maxBottomY - y - 10);
++      x4c::drawCardFrame(renderer, pad, y, innerW, ansH, p, true);
++      int ay = y + 16;
++      x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, ay, "ANSWER", p.ink, p.bg, 7, 2);
++      ay += renderer.getLineHeight(SMALL_FONT_ID) + 12;
++      const std::string* fields[] = {&card.pinyin, &answer, &card.example, &card.notes};
++      for (const std::string* field : fields) {
++        if (field->empty()) continue;
++        const int fid = (field == &answer) ? UI_12_FONT_ID : UI_10_FONT_ID;
++        const auto sty = (field == &answer) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++        for (const auto& ln : renderer.wrappedText(fid, field->c_str(), innerW - 32, 4)) {
++          if (ay + renderer.getLineHeight(fid) > y + ansH - 12) break;
++          renderer.drawText(fid, pad + 16, ay, ln.c_str(), p.ink, sty);
++          ay += renderer.getLineHeight(fid);
++        }
++        ay += 6;
++      }
++      set("Again", "Hard", "Good", "Easy");
++      break;
++    }
++    case Screen::Question:
++    case Screen::Feedback: {
++      const std::string qCount = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
++      x4c::drawStatusBar(renderer, screenW, "QUIZ", "// ACTIVE", qCount.c_str(), nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
++      const bool done = screen == Screen::Feedback;
++      if (mode == Mode::Choice) {
++        for (int i = 0; i < 4; ++i) {
++          const bool sel = done && i == correct;
++          const std::string tag = done ? (i == correct ? "OK" : (i == chosen ? "YOU" : "")) : "";
++          const int rowH = 54;
++          if (y + rowH > maxBottomY) break;
++          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, options[i].c_str(),
++                            tag.empty() ? nullptr : tag.c_str(), sel, p, UI_10_FONT_ID, SMALL_FONT_ID);
++          y += rowH + 6;
++        }
++        set("A", "B", "C", "D");
++      } else {
++        x4c::drawCardFrame(renderer, pad, y + 12, innerW, 120, p, false);
++        renderer.drawCenteredText(UI_12_FONT_ID, y + 54, (options[0] + " ?").c_str(), p.ink, EpdFontFamily::BOLD);
++        y += 148;
++        set("True", "False", "", "");
++      }
++      if (done) {
++        x4c::drawPillTag(renderer, UI_10_FONT_ID, pad, y + 6, chosen == correct ? "CORRECT" : "WRONG", p.ink, p.bg, 8, 3);
++        y += 40;
++        if (mode == Mode::TrueFalse && correct == 1) y = drawBlock(UI_10_FONT_ID, y, "Answer: " + card.back, 2, maxBottomY);
++        if (!card.notes.empty()) drawBlock(SMALL_FONT_ID, y, card.notes, 3, maxBottomY);
++        set("Next", "Next", "Next", "Next");
++      }
++      break;
++    }
++    case Screen::Exam: {
++      const uint32_t nowSec = millis() / 1000u;
++      const uint32_t rem = exam.remainingSeconds(nowSec);
++      const std::string tStr = std::to_string(rem / 60u) + ":" + (rem % 60u < 10u ? "0" : "") + std::to_string(rem % 60u);
++      const std::string qBadge = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
++      x4c::drawStatusBar(renderer, screenW, "EXAM", "// TIMED", qBadge.c_str(), tStr.c_str(), false, 0u, p,
++                         UI_10_FONT_ID, SMALL_FONT_ID);
++      x4c::drawSegmentedBar(renderer, pad, y, innerW, 12, rem, exam.limitSeconds(), 20, p.ink);
++      y += 28;
++      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
++      for (int i = 0; i < 4; ++i) {
++        const int rowH = 54;
++        if (y + rowH > maxBottomY) break;
++        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, options[i].c_str(), nullptr, false, p, UI_10_FONT_ID,
++                          SMALL_FONT_ID);
++        y += rowH + 6;
++      }
++      set("A", "B", "C", "D");
++      break;
++    }
++    case Screen::ExamSummary: {
++      const uint32_t nowSec = millis() / 1000u;
++      x4c::drawStatusBar(renderer, screenW, "EXAM", "// COMPLETE", (std::to_string(exam.scorePercent()) + "%").c_str(),
++                         nullptr, false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y + 20, innerW, 190, p, true);
++      renderer.drawCenteredText(UI_12_FONT_ID, y + 50, ("SCORE: " + std::to_string(exam.scorePercent()) + "%").c_str(),
++                                p.ink, EpdFontFamily::BOLD);
++      renderer.drawCenteredText(UI_10_FONT_ID, y + 96,
++                                (std::to_string(exam.correctCount()) + "/" + std::to_string(exam.totalQuestions()) +
++                                 "  |  " + std::to_string(exam.avgSecPerQuestion(nowSec)) + "s/q")
++                                    .c_str(),
++                                p.ink);
++      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("DECK READINESS: " + std::to_string(modeReadiness) + "%").c_str(),
++                                p.ink);
++      x4c::drawSegmentedBar(renderer, pad + 24, y + 162, innerW - 48, 12, exam.scorePercent(), 100u, 16, p.ink);
++      set("Done", missed.empty() ? "" : "Mistakes", "", "");
++      break;
++    }
++    case Screen::SessionSummary: {
++      const uint32_t acc = sessionReviewed > 0u ? (sessionGoodCount * 100u) / sessionReviewed : 0u;
++      x4c::drawStatusBar(renderer, screenW, "SESSION", "// SUMMARY", "DONE", nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y + 20, innerW, 190, p, true);
++      renderer.drawCenteredText(UI_12_FONT_ID, y + 50, ("+" + std::to_string(sessionReviewed) + " REVIEWED").c_str(),
++                                p.ink, EpdFontFamily::BOLD);
++      renderer.drawCenteredText(UI_10_FONT_ID, y + 96, ("ACCURACY: " + std::to_string(acc) + "%").c_str(), p.ink);
++      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("READINESS: " + std::to_string(modeReadiness) + "%").c_str(),
++                                p.ink);
++      x4c::drawSegmentedBar(renderer, pad + 24, y + 162, innerW - 48, 12, acc, 100u, 16, p.ink);
++      set("Done", "Done", "Done", "Done");
++      break;
++    }
++    case Screen::Results:
++      x4c::drawStatusBar(renderer, screenW, "QUIZ", "// RESULTS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y + 30, innerW, 150, p, true);
++      renderer.drawCenteredText(UI_12_FONT_ID, y + 66,
++                                ("SCORE: " + std::to_string(score) + " / " + std::to_string(queue.size())).c_str(), p.ink,
++                                EpdFontFamily::BOLD);
++      x4c::drawSegmentedBar(renderer, pad + 24, y + 124, innerW - 48, 12, static_cast<uint32_t>(score),
++                            static_cast<uint32_t>(queue.size()), 12, p.ink);
++      set("Done", missed.empty() ? "" : "Missed", "", "");
++      break;
++    case Screen::Message:
++      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// NOTICE", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      x4c::drawCardFrame(renderer, pad, y + 40, innerW, 160, p, false);
++      drawBlock(UI_10_FONT_ID, y + 70, message, 4, maxBottomY);
++      set("OK", "OK", "OK", "OK");
++      break;
++  }
++
++  x4c::drawFooterBar(renderer, screenW, screenH, footerH, hint, p, SMALL_FONT_ID);
++  const uint16_t cfgCad = games::HighScoreData::cadenceTurns(refreshCadenceIdx);
++  const int refreshEvery = cfgCad > 0u ? (uiThemeId == 2u ? std::max(4, static_cast<int>(cfgCad / 2u)) : static_cast<int>(cfgCad))
++                                       : (config.fullRefreshEvery > 0 ? config.fullRefreshEvery : 0);
++  const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != uiThemeId);
++  lastRenderedThemeId = uiThemeId;
++  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged) {
++    flipsSinceFullRefresh = 0;
++    renderer.displayBuffer(themeChanged ? HalDisplay::HALF_REFRESH : HalDisplay::FULL_REFRESH);
++  } else {
++    ++flipsSinceFullRefresh;
 +    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +  }
 +}

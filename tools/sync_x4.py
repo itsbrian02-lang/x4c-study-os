@@ -500,12 +500,49 @@ def snapshot_local_sync(sync_dir: Path) -> Path | None:
     return snap
 
 
+def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
+    """Verify release_manifest.json matches inkcards-x4c.patch and invariants hold."""
+    if not manifest_path.is_file() or not patch_path.is_file():
+        return 0
+    import re
+    data = patch_path.read_bytes()
+    text = data.decode("utf-8")
+    lines = text.splitlines()
+    files = [l.split()[2] for l in lines if l.startswith("diff --git ")]
+    hunks = [l for l in lines if l.startswith("@@ ")]
+    safe_closes = [l for l in lines if re.search(r"\bsafeClose\(", l) and "void safeClose" not in l]
+    raw_closes = [l for l in lines if ".close(" in l and not re.match(r"^\+\s*//", l) and not l.startswith("-")]
+    added = [l[1:] for l in lines if l.startswith("+") and not l.startswith("+++")]
+    big_arrays = [l for l in added if re.search(r"constexpr\s+uint8_t\s+\w+\[\s*(\d{4,})\s*\]", l)]
+    actual_sha = hashlib.sha256(data).hexdigest()
+
+    m = json.loads(manifest_path.read_text(encoding="utf-8"))
+    pm = m.get("patch", {})
+    errs = 0
+    checks = [
+        ("bytes", pm.get("bytes"), len(data)),
+        ("sha256", pm.get("sha256"), actual_sha),
+        ("files", pm.get("files"), len(files)),
+        ("hunks", pm.get("hunks"), len(hunks)),
+        ("safeCloseCalls", pm.get("safeCloseCalls"), len(safe_closes)),
+        ("rawCloseCalls", 0, len(raw_closes)),
+        ("largeEmbeddedArrays", 0, len(big_arrays)),
+    ]
+    for k, exp, got in checks:
+        if exp != got:
+            print(f"  MANIFEST MISMATCH [{k}]: expected={exp} actual={got}")
+            errs += 1
+    if errs == 0:
+        print(f"MANIFEST OK: {len(files)} files, {len(hunks)} hunks, {len(safe_closes)} safeClose(), 0 raw .close(), 0 large arrays")
+    return 1 if errs > 0 else 0
+
+
 def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
-    """Hash D:\\ against dist/sd_assets/ in one pass."""
+    """Hash D:\\ against dist/sd_assets/ and verify release_manifest.json in one pass."""
+    errors = verify_repo_integrity(Path("release_manifest.json"), Path("inkcards-x4c.patch"))
     if not sd_root.exists():
         print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
-        return 0
-    errors = 0
+        return 1 if errors > 0 else 0
     for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
         local_dir = assets_root / sub
         sd_dir = sd_root / sub
@@ -532,6 +569,13 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
         for entry in meta.get("fonts", []):
             fp = sd_root / "Fonts" / entry["name"]
             if fp.is_file() and fp.stat().st_size == entry["bytes"]:
+                exp_sha = entry.get("sha256")
+                if exp_sha:
+                    got_sha = hashlib.sha256(fp.read_bytes()).hexdigest()
+                    if got_sha != exp_sha:
+                        print(f"  FONT SHA MISMATCH: {entry['name']}")
+                        errors += 1
+                        continue
                 f_ok += 1
             else:
                 print(f"  FONT WARN: {entry['name']}")
