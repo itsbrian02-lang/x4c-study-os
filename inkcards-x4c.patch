@@ -4552,7 +4552,7 @@ index 0000000..0000001
 +                           std::to_string(readingStats.totalMinutes) + "m")
 +                              .c_str(),
 +                          p.ink);
-+        const std::string lastBook = readingStats.lastBookTitle[0] != ' ' ? readingStats.lastBookTitle : "None yet";
++        const std::string lastBook = readingStats.lastBookTitle[0] != '\0' ? readingStats.lastBookTitle : "None yet";
 +        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 104,
 +                          ("Last: " + lastBook + " (" + std::to_string(readingStats.lastBookPercent) + "%)").c_str(),
 +                          p.ink);
@@ -4672,7 +4672,7 @@ index 0000000..0000001
 +      x4c::drawCardFrame(renderer, pad, y + 40, innerW, 170, p, true);
 +      renderer.drawCenteredText(UI_12_FONT_ID, y + 70, "Reset Progress?", p.ink, EpdFontFamily::BOLD);
 +      const auto wl = renderer.wrappedText(SMALL_FONT_ID,
-+                                           ("Delete saved .rev history for "" + deckTitle + ""? Your .deck stays.").c_str(),
++                                           (std::string("Delete saved .rev history for \"") + deckTitle + "\"? Your .deck stays.").c_str(),
 +                                           innerW - 40, 3);
 +      int wy = y + 114;
 +      for (const auto& ln : wl) {
@@ -5944,7 +5944,7 @@ index 0000000..0000001
 +          "  _____________     ",
 +          " <_____________> __ ",
 +          " |  STAY CHILL ||_||",
-+          "  \___________/____/",
++          "  \\___________/____/",
 +      };
 +      int ay = y + 72;
 +      for (const char* line : kAscii) {
@@ -6268,7 +6268,7 @@ index a395d1a..ab544c4
    }
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..befa1a2
+index 2d8d7d5..a6cdd36
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -6666,7 +6666,7 @@ index 2d8d7d5..befa1a2
 +      x4c::drawBracketFrame(renderer, tx, ty, tileW, tileH, 9, 2, p.ink);
 +    }
 +    // Top-left micro-index number (01..07)
-+    char idxStr[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), ' '};
++    char idxStr[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0'};
 +    renderer.drawText(SMALL_FONT_ID, tx + 10, ty + 8, idxStr, fg, sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 +    // Centered crisp 28x28 vector glyph + bold uppercase label
 +    drawHomeVectorIcon(renderer, tiles[i].iconKind, tx + tileW / 2, ty + tileH / 2 - 10, fg);
