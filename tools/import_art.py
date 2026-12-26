@@ -45,8 +45,8 @@ SLOT_META = {
     4: ("SLEEP_MOUNTAIN_CABIN", "sleep_04_desert_owl.bmp", "Desert Owl"),
     5: ("SLEEP_BOTANICA", "sleep_05_botanica.bmp", "Botanica"),
     6: ("SLEEP_TOPO_MAP", "sleep_06_botanical_skull.bmp", "Botanical Skull"),
-    7: ("SLEEP_AMMONITIDA", "sleep_07_ammonitida.bmp", "Ammonitida"),
-    8: ("SLEEP_STAGHORN_FERNS", "sleep_08_staghorn_ferns.bmp", "Staghorn Ferns"),
+    7: ("SLEEP_INCENSE_BRASS", "sleep_07_incense_brass.bmp", "Incense & Brass"),
+    8: ("SLEEP_LOWRIDER_HERBARIUM", "sleep_08_lowrider_herbarium.bmp", "Lowrider Herbarium"),
 }
 
 
@@ -84,8 +84,110 @@ def is_already_dark_bg(gray: Image.Image) -> bool:
     return mean < 100.0
 
 
-def preprocess_plate(img_path: Path, invert_mode: bool) -> Image.Image:
-    """Convert to grayscale, smart-fit/pad to upright 480x800, sharpen, S-curve."""
+def apply_local_clahe(gray: Image.Image, tiles_x: int = 4, tiles_y: int = 6, clip_limit: float = 2.0) -> Image.Image:
+    """Fast pure-Pillow tiled Contrast-Limited Adaptive Histogram Equalization (CLAHE)."""
+    w, h = gray.size
+    raw = gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata()
+    src = list(raw)
+    tw = w / tiles_x
+    th = h / tiles_y
+    cdfs: list[list[list[int]]] = []
+    for ty in range(tiles_y):
+        row_cdfs: list[list[int]] = []
+        y0 = int(ty * th)
+        y1 = min(h, int((ty + 1) * th))
+        for tx in range(tiles_x):
+            x0 = int(tx * tw)
+            x1 = min(w, int((tx + 1) * tw))
+            hist = [0] * 256
+            count = 0
+            for yy in range(y0, y1):
+                off = yy * w
+                for xx in range(x0, x1):
+                    hist[src[off + xx]] += 1
+                    count += 1
+            if count == 0:
+                row_cdfs.append(list(range(256)))
+                continue
+            limit = max(1, int(clip_limit * count / 256.0))
+            excess = 0
+            for i in range(256):
+                if hist[i] > limit:
+                    excess += hist[i] - limit
+                    hist[i] = limit
+            bonus = excess // 256
+            rem = excess - bonus * 256
+            for i in range(256):
+                hist[i] += bonus + (1 if i < rem else 0)
+            cdf = [0] * 256
+            acc = 0
+            for i in range(256):
+                acc += hist[i]
+                cdf[i] = min(255, int(round(acc * 255.0 / count)))
+            row_cdfs.append(cdf)
+        cdfs.append(row_cdfs)
+
+    out = bytearray(w * h)
+    for y in range(h):
+        fy = (y + 0.5) / th - 0.5
+        ty0 = max(0, min(tiles_y - 1, int(math.floor(fy))))
+        ty1 = max(0, min(tiles_y - 1, ty0 + 1))
+        wy = max(0.0, min(1.0, fy - ty0)) if ty1 != ty0 else 0.0
+        off = y * w
+        for x in range(w):
+            fx = (x + 0.5) / tw - 0.5
+            tx0 = max(0, min(tiles_x - 1, int(math.floor(fx))))
+            tx1 = max(0, min(tiles_x - 1, tx0 + 1))
+            wx = max(0.0, min(1.0, fx - tx0)) if tx1 != tx0 else 0.0
+            v = src[off + x]
+            c00 = cdfs[ty0][tx0][v]
+            c10 = cdfs[ty0][tx1][v]
+            c01 = cdfs[ty1][tx0][v]
+            c11 = cdfs[ty1][tx1][v]
+            top = c00 * (1.0 - wx) + c10 * wx
+            bot = c01 * (1.0 - wx) + c11 * wx
+            out[off + x] = max(0, min(255, int(round(top * (1.0 - wy) + bot * wy))))
+    res = Image.new("L", (w, h))
+    res.putdata(out)
+    return res
+
+
+def edge_aware_etching(gray: Image.Image, strength: float = 0.28) -> Image.Image:
+    """Enhance fine woodcut/engraving linework without amplifying flat-ground speckle."""
+    sharp = gray.filter(ImageFilter.UnsharpMask(radius=1.15, percent=135, threshold=5))
+    edges = sharp.filter(ImageFilter.FIND_EDGES)
+    raw_s = sharp.get_flattened_data() if hasattr(sharp, "get_flattened_data") else sharp.getdata()
+    raw_e = edges.get_flattened_data() if hasattr(edges, "get_flattened_data") else edges.getdata()
+    out = bytearray(sharp.size[0] * sharp.size[1])
+    for i, (sv, ev) in enumerate(zip(raw_s, raw_e)):
+        # Only reinforce dark ink edges (skip flat near-white paper)
+        if sv < 238 and ev > 18:
+            val = sv - (ev * strength)
+        else:
+            val = float(sv)
+        out[i] = max(0, min(255, int(round(val))))
+    res = Image.new("L", sharp.size)
+    res.putdata(out)
+    return res
+
+
+BAYER_4X4 = (
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
+)
+
+
+def preprocess_plate(
+    img_path: Path,
+    invert_mode: bool,
+    use_clahe: bool = True,
+    clahe_blend: float = 0.28,
+    etch_strength: float = 0.22,
+    pad_margin: int = 24,
+) -> Image.Image:
+    """Multi-stage engraving prep: fit to 480x800, CLAHE blend, edge-aware etching, S-curve."""
     with Image.open(img_path) as im:
         if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
             rgba = im.convert("RGBA")
@@ -96,55 +198,64 @@ def preprocess_plate(img_path: Path, invert_mode: bool) -> Image.Image:
 
     w, h = gray.size
     already_dark = is_already_dark_bg(gray)
+    bg_color = 0 if already_dark else 255
 
-    if w / max(1, h) > 0.85:
-        mx = int(w * 0.03)
-        my_top = int(h * 0.06)
-        my_bot = int(h * 0.14)
-        cropped = gray.crop((mx, my_top, w - mx, h - my_bot))
-        hist = cropped.histogram()
-        total = sum(hist)
-        acc = 0
-        white_pt = 236
-        for val in range(256):
-            acc += hist[val]
-            if acc >= total * 0.62:
-                white_pt = max(170, min(220, val))
-                break
-        leveled = cropped.point(build_scurve_lut(black_pt=28, white_pt=white_pt, gamma=0.95, s_strength=0.45))
-        fitted = ImageOps.pad(leveled, (PORTRAIT_W, PORTRAIT_H), method=Image.Resampling.LANCZOS, color=255, centering=(0.5, 0.5))
-        out = fitted.filter(ImageFilter.UnsharpMask(radius=1.0, percent=110, threshold=4))
+    # Auto-trim empty outer margin on light-background engravings so subjects fill the frame consistently.
+    if not already_dark:
+        inv_for_bbox = ImageOps.invert(gray).point(lambda v: 255 if v > 18 else 0)
+        bbox = inv_for_bbox.getbbox()
+        if bbox:
+            pad_px = max(6, int(min(w, h) * 0.02))
+            gray = gray.crop((max(0, bbox[0] - pad_px), max(0, bbox[1] - pad_px),
+                              min(w, bbox[2] + pad_px), min(h, bbox[3] + pad_px)))
+
+    # Fit cleanly inside frame padding so ornate borders & captions never clip the subject
+    inner_w = PORTRAIT_W - pad_margin * 2
+    inner_h = PORTRAIT_H - pad_margin * 2 - 40  # extra room below for plate caption
+    contained = ImageOps.contain(gray, (inner_w, inner_h), method=Image.Resampling.LANCZOS)
+    canvas = Image.new("L", (PORTRAIT_W, PORTRAIT_H), bg_color)
+    ox = (PORTRAIT_W - contained.size[0]) // 2
+    oy = pad_margin + max(0, (inner_h - contained.size[1]) // 2)
+    canvas.paste(contained, (ox, oy))
+
+    # Work in light-paper polarity during CLAHE & edge etching so ink darkening always targets lines
+    work = ImageOps.invert(canvas) if already_dark else canvas
+
+    if use_clahe and clahe_blend > 0.0:
+        clahe = apply_local_clahe(work, tiles_x=4, tiles_y=6, clip_limit=2.0)
+        work = Image.blend(work, clahe, clahe_blend)
+
+    if etch_strength > 0.0:
+        work = edge_aware_etching(work, strength=etch_strength)
     else:
-        fitted = ImageOps.fit(gray, (PORTRAIT_W, PORTRAIT_H), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-        sharpened = fitted.filter(ImageFilter.UnsharpMask(radius=1.2, percent=120, threshold=4))
-        # Stronger white-clip on dark-mode conversion so background is pure #000000 with zero grey speckle.
-        if invert_mode and not already_dark:
-            out = sharpened.point(build_scurve_lut(black_pt=22, white_pt=226, gamma=0.90, s_strength=0.45))
-        elif invert_mode and already_dark:
-            out = sharpened.point(build_scurve_lut(black_pt=32, white_pt=235, gamma=1.0, s_strength=0.40))
-        else:
-            out = sharpened.point(build_scurve_lut())
+        work = work.filter(ImageFilter.UnsharpMask(radius=1.2, percent=120, threshold=4))
 
-    # If user wants dark scratchboard mode, ensure background is black and lines are white.
-    if invert_mode and not already_dark:
-        out = ImageOps.invert(out)
-    elif not invert_mode and already_dark:
-        out = ImageOps.invert(out)
-    return out
+    # Clean S-curve levels snap flat paper to #FFFFFF (255) and deep engraved shadows to #000000 (0)
+    work = work.point(build_scurve_lut(black_pt=26, white_pt=224, gamma=0.92, s_strength=0.45))
+
+    if invert_mode:
+        return ImageOps.invert(work)
+    return work
 
 
-def atkinson_dither(gray: Image.Image) -> bytearray:
-    """Atkinson dithering returning 480x800 1-bit flags (0=black, 1=white)."""
+def atkinson_dither(gray: Image.Image, stipple_blend: float = 0.0) -> bytearray:
+    """Atkinson + optional ordered Bayer 4x4 stipple blend (0=black, 1=white)."""
     w, h = gray.size
     raw = gray.get_flattened_data() if hasattr(gray, "get_flattened_data") else gray.getdata()
     buf = [float(p) for p in raw]
     out = bytearray(w * h)
+    use_stipple = stipple_blend > 0.0
     for y in range(h):
         row = y * w
+        by = (y & 3) << 2
         for x in range(w):
             idx = row + x
             old = buf[idx]
-            new = 255.0 if old >= 128.0 else 0.0
+            thresh = 128.0
+            if use_stipple and 20.0 < old < 235.0:
+                bayer_off = ((BAYER_4X4[by | (x & 3)] + 0.5) / 16.0 - 0.5) * 96.0
+                thresh += bayer_off * stipple_blend
+            new = 255.0 if old >= thresh else 0.0
             out[idx] = 1 if new > 0.0 else 0
             err = (old - new) * 0.125
             if x + 1 < w:
@@ -493,27 +604,112 @@ def build_light_plate(slot: int, out_dir: Path, src_dir: Path) -> bytearray:
         return bytearray(0 if p >= 128 else 1 for p in raw)
 
 
+def add_plate_frame_and_caption(bits: bytearray, slot: int, dark_ground: bool = True) -> bytearray:
+    """Apply museum-grade double hairline frame + corner filigree + plate caption for Slots 7 & 8."""
+    im = Image.new("L", (PORTRAIT_W, PORTRAIT_H))
+    im.putdata([255 if b else 0 for b in bits])
+    d = ImageDraw.Draw(im)
+    fg = 255 if dark_ground else 0
+    bg = 0 if dark_ground else 255
+    W, H = PORTRAIT_W, PORTRAIT_H
+    m1, m2 = 12, 16
+    d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=fg, width=1)
+    d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=fg, width=1)
+    for cx, sx in ((m1, 1), (W - 1 - m1, -1)):
+        for cy, sy in ((m1, 1), (H - 1 - m1, -1)):
+            draw_diamond(d, cx + sx * 4, cy + sy * 4, 6, fill=bg, outline=fg)
+            draw_diamond(d, cx + sx * 4, cy + sy * 4, 2, fill=fg, outline=fg)
+    # Center top/bottom hairline ticks
+    for ty, dy in ((m1, 1), (H - 1 - m1, -1)):
+        d.line([(W // 2 - 20, ty + dy * 2), (W // 2 + 20, ty + dy * 2)], fill=fg, width=1)
+    # Engraved bottom caption band matching FIG. 05 // BOTANICA
+    captions = {
+        7: "FIG. 07 // INCENSE & BRASS",
+        8: "FIG. 08 // LOWRIDER HERBARIUM",
+    }
+    caption = captions.get(slot)
+    if caption:
+        font = _load_caption_font(13)
+        bbox = d.textbbox((0, 0), caption, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        tx = (W - tw) // 2
+        ty = 752
+        d.rectangle([tx - 34, ty - 4, tx + tw + 34, ty + th + 6], fill=bg)
+        d.line([(tx - 30, ty + th // 2 + 1), (tx - 10, ty + th // 2 + 1)], fill=fg, width=1)
+        d.line([(tx + tw + 10, ty + th // 2 + 1), (tx + tw + 30, ty + th // 2 + 1)], fill=fg, width=1)
+        d.text((tx, ty), caption, fill=fg, font=font)
+    raw = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    return bytearray(1 if p >= 128 else 0 for p in raw)
+
+
+def generate_contact_sheet(src_dir: Path, dst_path: Path, dark_mode: bool) -> None:
+    """Write a labeled 4x2 side-by-side contact sheet PNG for visual QA before SD sync."""
+    bg = (22, 22, 24) if dark_mode else (234, 232, 228)
+    fg = (232, 232, 236) if dark_mode else (26, 26, 28)
+    muted = (150, 150, 160) if dark_mode else (90, 90, 96)
+    cw, ch, pad, label_h, hdr_h = 240, 400, 14, 34, 36
+    cols, rows = 4, 2
+    canvas = Image.new("RGB", (cols * cw + (cols + 1) * pad, hdr_h + rows * (ch + label_h) + (rows + 1) * pad), bg)
+    d = ImageDraw.Draw(canvas)
+    hdr_font = _load_caption_font(15)
+    lbl_font = _load_caption_font(11)
+    title = "X4C STUDY OS // 8-SLOT DARK SCRATCHBOARD (NIGHT INK)" if dark_mode else "X4C STUDY OS // 8-SLOT PAPER PLATES (PAPER + RETRO)"
+    d.text((pad, 10), title, fill=fg, font=hdr_font)
+    for slot in range(1, 9):
+        bmp_name = SLOT_META[slot][1]
+        p = src_dir / bmp_name
+        if not p.is_file():
+            continue
+        with Image.open(p) as im:
+            g = im.convert("L")
+            raw = g.get_flattened_data() if hasattr(g, "get_flattened_data") else g.getdata()
+            ink = sum(1 for v in raw if v < 128) * 100.0 / (g.size[0] * g.size[1])
+            tile = im.convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+        r, c = divmod(slot - 1, cols)
+        x = pad + c * (cw + pad)
+        y = hdr_h + pad + r * (ch + label_h + pad)
+        canvas.paste(tile, (x, y))
+        d.rectangle([x - 1, y - 1, x + cw, y + ch], outline=muted, width=1)
+        d.text((x + 2, y + ch + 4), f"0{slot}  {SLOT_META[slot][2]}", fill=fg, font=lbl_font)
+        d.text((x + 2, y + ch + 18), f"ink {ink:.1f}%   48,000 B", fill=muted, font=lbl_font)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(dst_path)
+    print(f"Wrote contact sheet -> {dst_path} ({canvas.size[0]}x{canvas.size[1]})")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Convert all 8 upright 480x800 sleep screens for X4C.")
+    parser = argparse.ArgumentParser(description="Convert upright 480x800 sleep screens for X4C.")
     parser.add_argument("--src-dir", type=Path, default=Path("tools/art_src"))
     parser.add_argument("--out-dir", type=Path, default=Path("tools/sim/out"))
     parser.add_argument("--sd-dir", type=Path, default=Path("dist/sd_assets/screensavers"))
     parser.add_argument("--baselines", type=Path, default=Path("tools/sim/baselines.json"))
+    parser.add_argument("--slots", type=str, default="1,2,3,4,5,6,7,8", help="Comma-separated slot numbers to process")
     parser.add_argument("--invert", action="store_true", help="Output dark-background scratchboard plates (white ink on black)")
-    parser.add_argument("--gild", action="store_true", help="Apply 1-bit white-on-black gilding frames to Slot 3 + 7,8")
+    parser.add_argument("--gild", action="store_true", help="Apply 1-bit frame/caption gilding")
     parser.add_argument("--light", action="store_true", help="Export light-mode paper plates to dist/sd_assets/screensavers/light/")
+    parser.add_argument("--contact", action="store_true", help="Generate contact_dark.png and contact_light.png")
+    parser.add_argument("--no-clahe", action="store_true", help="Disable tiled CLAHE local contrast")
+    parser.add_argument("--clahe-blend", type=float, default=0.28, help="CLAHE blend strength (0..1)")
+    parser.add_argument("--etch", type=float, default=0.22, help="Edge-aware etching strength")
+    parser.add_argument("--stipple-blend", type=float, default=0.20, help="Bayer 4x4 ordered stipple blend into Atkinson")
     args = parser.parse_args()
 
+    slot_list = [int(s.strip()) for s in args.slots.split(",") if s.strip()]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     args.sd_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.contact and not (args.light or args.gild or args.invert):
+        generate_contact_sheet(args.out_dir, args.out_dir / "contact_dark.png", dark_mode=True)
+        generate_contact_sheet(args.out_dir / "light", args.out_dir / "contact_light.png", dark_mode=False)
+        return 0
 
     if args.light:
         light_sd = args.sd_dir / "light"
         light_out = args.out_dir / "light"
         light_sd.mkdir(parents=True, exist_ok=True)
         light_out.mkdir(parents=True, exist_ok=True)
-        print("Exporting Light Mode (paper ground, dark ink) sleep plates for Slots 1-8:")
-        for slot in (1, 2, 3, 4, 5, 6, 7, 8):
+        print(f"Exporting Light Mode (paper ground, dark ink) sleep plates for Slots {slot_list}:")
+        for slot in slot_list:
             bmp_name = SLOT_META[slot][1]
             bits = build_light_plate(slot, args.out_dir, args.src_dir)
             panel_bytes = pack_portrait_to_panel(bits)
@@ -521,51 +717,33 @@ def main() -> int:
             (light_sd / f"slot{slot}.bin").write_bytes(panel_bytes)
             dark = dark_pct_from_panel(panel_bytes)
             sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
-            print(f"  Slot {slot}  light/{bmp_name:28s} {PORTRAIT_W}x{PORTRAIT_H}  ink={dark:5.2f}%  paper={100-dark:5.2f}%  sha256={sha}...")
+            print(f"  Slot {slot}  light/{bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  ink={dark:5.2f}%  paper={100-dark:5.2f}%  sha256={sha}...")
         update_baselines(args.baselines, args.out_dir)
+        if args.contact:
+            generate_contact_sheet(args.out_dir, args.out_dir / "contact_dark.png", dark_mode=True)
+            generate_contact_sheet(light_out, args.out_dir / "contact_light.png", dark_mode=False)
         print(f"Exported raw 48 KB light plates -> {light_sd}")
         print(f"Updated {args.baselines}")
         return 0
 
-    if args.gild:
-        # Gild Slot 3 from existing packed plate (keeps Slots 2, 1, 4, 5, 6 untouched — or re-gilds 3 only),
-        # and export bonus SD-only plates Slots 7 & 8 (zero embedded Flash bloat!).
-        print("Applying --gild pass to Slot 3 + generating SD-only bonus plates 7 & 8:")
-        for slot in (3,):
-            bmp_name = SLOT_META[slot][1]
-            with Image.open(args.out_dir / bmp_name) as im:
-                g = im.convert("L")
-                raw = g.get_flattened_data() if hasattr(g, "get_flattened_data") else g.getdata()
-                bits = bytearray(1 if p >= 128 else 0 for p in raw)
-            gilded = gild_bits(slot, bits)
-            panel_bytes = pack_portrait_to_panel(gilded)
-            save_upright_bmp_from_bits(gilded, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
-            (args.sd_dir / f"slot{slot}.bin").write_bytes(panel_bytes)
-            dark = dark_pct_from_panel(panel_bytes)
-            sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
-            print(f"  Slot {slot}  {bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  dark={dark:5.2f}%  white={100-dark:5.2f}%  sha256={sha}...")
-        for slot in (7, 8):
-            bmp_name = SLOT_META[slot][1]
-            with Image.open(args.out_dir / bmp_name) as im:
-                g = im.convert('L')
-                raw = g.get_flattened_data() if hasattr(g, 'get_flattened_data') else g.getdata()
-                bits = add_thin_double_frame(bytearray(1 if p >= 128 else 0 for p in raw))
-            panel_bytes = pack_portrait_to_panel(bits)
-            save_upright_bmp_from_bits(bits, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
-            (args.sd_dir / f"slot{slot}.bin").write_bytes(panel_bytes)
-            dark = dark_pct_from_panel(panel_bytes)
-            sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
-            print(f"  Slot {slot}  {bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  dark={dark:5.2f}%  white={100-dark:5.2f}%  sha256={sha}...")
-        update_baselines(args.baselines, args.out_dir)
-        print(f"Updated {args.baselines}")
-        return 0
-
     mode_label = "DARK SCRATCHBOARD" if args.invert else "LIGHT PYROGRAPHY"
-    print(f"Sleep Screen Summary ({mode_label}, all 6 upright 480x800):")
-    for slot in (1, 2, 3, 4, 5, 6):
+    print(f"Sleep Screen Summary ({mode_label}, slots={slot_list}, clahe={not args.no_clahe}, stipple={args.stipple_blend}):")
+    for slot in slot_list:
         src_path = find_slot_source(args.src_dir, slot)
-        gray = preprocess_plate(src_path, args.invert)
-        bits = atkinson_dither(gray)
+        gray = preprocess_plate(
+            src_path,
+            args.invert,
+            use_clahe=not args.no_clahe,
+            clahe_blend=args.clahe_blend,
+            etch_strength=args.etch,
+            pad_margin=24 if slot in (7, 8) else 18,
+        )
+        bits = atkinson_dither(gray, stipple_blend=args.stipple_blend)
+        if args.gild:
+            if slot in (7, 8):
+                bits = add_plate_frame_and_caption(bits, slot, dark_ground=args.invert)
+            elif args.invert:
+                bits = gild_bits(slot, bits)
         panel_bytes = pack_portrait_to_panel(bits)
         bmp_name = SLOT_META[slot][1]
         save_upright_bmp_from_bits(bits, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
@@ -575,6 +753,10 @@ def main() -> int:
         print(f"  Slot {slot}  {bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  dark={dark:5.2f}%  white={100-dark:5.2f}%  sha256={sha}...")
 
     update_baselines(args.baselines, args.out_dir)
+    if args.contact:
+        generate_contact_sheet(args.out_dir, args.out_dir / "contact_dark.png", dark_mode=True)
+        if (args.out_dir / "light").is_dir():
+            generate_contact_sheet(args.out_dir / "light", args.out_dir / "contact_light.png", dark_mode=False)
     print(f"Exported raw 48 KB plates -> {args.sd_dir}")
     print(f"Updated {args.baselines}")
     return 0

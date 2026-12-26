@@ -2464,8 +2464,8 @@ index 0000000..0000001
 +    "Desert Owl",
 +    "Botanica",
 +    "Botanical Skull",
-+    "Ammonitida",
-+    "Staghorn Ferns",
++    "Incense & Brass",
++    "Lowrider Herbarium",
 +};
 +
 +static constexpr bool kSleepArtPortrait[kSleepArtCount] = {
