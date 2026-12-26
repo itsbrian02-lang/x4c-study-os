@@ -176,13 +176,54 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
     }
 
 
+def parse_reading_stats(rev_path: Path) -> dict | None:
+    """Parse RDST v1 binary reading telemetry store (128 bytes + CRC32)."""
+    data = rev_path.read_bytes()
+    if len(data) != 128 or data[:4] != b"RDST":
+        return None
+    version = data[4]
+    if version != 1:
+        return None
+    actual_crc = zlib.crc32(data[:124]) & 0xFFFFFFFF
+    (stored_crc,) = struct.unpack_from("<I", data, 124)
+    if actual_crc != stored_crc:
+        return {"file": rev_path.name, "error": "crc_mismatch"}
+    last_pct = data[5]
+    books_started, books_finished = struct.unpack_from("<HH", data, 6)
+    total_pages, total_minutes, last_day, streak_days, today_pages = struct.unpack_from("<IIIII", data, 12)
+    pages_7d = list(struct.unpack_from("<7H", data, 32))
+    raw_title = data[46:110].split(b"\x00", 1)[0]
+    title = raw_title.decode("utf-8", errors="replace")
+    return {
+        "file": rev_path.name,
+        "version": version,
+        "crcOk": True,
+        "booksStarted": books_started,
+        "booksFinished": books_finished,
+        "totalPages": total_pages,
+        "totalMinutes": total_minutes,
+        "todayPages": today_pages,
+        "lastReadDay": last_day,
+        "streakDays": streak_days,
+        "pagesPerDay7": pages_7d,
+        "lastBookTitle": title,
+        "lastBookPercent": last_pct,
+    }
+
+
 def write_study_status(state_dir: Path, out_path: Path) -> dict:
     decks = []
     max_streak = 0
     total_due = 0
     total_tracked = 0
     total_mastered = 0
+    reading = None
+    reading_path = state_dir / "reading_stats.rev"
+    if reading_path.is_file():
+        reading = parse_reading_stats(reading_path)
     for rev in sorted(state_dir.glob("*.rev")):
+        if rev.name == "reading_stats.rev":
+            continue
         info = parse_rev_summary(rev)
         if not info:
             continue
@@ -200,6 +241,7 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
         "totalDue": total_due,
         "totalMastered": total_mastered,
         "decks": decks,
+        "reading": reading,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")

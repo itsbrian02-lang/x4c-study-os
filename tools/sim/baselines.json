@@ -28,47 +28,47 @@
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 14.38,
-    "payloadSha256": "1e8da858148225f9276498d86f437fab39dd531aa0c3b98dc65664cd6b2abe97"
+    "darkPct": 86.32,
+    "payloadSha256": "b255f6111d1a6221aaaf9a71a4e7717b9fc200858ee43a9237a78b799842d179"
   },
   "sleep_02_sonoran.bmp": {
-    "width": 800,
-    "height": 480,
+    "width": 480,
+    "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 49.3,
-    "payloadSha256": "1ff5c7b640cdf2001328567f9caf769611e5943c3caba6150713a8a5603dcf84"
+    "darkPct": 82.04,
+    "payloadSha256": "8be57c758ffd8fc19de410dfe51bc613bd3f602970ed1f725065051697f89a91"
   },
   "sleep_03_smoke_dragon.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 14.27,
-    "payloadSha256": "a39f2dc5644fa6af8f765e52fdef4051220e88c1d5be0b97e90d8ea307cee647"
+    "darkPct": 86.33,
+    "payloadSha256": "cd99c066be0eb5c6f34b0b2e298a0073cfe1b2eec984395e01f451fba56eaf6b"
   },
   "sleep_04_desert_owl.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 10.29,
-    "payloadSha256": "8ed624f8348e4159169b66684733f8160408913c0076a65c4fff4844046c9d43"
+    "darkPct": 90.27,
+    "payloadSha256": "49920bb3462ecfc5e1ac0a4ee56f3ecec7cfda32fc1d2957a02656ae1d2fa906"
   },
   "sleep_05_botanica.bmp": {
-    "width": 800,
-    "height": 480,
+    "width": 480,
+    "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 11.14,
-    "payloadSha256": "4e8000665cd9ffcf772b5a608599d6ebaa413a2b50bc805e6c75745e02ca8df1"
+    "darkPct": 92.7,
+    "payloadSha256": "6a8b349fe534e209816094b98d8c2dc95a44dbd95c1a02da613b18d3ef65448c"
   },
   "sleep_06_botanical_skull.bmp": {
     "width": 480,
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 20.36,
-    "payloadSha256": "5b37f7c2217c3c0d1cece7dc82ec1ebb2c90a4064faf75adf2a7a69fa6a148b4"
+    "darkPct": 79.67,
+    "payloadSha256": "f07adac54638865ec5abcb7ba48c1dd4a5f84a8aad3b85a877d46b88c460fc06"
   }
 }

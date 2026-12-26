@@ -14,6 +14,7 @@
 #include "Fnv.h"
 #include "InkCardsFormat.h"
 #include "InkCardsSerialization.h"
+#include "ReadingStats.h"
 #include "ReviewState.h"
 #include "Session.h"
 #include "Sm2.h"
@@ -601,6 +602,52 @@ void testStudyEngineAndExam() {
   assert(ex.missedIndices().size() == 1u && ex.missedIndices()[0] == 1u);
 }
 
+void testReadingStats() {
+  inkcards::ReadingStats rs;
+  rs.recordSession(500u, 12u, 18u, "Dune", 15u, false);
+  assert(rs.booksStarted == 1u && rs.booksFinished == 0u);
+  assert(rs.totalPages == 12u && rs.todayPages == 12u && rs.totalMinutes == 18u);
+  assert(rs.streakDays == 1u && rs.pagesPerDay[6] == 12u && rs.lastBookPercent == 15u);
+
+  // Next consecutive day increments streak & shifts 7-day histogram left by 1.
+  rs.recordSession(501u, 20u, 25u, "Dune", 25u, false);
+  assert(rs.streakDays == 2u && rs.pagesPerDay[5] == 12u && rs.pagesPerDay[6] == 20u);
+  assert(rs.totalPages == 32u && rs.todayPages == 20u && rs.booksStarted == 1u);
+
+  // Skip 2 days -> streak resets to 1, histogram shifts by 3.
+  rs.recordSession(504u, 7u, 10u, "Dune", 100u, true);
+  assert(rs.streakDays == 1u && rs.booksFinished == 1u);
+  assert(rs.pagesPerDay[2] == 12u && rs.pagesPerDay[3] == 20u && rs.pagesPerDay[4] == 0u &&
+         rs.pagesPerDay[5] == 0u && rs.pagesPerDay[6] == 7u);
+
+  // Serialization round-trip + exact 128-byte CRC32 check.
+  inkcards::MemoryWriter mw;
+  assert(rs.save(mw));
+  assert(mw.bytes().size() == inkcards::ReadingStats::expectedSerializedSize());
+  inkcards::MemoryReader mr(mw.bytes());
+  assert(inkcards::ReadingStats::verifyCrc(mr));
+  inkcards::ReadingStats loaded;
+  assert(loaded.load(mr));
+  assert(loaded.totalPages == rs.totalPages && loaded.streakDays == rs.streakDays &&
+         loaded.booksFinished == 1u && loaded.lastBookPercent == 100u &&
+         loaded.pagesPerDay[2] == 12u && loaded.pagesPerDay[6] == 7u);
+
+  // Corrupt primary falls back cleanly to .rev.bak.
+  std::vector<uint8_t> corrupt = mw.bytes();
+  corrupt[20] ^= 0xA5u;
+  inkcards::MemoryReader pr(corrupt);
+  inkcards::MemoryReader bk(mw.bytes());
+  inkcards::ReadingStats rec;
+  bool usedBackup = false;
+  assert(inkcards::ReadingStats::loadWithBackup(pr, &bk, rec, usedBackup));
+  assert(usedBackup && rec.totalPages == 39u && rec.booksFinished == 1u);
+
+  // Skip >= 7 days zeroes histogram on rollover.
+  rec.rolloverToDay(520u);
+  assert(rec.streakDays == 0u && rec.todayPages == 0u);
+  for (size_t i = 0u; i < 7u; ++i) assert(rec.pagesPerDay[i] == 0u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -614,6 +661,7 @@ int main(int argc, char** argv) {
   testDeckReaderFuzz();
   testSessionAndBackwardClock();
   testStudyEngineAndExam();
+  testReadingStats();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
