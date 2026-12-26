@@ -729,8 +729,8 @@ void testSeededDeckShuffle() {
   }
   const auto bytes = makeDeckBytes("ShuffleTest", static_cast<uint32_t>(cards.size()), cards);
   inkcards::MemoryReader reader(bytes);
-  inkcards::DeckReader deck;
-  assert(deck.open(reader));
+  inkcards::DeckReader deck(reader);
+  assert(deck.open());
   const uint32_t total = deck.cardCount();
   assert(total == 20u);
 
