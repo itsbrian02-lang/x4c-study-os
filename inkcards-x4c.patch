@@ -3996,7 +3996,7 @@ index 7d974c2..6a3747a
    }
    // Under the popup, before the sleep screen replaces it (see above). Quick
    // Resume keeps its frame, so it never measures.
-@@ -878,25 +901,154 @@ void SleepActivity::renderCustomSleepScreen() const {
+@@ -878,25 +901,156 @@ void SleepActivity::renderCustomSleepScreen() const {
  // Sleep screens paint with kSleepClean: HALF, not
  // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
  // complaint), except on Metalio.
@@ -4088,7 +4088,9 @@ index 7d974c2..6a3747a
 +      hf = HalFile{};
 +    }
 +    if (polMode == 3u && pinned < kSleepArtCount) slot = pinned;
-+    const bool useLight = (polMode == 2u) || ((polMode == 0u || polMode == 3u) && themeId != 1u);
++    // Slots 01 (Sonoran Diamondback) and 03 (Outlaw Firearms) stay locked to native dark plates.
++    const bool lockDark = (slot == 0u || slot == 2u);
++    const bool useLight = !lockDark && ((polMode == 2u) || ((polMode == 0u || polMode == 3u) && themeId != 1u));
 +    if (useLight) {
 +      HalFile lf;
 +      if (Storage.exists(kSleepArtLightFiles[slot]) &&
@@ -7533,7 +7535,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,690 @@
+@@ -0,0 +1,668 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -8029,92 +8031,70 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Organic variable-width stippled smoke ribbon (zero continuous 1px stroke, zero Flash arrays).
-+// Starts tight (3-4px, denser) at the lit ember, sways in a wide S-curve (+/-26-34px off center),
-+// and widens (10-16px, airier) into a loose 1.25-turn spiral fading behind the leaf below the hero card.
-+inline void drawSmokeRibbon(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
-+                            int minTopY, bool ink) {
-+  auto hash01 = [](uint32_t x) -> float {
-+    x ^= x >> 16;
-+    x *= 0x7FEB352Du;
-+    x ^= x >> 15;
-+    x *= 0x846CA68Bu;
-+    x ^= x >> 16;
-+    return static_cast<float>(x & 0xFFFFu) / 65535.0f;
-+  };
-+  auto stampRibbonCross = [&](float cx, float cy, float halfW, float density, uint32_t seed) {
-+    const int rMax = std::max(1, static_cast<int>(std::ceil(halfW)));
-+    const int ix = static_cast<int>(cx);
-+    const int iy = static_cast<int>(cy);
-+    for (int oy = -rMax; oy <= rMax; ++oy) {
-+      for (int ox = -rMax; ox <= rMax; ++ox) {
-+        const float dist = std::sqrt(static_cast<float>(ox * ox + oy * oy));
-+        if (dist > halfW) continue;
-+        const float falloff = 1.0f - (dist / (halfW + 0.5f));
-+        const float prob = density * falloff * falloff;
-+        const int px = ix + ox;
-+        const int py = iy + oy;
-+        const uint32_t h = seed ^ (static_cast<uint32_t>(px) * 73856093u) ^
-+                           (static_cast<uint32_t>(py) * 19349663u);
-+        if (hash01(h) < prob) {
-+          r.fillRect(px, py, 1, 1, ink);
-+        }
-+      }
-+    }
-+  };
++// Literal geometric Archimedean spiral (r = a + b*theta, 3.0 turns) unwinding past the leaf silhouette
++// with a short, subtle stippled lead-in from the lit joint tip up to the leaf center (zero Flash arrays).
++inline void drawSmokeSpiral(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
++                            int minX, int minY, int maxX, int maxY, bool ink) {
 +  const float sx = static_cast<float>(startX);
 +  const float sy = static_cast<float>(startY);
-+  const float tx = static_cast<float>(spiralCx);
-+  const float ty = static_cast<float>(spiralCy);
-+  // Rising S-curve joins the bottom of the loose spiral at (tx, ty + 62).
-+  const float seamY = ty + 62.0f;
-+  const float rise = sy - seamY;
-+  if (rise > 8.0f) {
-+    constexpr int kSteps = 110;
-+    for (int i = 0; i <= kSteps; ++i) {
-+      const float t = static_cast<float>(i) / static_cast<float>(kSteps);
++  const float cx = static_cast<float>(spiralCx);
++  const float cy = static_cast<float>(spiralCy);
++  // 1. Subtle stippled 1px lead-in rising from the lit ember tip to the leaf center.
++  const float leadRise = sy - cy;
++  if (leadRise > 8.0f) {
++    float distAcc = 0.0f;
++    float nextDot = 0.0f;
++    float prevX = sx;
++    float prevY = sy;
++    constexpr int kLeadSteps = 120;
++    for (int i = 0; i <= kLeadSteps; ++i) {
++      const float t = static_cast<float>(i) / static_cast<float>(kLeadSteps);
 +      const float ease = t * t * (3.0f - 2.0f * t);
-+      const float baseX = sx + (tx - sx) * ease;
-+      // Wide organic S-curve (+/-32px swing) so the plume never reads like a vertical grid line.
-+      const float sWave = std::sin(t * 6.2831853f) * 32.0f * std::sin(t * 3.14159265f);
-+      const float px = baseX + sWave;
-+      const float py = sy - rise * t;
-+      if (static_cast<int>(py) < minTopY) continue;
-+      const float halfW = 1.8f + 3.8f * t;       // 3.6px -> 11.2px wide
-+      const float dens = 0.62f * (1.0f - 0.56f * t);  // denser at ember, airy mid-rise
-+      stampRibbonCross(px, py, halfW, dens, 0x9E3779B9u + static_cast<uint32_t>(i));
++      const float px = sx + (cx - sx) * ease;
++      const float py = sy - leadRise * t;
++      if (i > 0) {
++        const float dx = px - prevX;
++        const float dy = py - prevY;
++        distAcc += std::sqrt(dx * dx + dy * dy);
++      }
++      if (i == 0 || distAcc >= nextDot) {
++        r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
++        nextDot = distAcc + (3.2f + 2.4f * t);
++      }
++      prevX = px;
++      prevY = py;
 +    }
 +  }
-+  // Extended wide curl sweeping +/-64-72px visibly past the leaf's upper-left & upper-right blades,
-+  // then carrying an airy fading trail above the leaf tip into the open channel between 01 BROWSE & 02 LIBRARY.
-+  const float topLoopY = ty - 178.0f;  // cleanly above the central leaflet tip (~ty - 133)
-+  const float loopRise = seamY - topLoopY;
-+  constexpr int kLoopSteps = 160;
-+  for (int i = 1; i <= kLoopSteps; ++i) {
-+    const float u = static_cast<float>(i) / static_cast<float>(kLoopSteps);
-+    const float amp = 68.0f * std::sin(u * 3.14159265f);  // widest clearing upper blades (+/-68px)
-+    const float px = tx + std::sin(u * 6.2831853f) * amp;
-+    const float py = seamY - loopRise * u;
-+    if (static_cast<int>(py) < minTopY) continue;
-+    const float halfW = 5.2f + 2.8f * u;            // 10.4px -> 16.0px wide
-+    const float dens = 0.28f * (1.0f - 0.50f * u);  // airy curl behind leaf, visible outside blades
-+    stampRibbonCross(px, py, halfW, dens, 0xC2B2AE35u + static_cast<uint32_t>(i));
-+  }
-+  // Trailing wisp rising into the upper center channel and fading out cleanly ~14px below the hero card.
-+  const float tailEndY = static_cast<float>(minTopY);
-+  if (topLoopY > tailEndY + 4.0f) {
-+    const float tailSpan = topLoopY - tailEndY;
-+    constexpr int kTailSteps = 60;
-+    for (int i = 1; i <= kTailSteps; ++i) {
-+      const float v = static_cast<float>(i) / static_cast<float>(kTailSteps);
-+      const float sway = std::sin(v * 3.14159265f) * 10.0f * (1.0f - v);
-+      const float px = tx + sway;
-+      const float py = topLoopY - tailSpan * v;
-+      const float halfW = 7.8f - 3.6f * v;  // tapers gently as it dissipates
-+      const float fade = 1.0f - v;
-+      const float dens = 0.14f * fade * fade;
-+      stampRibbonCross(px, py, halfW, dens, 0x85EBCA6Bu + static_cast<uint32_t>(i));
++  // 2. True Archimedean spiral (r = a + b*theta): 3.0 full turns expanding to ~153px max radius.
++  //    Gradually widens arc-length dot stride on the outer ring so it dissipates before the 2x3 border.
++  constexpr float kA = 8.0f;
++  constexpr float kB = 7.7f;
++  constexpr float kMaxTheta = 18.8495559f;  // 3.0 * 2 * pi
++  constexpr int kSpiralSteps = 720;
++  float sDist = 0.0f;
++  float sNext = 0.0f;
++  float spPrevX = cx + kA;
++  float spPrevY = cy;
++  for (int i = 1; i <= kSpiralSteps; ++i) {
++    const float u = static_cast<float>(i) / static_cast<float>(kSpiralSteps);
++    const float theta = kMaxTheta * u;
++    const float rad = kA + kB * theta;
++    const float px = cx + std::cos(theta) * rad;
++    const float py = cy + std::sin(theta) * rad;
++    const float dx = px - spPrevX;
++    const float dy = py - spPrevY;
++    sDist += std::sqrt(dx * dx + dy * dy);
++    if (sDist >= sNext) {
++      const int ix = static_cast<int>(px);
++      const int iy = static_cast<int>(py);
++      if (ix >= minX && ix <= maxX && iy >= minY && iy <= maxY) {
++        r.fillRect(ix, iy, 1, 1, ink);
++      }
++      const float stride = 3.0f + 7.5f * (u * u);  // crisp 3px inner -> airy 10.5px outer dissipation
++      sNext = sDist + stride;
 +    }
++    spPrevX = px;
++    spPrevY = py;
 +  }
 +}
 +
@@ -8656,7 +8636,7 @@ index 2d8d7d5..e329878
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +860,249 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +860,250 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8868,8 +8848,9 @@ index 2d8d7d5..e329878
 +    }
 +  }
 +
-+  // Z-ORDER 2: Organic variable-width stippled smoke ribbon & loose spiral (below hero card).
-+  x4c::drawSmokeRibbon(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, cardY + cardH + 14, p.ink);
++  // Z-ORDER 2: Literal Archimedean spiral (r = a + b*theta) behind the leaf, clipped cleanly inside the 2x3 border.
++  x4c::drawSmokeSpiral(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy,
++                       pad + 8, gridTop + 8, pad + innerW - 8, gridTop + totalGridH - 8, p.ink);
 +
 +  // Z-ORDER 3: Full-weight botanical leaf watermark centerpiece (subtle = false).
 +  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy, static_cast<int>(leafRad), p.ink, false);
