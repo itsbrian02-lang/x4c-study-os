@@ -16,8 +16,8 @@ All heavy `800×480` 1-bit monochrome plates live on the microSD card (zero embe
 | `slot8.bin` | Staghorn Ferns | `/screensavers/slot8.bin` | `/screensavers/light/slot8.bin` |
 
 ### Theme Routing Behavior
-- **`Paper Classic` (`themeId == 0`):** Loads `/screensavers/light/slot{N}.bin` first; falls back cleanly to `/screensavers/slot{N}.bin` if missing.
-- **`Night Ink` (`themeId == 1`) & `Retro Terminal` (`themeId == 2`):** Loads `/screensavers/slot{N}.bin`.
+- **`Paper Classic` (`themeId == 0`) & `Retro Terminal` (`themeId == 2`):** Loads `/screensavers/light/slot{N}.bin` first; falls back cleanly to `/screensavers/slot{N}.bin` if missing.
+- **`Night Ink` (`themeId == 1`):** Loads `/screensavers/slot{N}.bin` (dark ground, white ink).
 
 ### Copy Steps for Your microSD Card (`D:\`)
 ```powershell

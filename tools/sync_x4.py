@@ -266,21 +266,70 @@ def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bo
         print("No remote /inkcards/state files found.")
         return 0
     pulled = 0
+    conflicts = 0
     for name, size in sorted(remote.items()):
         if not name.endswith(".rev"):
             continue
         dest = state_dir / name
         if dry_run:
-            print(f"WOULD PULL /inkcards/state/{name} ({size:,} B)")
+            if not dest.is_file():
+                status = "NEW"
+            elif dest.stat().st_size == size:
+                status = "SAME_SIZE (verify CRC on pull)"
+            else:
+                status = f"CONFLICT (local={dest.stat().st_size:,} B vs remote={size:,} B)"
+                conflicts += 1
+            print(f"DRY-RUN {status:44s} /inkcards/state/{name}")
             pulled += 1
             continue
-        got = download_file(base_url, f"/inkcards/state/{name}", dest)
+        # Preserve prior local .rev as .rev.bak before overwriting when remote differs.
+        tmp_dest = dest.with_suffix(".rev.tmp")
+        got = download_file(base_url, f"/inkcards/state/{name}", tmp_dest)
+        if dest.is_file():
+            old_bytes = dest.read_bytes()
+            new_bytes = tmp_dest.read_bytes()
+            if old_bytes == new_bytes:
+                tmp_dest.unlink(missing_ok=True)
+                print(f"SKIP   /inkcards/state/{name} ({got:,} B, identical)")
+                continue
+            dest.with_suffix(".rev.bak").write_bytes(old_bytes)
+        tmp_dest.replace(dest)
         print(f"PULL   /inkcards/state/{name} ({got:,} B)")
         pulled += 1
-    if not dry_run:
+    if dry_run:
+        print(f"Conflict preview: {pulled} remote .rev file(s), {conflicts} size conflict(s).")
+    else:
         summary = write_study_status(state_dir, status_out)
         print(f"Wrote {status_out} ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
     return pulled
+
+
+def pull_inbox_notes(base_url: str, out_path: Path, dry_run: bool) -> int:
+    """Append new lines from /sync/inbox_notes.txt without clobbering existing local notes."""
+    remote = list_remote_files(base_url, "/sync") or {}
+    if "inbox_notes.txt" not in remote:
+        print("No remote /sync/inbox_notes.txt found.")
+        return 0
+    if dry_run:
+        print(f"WOULD PULL /sync/inbox_notes.txt ({remote['inbox_notes.txt']:,} B) -> {out_path} (append unique lines)")
+        return 1
+    raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': '/sync/inbox_notes.txt'})}")
+    incoming = [ln.rstrip("\r\n") for ln in raw.decode("utf-8", errors="replace").splitlines() if ln.strip()]
+    existing: list[str] = []
+    seen: set[str] = set()
+    if out_path.is_file():
+        for ln in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            clean = ln.rstrip("\r\n")
+            if clean.strip():
+                existing.append(clean)
+                seen.add(clean)
+    added = [ln for ln in incoming if ln not in seen]
+    if added:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        merged = existing + added
+        out_path.write_text("\n".join(merged) + "\n", encoding="utf-8", newline="\n")
+    print(f"INBOX  /sync/inbox_notes.txt -> {out_path}: +{len(added)} new note(s) ({len(existing)} preserved)")
+    return len(added)
 
 
 def pull_reading_progress(base_url: str, out_path: Path, dry_run: bool) -> int:
@@ -356,6 +405,7 @@ def main() -> int:
     parser.add_argument("--books", type=Path, default=None, help="Folder to scan recursively for .epub -> /Books")
     parser.add_argument("--pull-state", action="store_true", help="Pull /inkcards/state/*.rev -> sync/state/ & study_status.json")
     parser.add_argument("--pull-reading", action="store_true", help="Export CrossPoint reading progress -> sync/reading_progress.json")
+    parser.add_argument("--pull-inbox", action="store_true", help="Merge /sync/inbox_notes.txt -> sync/inbox_notes.txt (non-destructive)")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
@@ -370,8 +420,8 @@ def main() -> int:
     if not args.ip:
         parser.error("--ip is required unless using --summarize-local alone")
 
-    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading):
-        parser.error("Specify at least one of --decks, --books, --pull-state, or --pull-reading")
+    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or args.pull_inbox):
+        parser.error("Specify at least one of --decks, --books, --pull-state, --pull-reading, or --pull-inbox")
 
     base_url = f"http://{args.ip}:{args.port}"
     total_up = total_skip = total_fail = total_bytes = 0
@@ -398,6 +448,9 @@ def main() -> int:
 
     if args.pull_reading:
         pull_reading_progress(base_url, Path("sync/reading_progress.json"), args.dry_run)
+
+    if args.pull_inbox:
+        pull_inbox_notes(base_url, Path("sync/inbox_notes.txt"), args.dry_run)
 
     print(f"\nSummary: uploaded={total_up} ({total_bytes:,} B), skipped={total_skip}, failed={total_fail}")
     return 1 if total_fail > 0 else 0
