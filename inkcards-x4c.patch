@@ -7544,7 +7544,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,676 @@
+@@ -0,0 +1,736 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -7651,14 +7651,43 @@ index 0000000..0000001
 +  return bw;
 +}
 +
-+// Crisp battery vector icon with internal charge bars.
++// Procedural shrinking-joint battery meter (~36px max width x 10px height, zero Flash arrays).
++// Fixed 7px hatched crutch left -> cone body scales linearly with % -> ember + wisp right (omitted at 0%).
 +inline void drawBatteryGlyph(const GfxRenderer& r, int x, int y, uint16_t pct, bool ink) {
-+  r.drawRect(x, y, 26, 13, 1, ink);
-+  r.fillRect(x + 26, y + 3, 3, 7, ink);
++  const bool bg = !ink;
++  const int cy = y + 6;
 +  const uint16_t clamped = pct > 100u ? 100u : pct;
-+  const int bars = clamped == 0u ? 0 : (clamped <= 25u ? 1 : (clamped <= 55u ? 2 : (clamped <= 82u ? 3 : 4)));
-+  for (int i = 0; i < bars; ++i) {
-+    r.fillRect(x + 3 + i * 5, y + 3, 4, 7, ink);
++  // Fixed 7px hatched/banded filter/crutch tip (never shrinks)
++  r.fillRect(x, cy - 2, 7, 5, ink);
++  r.fillRect(x + 2, cy - 1, 1, 3, bg);
++  r.fillRect(x + 4, cy - 1, 1, 3, bg);
++  // 1px collar gap separating filter from rolled paper
++  r.fillRect(x + 7, cy - 3, 1, 7, bg);
++  // Burning cone body: 2px stub at 0%, 3px roach at <=10%, scales linearly to 24px at 100%
++  const int bodyLen = (clamped == 0u)
++                          ? 2
++                          : (clamped <= 10u ? 3 : (3 + ((static_cast<int>(clamped) - 10) * 21 + 45) / 90));
++  const int bx = x + 8;
++  for (int i = 0; i < bodyLen; ++i) {
++    const int halfH = (i < 9) ? 2 : 3;
++    r.fillRect(bx + i, cy - halfH, 1, halfH * 2 + 1, ink);
++  }
++  // Diagonal paper seam ticks (bg) along remaining cone
++  for (int i = 3; i < bodyLen - 1; i += 6) {
++    r.fillRect(bx + i, cy - 1, 1, 1, bg);
++    if (i + 1 < bodyLen) r.fillRect(bx + i + 1, cy, 1, 1, bg);
++  }
++  // Lit ember cap + ash edge + tiny stippled smoke curl (omitted at 0%)
++  if (clamped > 0u) {
++    const int tipX = bx + bodyLen;
++    const int tipHalfH = (bodyLen > 9) ? 3 : 2;
++    r.fillRect(tipX, cy - tipHalfH, 1, tipHalfH * 2 + 1, bg);
++    r.fillRect(tipX + 1, cy - tipHalfH, 2, tipHalfH * 2 + 1, ink);
++    r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
++    // Tiny 3-dot stippled smoke curl rising above burning tip
++    r.fillRect(tipX + 2, cy - tipHalfH - 2, 1, 1, ink);
++    r.fillRect(tipX + 3, cy - tipHalfH - 3, 1, 1, ink);
++    r.fillRect(tipX + 2, cy - tipHalfH - 5, 1, 1, ink);
 +  }
 +}
 +
@@ -7690,7 +7719,7 @@ index 0000000..0000001
 +    rx -= 8;
 +  }
 +  if (showBattery) {
-+    rx -= 29;
++    rx -= 36;
 +    drawBatteryGlyph(r, rx, midY + 3, battPct, p.ink);
 +  }
 +  r.fillRect(0, kHeaderH - 1, width, 1, p.ink);
@@ -7799,11 +7828,42 @@ index 0000000..0000001
 +    const float ny = ca;
 +    const float len = radF * kLengths[l];
 +    const float maxW = radF * kWidths[l];
-+    // Central spine vein: quiet background-plate dots when subtle=true
++    // Darker interior woodcut stipple fill (~58-62% density when !subtle) inside each serrated leaflet
++    const int uSteps = static_cast<int>(len);
++    for (int u = 2; u <= uSteps; u += (subtle ? 3 : 2)) {
++      const float t = static_cast<float>(u) / len;
++      const float env = std::sin(t * 3.14159265f) * (1.0f - 0.18f * t);
++      // Match outer serrated tooth profile continuously along the blade
++      const float segPos = t * 14.0f;
++      const int segIdx = static_cast<int>(segPos);
++      const float segFrac = segPos - static_cast<float>(segIdx);
++      const float t0 = (segIdx % 2 == 0) ? 1.0f : 0.72f;
++      const float t1 = ((segIdx + 1) % 2 == 0) ? 1.0f : 0.72f;
++      const float hw = maxW * env * (t0 + (t1 - t0) * segFrac);
++      const int vMax = static_cast<int>(hw);
++      const float sx = baseX + ca * static_cast<float>(u);
++      const float sy = baseY + sa * static_cast<float>(u);
++      const int vStep = subtle ? 3 : 2;
++      for (int v = -vMax; v <= vMax; v += vStep) {
++        const int px = static_cast<int>(sx + nx * static_cast<float>(v));
++        const int py = static_cast<int>(sy + ny * static_cast<float>(v));
++        const bool nearRimOrSpine = (std::abs(v) <= 2) || (std::abs(v) >= vMax - 2);
++        if (subtle) {
++          if (((u + v) & 3) == 0) stippleDot(px, py, 1);
++        } else {
++          // ~60% crisp dithered fill + denser core/rim weight (pure 1-bit stipple, zero solid blobs)
++          const uint32_t pat = static_cast<uint32_t>((px * 7 + py * 13 + l * 5) & 7);
++          if (nearRimOrSpine ? (pat < 6u) : (pat < 5u)) {
++            stippleDot(px, py, ((pat & 3u) == 0u) ? 2 : 1);
++          }
++        }
++      }
++    }
++    // Bold central spine vein
 +    stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
 +                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len),
-+                subtle ? 6 : 5, subtle ? 2 : 3);
-+    // Left & right serrated edges + herringbone fill ribs
++                subtle ? 5 : 2, subtle ? 2 : 4);
++    // Bold serrated outer edges + crisp herringbone fill ribs
 +    int prevLX = static_cast<int>(baseX);
 +    int prevLY = static_cast<int>(baseY);
 +    int prevRX = prevLX;
@@ -7820,11 +7880,11 @@ index 0000000..0000001
 +      const int ly = static_cast<int>(sy + ny * hw);
 +      const int rx = static_cast<int>(sx - nx * hw);
 +      const int ry = static_cast<int>(sy - ny * hw);
-+      stippleLine(prevLX, prevLY, lx, ly, subtle ? 5 : 4, subtle ? 1 : 2);
-+      stippleLine(prevRX, prevRY, rx, ry, subtle ? 5 : 4, subtle ? 1 : 2);
++      stippleLine(prevLX, prevLY, lx, ly, subtle ? 5 : 2, subtle ? 1 : 3);
++      stippleLine(prevRX, prevRY, rx, ry, subtle ? 5 : 2, subtle ? 1 : 3);
 +      if (s % 2 == 0 && hw > 3.0f) {
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, subtle ? 9 : 7, subtle ? 1 : 2);
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, subtle ? 9 : 7, subtle ? 1 : 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, subtle ? 8 : 3, subtle ? 1 : 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, subtle ? 8 : 3, subtle ? 1 : 2);
 +      }
 +      prevLX = lx;
 +      prevLY = ly;
@@ -7832,11 +7892,11 @@ index 0000000..0000001
 +      prevRY = ry;
 +    }
 +  }
-+  // Central stem curving slightly downward
++  // Bold central stem curving slightly downward
 +  const int stemLen = radius / 3;
 +  stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
 +              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen,
-+              subtle ? 6 : 5, subtle ? 2 : 3);
++              subtle ? 5 : 2, subtle ? 2 : 4);
 +}
 +
 +// Compact side-by-side 7-day sparkline pulse box for Study + Reading stats.
@@ -8181,7 +8241,7 @@ index 0000000..0000001
 +    rx -= 5;
 +  }
 +  if (showBattery) {
-+    rx -= 29;
++    rx -= 36;
 +    drawBatteryGlyph(r, rx, topY + std::max(2, (barH - 13) / 2), battPct, p.ink);
 +  }
 +  r.fillRect(frameInset + 1, barBottom, width - 2 * (frameInset + 1), 1, p.ink);
