@@ -7504,7 +7504,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,622 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -7731,7 +7731,8 @@ index 0000000..0000001
 +// Crisp 1-bit stippled botanical leaf watermark (pure float vector math — zero Flash bitmap bloat).
 +// Uses punchy 2x2 / 3x3 clustered dots along the 7-leaflet silhouette, herringbone ribs, and stem
 +// so the leaf shape reads clearly in peripheral vision on Night Ink behind tight tile halos.
-+inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink) {
++inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink,
++                                   bool subtle = false) {
 +  if (radius < 24) return;
 +  auto stippleDot = [&](int px, int py, int sz) { r.fillRect(px - (sz / 2), py - (sz / 2), sz, sz, ink); };
 +  auto stippleLine = [&](int x0, int y0, int x1, int y1, int stride, int dotSz) {
@@ -7766,10 +7767,11 @@ index 0000000..0000001
 +    const float ny = ca;
 +    const float len = radF * kLengths[l];
 +    const float maxW = radF * kWidths[l];
-+    // Central spine vein: crisp 3x3 clustered engraving dots
++    // Central spine vein: quiet background-plate dots when subtle=true
 +    stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len), 5, 3);
-+    // Left & right serrated edges (2x2 clusters) + herringbone fill ribs (2x2 sparse)
++                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len),
++                subtle ? 6 : 5, subtle ? 2 : 3);
++    // Left & right serrated edges + herringbone fill ribs
 +    int prevLX = static_cast<int>(baseX);
 +    int prevLY = static_cast<int>(baseY);
 +    int prevRX = prevLX;
@@ -7786,11 +7788,11 @@ index 0000000..0000001
 +      const int ly = static_cast<int>(sy + ny * hw);
 +      const int rx = static_cast<int>(sx - nx * hw);
 +      const int ry = static_cast<int>(sy - ny * hw);
-+      stippleLine(prevLX, prevLY, lx, ly, 4, 2);
-+      stippleLine(prevRX, prevRY, rx, ry, 4, 2);
++      stippleLine(prevLX, prevLY, lx, ly, subtle ? 5 : 4, subtle ? 1 : 2);
++      stippleLine(prevRX, prevRY, rx, ry, subtle ? 5 : 4, subtle ? 1 : 2);
 +      if (s % 2 == 0 && hw > 3.0f) {
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, 7, 2);
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, 7, 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, subtle ? 9 : 7, subtle ? 1 : 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, subtle ? 9 : 7, subtle ? 1 : 2);
 +      }
 +      prevLX = lx;
 +      prevLY = ly;
@@ -7798,10 +7800,11 @@ index 0000000..0000001
 +      prevRY = ry;
 +    }
 +  }
-+  // Central stem curving slightly downward (3x3 clustered dots)
++  // Central stem curving slightly downward
 +  const int stemLen = radius / 3;
 +  stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen, 5, 3);
++              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen,
++              subtle ? 6 : 5, subtle ? 2 : 3);
 +}
 +
 +// Compact side-by-side 7-day sparkline pulse box for Study + Reading stats.
@@ -7913,7 +7916,9 @@ index 0000000..0000001
 +  r.drawRect(x, y, w, h, 1, p.ink);
 +  r.drawRect(x + 4, y + 4, w - 8, h - 8, 1, p.ink);
 +  if (selected) {
-+    drawBracketFrame(r, x - 2, y - 2, w + 4, h + 4, 12, 3, p.ink);
++    // Crisp 2px outer frame + restrained corner ticks (never bloats on Retro Term).
++    r.drawRect(x, y, w, h, 2, p.ink);
++    drawBracketFrame(r, x, y, w, h, 11, p.retro ? 2 : 3, p.ink);
 +  } else {
 +    drawDiamond(r, x + 4, y + 4, 2, p.ink);
 +    drawDiamond(r, x + w - 5, y + 4, 2, p.ink);
@@ -8006,11 +8011,11 @@ index 0000000..0000001
 +
 +// Minimal, high-contrast 1-bit smoking joint silhouette + 3 curling smoke wisp arcs (pure primitives).
 +inline void drawJointAccent(const GfxRenderer& r, int cx, int cy, bool ink, bool bg) {
-+  // Flank with subtle short colophon hairline rules so the accent reads balanced above the footer.
-+  r.fillRect(cx - 64, cy, 28, 1, ink);
-+  r.fillRect(cx - 32, cy - 1, 2, 3, ink);
-+  r.fillRect(cx + 42, cy, 28, 1, ink);
-+  r.fillRect(cx + 38, cy - 1, 2, 3, ink);
++  // Flank with quiet balanced colophon hairline rules and 1px stop ticks.
++  r.fillRect(cx - 56, cy, 22, 1, ink);
++  r.fillRect(cx - 31, cy - 1, 1, 3, ink);
++  r.fillRect(cx + 34, cy, 22, 1, ink);
++  r.fillRect(cx + 30, cy - 1, 1, 3, ink);
 +
 +  // Horizontal tapered cone centered slightly left of smoke plume: crutch left -> ember tip right
 +  const int x0 = cx - 22;
@@ -8051,14 +8056,15 @@ index 0000000..0000001
 +// Tightened Home status bar inset cleanly inside the inner Bookplate frame.
 +inline void drawHomeStatusBar(const GfxRenderer& r, int width, int frameInset, int barBottom, const char* leftBold,
 +                              const char* leftMuted, const char* centerBadge, const char* rightText,
-+                              bool showBattery, uint16_t battPct, const Palette& p, int fontBold, int fontSmall) {
++                              bool showBattery, uint16_t battPct, const Palette& p, int fontBold, int fontSmall,
++                              int sidePad = kEdgeMargin) {
 +  const int topY = frameInset + 1;
 +  const int barH = barBottom - topY;
 +  const int boldLh = r.getLineHeight(fontBold);
 +  const int smallLh = r.getLineHeight(fontSmall);
 +  const int boldY = topY + std::max(2, (barH - boldLh) / 2);
 +  const int smallY = topY + std::max(2, (barH - smallLh) / 2);
-+  int lx = kEdgeMargin + 2;
++  int lx = sidePad;
 +  if (leftBold && leftBold[0] != '\0') {
 +    r.drawText(fontBold, lx, boldY, leftBold, p.ink, EpdFontFamily::BOLD);
 +    lx += r.getTextWidth(fontBold, leftBold, EpdFontFamily::BOLD) + 4;
@@ -8073,7 +8079,7 @@ index 0000000..0000001
 +    const int bx = (width - (tw + 12)) / 2;
 +    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 6, 1);
 +  }
-+  int rx = width - kEdgeMargin - 2;
++  int rx = width - sidePad;
 +  if (rightText && rightText[0] != '\0') {
 +    const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
 +    rx -= rw;
@@ -8097,11 +8103,11 @@ index 0000000..0000001
 +  r.fillRect(inX, fy, spanW, 1, p.ink);
 +  const int cellW = spanW / 4;
 +  const int lh = r.getLineHeight(fontId);
-+  const int divH = std::max(6, barH / 3);
++  const int divH = 6;
 +  const int divY = fy + (barH - divH) / 2;
 +  for (int i = 0; i < 4; ++i) {
 +    if (i > 0) {
-+      // Short light centered tick divider (instead of heavy full-height wall)
++      // Quiet 6px centered hairline tick divider between footer actions
 +      r.fillRect(inX + i * cellW, divY, 1, divH, p.ink);
 +    }
 +    const char* lbl = labels[i];
@@ -8109,9 +8115,9 @@ index 0000000..0000001
 +    const int cx = inX + i * cellW + cellW / 2;
 +    if (i == 0 && pillFirst) {
 +      const int lw = r.getTextWidth(fontId, lbl, EpdFontFamily::BOLD);
-+      const int pw = lw + 12;
-+      const int ph = lh + 4;
-+      drawPillTag(r, fontId, cx - pw / 2, fy + (barH - ph) / 2, lbl, p.ink, p.bg, 6, 2);
++      const int pw = lw + 20;
++      const int ph = lh + 6;
++      drawPillTag(r, fontId, cx - pw / 2, fy + (barH - ph) / 2, lbl, p.ink, p.bg, 10, 3);
 +    } else {
 +      const auto style = (i == 0) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
 +      const int lw = r.getTextWidth(fontId, lbl, style);
@@ -8504,7 +8510,7 @@ index 2d8d7d5..e329878
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +860,225 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +860,222 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8545,37 +8551,37 @@ index 2d8d7d5..e329878
 +  display.setInverted(false);
 +  renderer.clearScreen(p.bgByte);
 +
-+  const int pad = x4c::kEdgeMargin;
-+  const int innerW = pageWidth - 2 * pad;
-+  const int frameMargin = 5;
++  const int frameMargin = 8;
 +  const int frameGap = 3;
 +  const int frameInset = frameMargin + frameGap + 1;
++  const int pad = frameInset + 12;  // unified margin across status bar, hero card & 2x3 matrix
++  const int innerW = pageWidth - 2 * pad;
 +  const int headerBottom = frameInset + 36;
 +  const uint16_t battPct = powerManager.getBatteryPercentage();
 +  const std::string pctStr = std::to_string(battPct) + "%";
 +  const std::string streakBadge = homeStreakDays > 0u ? (std::to_string(homeStreakDays) + "D") : "";
 +
-+  // Stippled botanical watermark centered behind the launcher grid (LOCKED: exact pos, size & stipple).
++  // Quiet background-plate botanical leaf watermark centered behind the launcher matrix.
 +  x4c::drawBotanicalWatermark(renderer, pageWidth / 2, (pageHeight + x4c::kHeaderH + 220) / 2,
-+                              std::min(pageWidth - 2 * pad, 340) / 2, p.ink);
++                              std::min(pageWidth - 2 * pad, 340) / 2, p.ink, true);
 +
 +  // Full-screen Bookplate double-hairline border with corner diamonds & inward ticks (zero Flash bloat).
 +  x4c::drawBookplateFrame(renderer, pageWidth, pageHeight, frameMargin, frameGap, p.ink);
  
-+  // A. Tightened Instrument Status Bar inside the Bookplate frame
++  // A. Instrument Status Bar aligned to the shared inner margin
 +  x4c::drawHomeStatusBar(renderer, pageWidth, frameInset, headerBottom, "X4C", "// OS",
 +                         streakBadge.empty() ? nullptr : streakBadge.c_str(), pctStr.c_str(), true, battPct, p,
-+                         UI_10_FONT_ID, SMALL_FONT_ID);
++                         UI_10_FONT_ID, SMALL_FONT_ID, pad);
 +
-+  // B. Hero "Now Reading" Bookplate Card (double-hairline inner frame, real EPUB cover, solid bar next to TIME)
++  // B. Hero "Now Reading" Bookplate Card (matched inset rhythm, tightened vertical stack)
 +  const int cardY = headerBottom + 14;
-+  const int cardH = pageHeight > 600 ? 220 : 164;
++  const int cardH = pageHeight > 600 ? 204 : 156;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
 +  x4c::drawBookplateCardFrame(renderer, pad, cardY, innerW, cardH, p, cardSelected);
 +
 +  const int coverPad = 14;
 +  const int thumbH = cardH - coverPad * 2;
-+  const int thumbW = pageHeight > 600 ? 124 : 94;
++  const int thumbW = pageHeight > 600 ? 116 : 90;
 +  const int thumbX = pad + coverPad;
 +  const int thumbY = cardY + coverPad;
 +  const bool coverDrawn = !recentBooks.empty() && drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, thumbW, thumbH);
@@ -8609,7 +8615,7 @@ index 2d8d7d5..e329878
 +    const int pLblW = renderer.getTextWidth(SMALL_FONT_ID, pLbl.c_str(), EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, infoRight - pLblW, row1Y + pillPadY, pLbl.c_str(), p.ink, EpdFontFamily::BOLD);
 +
-+    const int titleTop = row1Y + smallLh + pillPadY * 2 + 12;
++    const int titleTop = row1Y + smallLh + pillPadY * 2 + 10;
 +    const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
 +    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
 +    int ty = titleTop;
@@ -8618,10 +8624,10 @@ index 2d8d7d5..e329878
 +      ty += titleLh;
 +    }
 +
-+    const int bottomRowY = cardY + cardH - coverPad - smallLh - 5;
-+    if (!bk.author.empty() && ty + 4 + smallLh < bottomRowY - 6) {
++    const int bottomRowY = cardY + cardH - coverPad - smallLh - 8;
++    if (!bk.author.empty() && ty + 3 + smallLh < bottomRowY - 5) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
++      renderer.drawText(SMALL_FONT_ID, infoX, ty + 3, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
 +    }
 +
 +    const std::string timeStr = std::string("TIME ") + (durStr.empty() ? "0m" : durStr);
@@ -8630,9 +8636,9 @@ index 2d8d7d5..e329878
 +    const int timeW = renderer.getTextWidth(SMALL_FONT_ID, shownTime.c_str(), EpdFontFamily::BOLD);
 +    const int barX = infoX + timeW + 10;
 +    const int barW = std::max(36, infoRight - barX);
-+    const int barH = 8;
++    const int barH = 7;
 +    const int barY = bottomRowY + std::max(0, (smallLh - barH) / 2);
-+    x4c::drawSolidSegmentedBar(renderer, barX, barY, barW, barH, static_cast<uint32_t>(prog), 100u, 14, p.ink);
++    x4c::drawSolidSegmentedBar(renderer, barX, barY, barW, barH, static_cast<uint32_t>(prog), 100u, 12, p.ink);
 +
 +    // Subtle 2px continuous daily-goal hairline directly beneath TIME row (zero hollow boxes).
 +    const int goalY = cardY + cardH - coverPad - 1;
@@ -8673,29 +8679,28 @@ index 2d8d7d5..e329878
 -    // Insert Continue Reading at the top if enabled in theme
 -    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
 -    menuIcons.insert(menuIcons.begin(), Book);
-+  const int hintH = std::max(36, metrics.buttonHintsHeight - 2);
++  const int hintH = std::max(40, metrics.buttonHintsHeight);
 +  const int footY = pageHeight - (frameInset + 1) - hintH;
-+  const int jointRailH = 26;
++  const int colophonH = 42;  // dedicated clearance for joint + smoke wisp between matrix and footer
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
-+  const int gap = 12;
-+  const int maxGridArea = (footY - jointRailH - 8) - (cardY + cardH + 18);
-+  const int rawTileH = rows > 0 ? (maxGridArea - gap * (rows - 1)) / rows : 88;
-+  const int tileH = std::min(114, std::max(72, rawTileH));
-+  const int totalGridH = rows * tileH + (rows - 1) * gap;
-+  const int gridTop = (cardY + cardH + 18) + std::max(0, (maxGridArea - totalGridH) / 2);
-+  const int tileW = (innerW - gap) / cols;
++  const int gridMarginTop = cardY + cardH + 16;
++  const int maxGridArea = (footY - colophonH - 4) - gridMarginTop;
++  const int rawTileH = rows > 0 ? maxGridArea / rows : 104;
++  const int tileH = std::min(126, std::max(78, rawTileH));
++  const int totalGridH = rows * tileH;
++  const int gridTop = gridMarginTop + std::max(0, (maxGridArea - totalGridH) / 2);
++  const int colW = innerW / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +
-+  // Light subtle crosshair divider ticks between rows & columns (keeps watermark open behind icons)
-+  const int midX = pad + tileW + gap / 2;
++  // Single cohesive 2x3 (or 2x4) 1px hairline matrix — outer perimeter corner ticks only.
++  renderer.drawRect(pad, gridTop, innerW, totalGridH, 1, p.ink);
++  renderer.fillRect(pad + colW, gridTop, 1, totalGridH, p.ink);
 +  for (int rIdx = 1; rIdx < rows; ++rIdx) {
-+    const int divY = gridTop + rIdx * tileH + (rIdx - 1) * gap + gap / 2;
-+    renderer.fillRect(pad + 6, divY, 22, 1, p.ink);
-+    renderer.fillRect(midX - 6, divY, 13, 1, p.ink);
-+    renderer.fillRect(pad + innerW - 28, divY, 22, 1, p.ink);
-+    renderer.fillRect(midX, divY - 5, 1, 11, p.ink);
-   }
++    renderer.fillRect(pad, gridTop + rIdx * tileH, innerW, 1, p.ink);
++  }
++  x4c::drawSoftTileFrame(renderer, pad - 3, gridTop - 3, innerW + 6, totalGridH + 6, p.ink);
+-  }
  
 -  GUI.drawButtonMenu(
 -      renderer,
@@ -8706,37 +8711,36 @@ index 2d8d7d5..e329878
 -      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
 -      [&menuItems](int index) { return std::string(menuItems[index]); },
 -      [&menuIcons](int index) { return menuIcons[index]; });
++  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
 +  for (int i = 0; i < static_cast<int>(tiles.size()); ++i) {
 +    const int col = i % cols;
 +    const int row = i / cols;
-+    const int tx = pad + col * (tileW + gap);
-+    const int ty = gridTop + row * (tileH + gap);
++    const int tx = pad + col * colW;
++    const int ty = gridTop + row * tileH;
++    const int cw = (col == cols - 1) ? (innerW - col * colW) : colW;
 +    const bool sel = (activeMenuIdx == i);
 +    const bool fg = sel ? p.bg : p.ink;
 +    if (sel) {
-+      renderer.fillRect(tx, ty, tileW, tileH, p.ink);
-+      x4c::drawBracketFrame(renderer, tx - 2, ty - 2, tileW + 4, tileH + 4, 10, 2, p.ink);
-+    } else {
-+      x4c::drawSoftTileFrame(renderer, tx, ty, tileW, tileH, p.ink);
++      // Crisp inset inverted cell preserving the matrix hairline channel
++      renderer.fillRect(tx + 2, ty + 2, cw - 4, tileH - 4, p.ink);
 +    }
-+    // Lighter/smaller hairline 01..07 micro-index numerals (pure drawLine/fillRect)
-+    if (!sel) renderer.fillRect(tx + 8, ty + 7, 19, 13, p.bg);
-+    x4c::drawTinyTwoDigits(renderer, tx + 11, ty + 9, i + 1, fg);
-+    // Centered crisp 28x28 vector glyph + bold uppercase label with generous bottom breathing room
-+    const int icx = tx + tileW / 2;
-+    const int icy = ty + tileH / 2 - 14;
-+    if (!sel) renderer.fillRect(icx - 22, icy - 20, 44, 40, p.bg);
++    // Quiet marginalia 01..07 numeral with protective bg halo so stipples never touch strokes
++    if (!sel) renderer.fillRect(tx + 8, ty + 6, 21, 15, p.bg);
++    x4c::drawTinyTwoDigits(renderer, tx + 12, ty + 9, i + 1, fg);
++    // Consistent vertical baseline for icon + uppercase label across every cell
++    const int icx = tx + cw / 2;
++    const int icy = ty + (tileH * 42) / 100;
++    if (!sel) renderer.fillRect(icx - 23, icy - 21, 46, 42, p.bg);
 +    drawHomeVectorIcon(renderer, tiles[i].iconKind, icx, icy, fg);
 +    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
-+    const int lx = tx + (tileW - lw) / 2;
-+    const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
-+    const int ly = ty + tileH - labelLh - 15;
-+    if (!sel) renderer.fillRect(lx - 8, ly - 3, lw + 16, labelLh + 6, p.bg);
++    const int lx = tx + (cw - lw) / 2;
++    const int ly = ty + tileH - labelLh - 14;
++    if (!sel) renderer.fillRect(lx - 10, ly - 4, lw + 20, labelLh + 8, p.bg);
 +    renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
 +  }
 +
-+  // Small high-contrast 1-bit smoking joint silhouette + minimal 3-arc wisp above the footer rail
-+  x4c::drawJointAccent(renderer, pageWidth / 2, footY - 10, p.ink, p.bg);
++  // Intentional centered colophon mark: explicit vertical clearance from matrix rule & footer rail
++  x4c::drawJointAccent(renderer, pageWidth / 2, footY - 13, p.ink, p.bg);
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
 -                                            tr(STR_DIR_DOWN));
