@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import hashlib
 from pathlib import Path
 import struct
 import sys
@@ -459,6 +460,86 @@ def sync_batch(base_url: str, remote_dir: str, files: list[Path], dry_run: bool)
     return uploaded, skipped, failed, uploaded_bytes
 
 
+def write_text_digest(src_path: Path, out_json: Path, kind: str) -> dict:
+    """Emit a clean JSON digest for pulled highlights.md or inbox_notes.txt."""
+    lines = []
+    if src_path.is_file():
+        lines = [ln.strip() for ln in src_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    payload = {
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "kind": kind,
+        "count": len(lines),
+        "items": lines,
+    }
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return payload
+
+
+def snapshot_local_sync(sync_dir: Path) -> Path | None:
+    """Save a timestamped backup snapshot of local state/notes/highlights."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    snap = sync_dir / "backups" / stamp
+    copied = 0
+    for rel in ("state", "highlights.md", "inbox_notes.txt", "study_status.json"):
+        src = sync_dir / rel
+        if src.is_dir():
+            for f in sorted(src.glob("*.rev")):
+                dst = snap / "state" / f.name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(f.read_bytes())
+                copied += 1
+        elif src.is_file():
+            dst = snap / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+            copied += 1
+    if copied == 0:
+        return None
+    print(f"BACKUP -> {snap} ({copied} file(s))")
+    return snap
+
+
+def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
+    """Hash D:\\ against dist/sd_assets/ in one pass."""
+    if not sd_root.exists():
+        print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
+        return 0
+    errors = 0
+    for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
+        local_dir = assets_root / sub
+        sd_dir = sd_root / sub
+        ok = 0
+        for s in range(1, 11):
+            lp = local_dir / f"slot{s}.bin"
+            sp = sd_dir / f"slot{s}.bin"
+            if not lp.is_file() or not sp.is_file():
+                print(f"  MISSING {label} slot{s}.bin")
+                errors += 1
+                continue
+            lh = hashlib.sha256(lp.read_bytes()).hexdigest()
+            sh = hashlib.sha256(sp.read_bytes()).hexdigest()
+            if lp.stat().st_size == 48000 and sp.stat().st_size == 48000 and lh == sh:
+                ok += 1
+            else:
+                print(f"  MISMATCH {label} slot{s}.bin ({sp.stat().st_size} B)")
+                errors += 1
+        print(f"SD {label}: {ok}/10 verified")
+    f_manifest = assets_root / "fonts" / "manifest.json"
+    if f_manifest.is_file():
+        meta = json.loads(f_manifest.read_text(encoding="utf-8"))
+        f_ok = 0
+        for entry in meta.get("fonts", []):
+            fp = sd_root / "Fonts" / entry["name"]
+            if fp.is_file() and fp.stat().st_size == entry["bytes"]:
+                f_ok += 1
+            else:
+                print(f"  FONT WARN: {entry['name']}")
+                errors += 1
+        print(f"SD FONTS: {f_ok}/{len(meta.get('fonts', []))} verified")
+    return 1 if errors > 0 else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Two-way Wi-Fi sync for X4C Study OS.")
     parser.add_argument("--ip", default=None, help="Xteink X4 Classic IP address shown in File Transfer mode")
@@ -470,13 +551,28 @@ def main() -> int:
     parser.add_argument("--pull-inbox", action="store_true", help="Merge /sync/inbox_notes.txt -> sync/inbox_notes.txt (non-destructive)")
     parser.add_argument("--pull-highlights", action="store_true", help="Merge /sync/highlights.md -> sync/highlights.md (non-destructive)")
     parser.add_argument("--all", action="store_true", help="Run --pull-inbox, --pull-highlights, and --pull-state together")
+    parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets against dist/sd_assets/ via SHA-256")
+    parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify (default: D:/)")
+    parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
     args = parser.parse_args()
 
+    if args.verify:
+        rc = verify_sd_drive(args.sd_root, Path("dist/sd_assets"))
+        if not (args.ip or args.summarize_local or args.snapshot):
+            return rc
+
+    if args.snapshot:
+        snapshot_local_sync(Path("sync"))
+        if not (args.ip or args.summarize_local):
+            return 0
+
     if args.summarize_local:
         summary = write_study_status(args.state_dir, Path("sync/study_status.json"))
+        write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
+        write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
         print(f"Wrote sync/study_status.json ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
         if not args.ip:
             return 0
@@ -512,18 +608,30 @@ def main() -> int:
         u, s, f, b = sync_batch(base_url, "/Books", epubs, args.dry_run)
         total_up += u; total_skip += s; total_fail += f; total_bytes += b
 
+    rev_updated = 0
+    notes_added = 0
+    hl_added = 0
+    if not args.dry_run and (args.pull_state or args.pull_inbox or args.pull_highlights):
+        snapshot_local_sync(Path("sync"))
+
     if args.pull_state:
-        pull_rev_state(base_url, args.state_dir, Path("sync/study_status.json"), args.dry_run)
+        rev_updated = pull_rev_state(base_url, args.state_dir, Path("sync/study_status.json"), args.dry_run)
 
     if args.pull_reading:
         pull_reading_progress(base_url, Path("sync/reading_progress.json"), args.dry_run)
 
     if args.pull_inbox:
-        pull_inbox_notes(base_url, Path("sync/inbox_notes.txt"), args.dry_run)
+        notes_added = pull_inbox_notes(base_url, Path("sync/inbox_notes.txt"), args.dry_run)
+        if not args.dry_run:
+            write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
 
     if args.pull_highlights:
-        pull_highlights(base_url, Path("sync/highlights.md"), args.dry_run)
+        hl_added = pull_highlights(base_url, Path("sync/highlights.md"), args.dry_run)
+        if not args.dry_run:
+            write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
 
+    if args.all:
+        print(f"SYNC SUMMARY: +{notes_added} notes, +{hl_added} highlights, {rev_updated} rev updated")
     print(f"\nSummary: uploaded={total_up} ({total_bytes:,} B), skipped={total_skip}, failed={total_fail}")
     return 1 if total_fail > 0 else 0
 

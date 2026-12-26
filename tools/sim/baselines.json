@@ -71,6 +71,22 @@
     "darkPct": 21.54,
     "payloadSha256": "f0782c1ecf68b4608e6ad0b4d5084b30a00e0450a208a07e091694640c58686b"
   },
+  "light/sleep_09_luna_moth.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 13.23,
+    "payloadSha256": "9f07a843a753949b4d27acb288bbef0dcc21b4da2fdecb5f99e693225eb76b9b"
+  },
+  "light/sleep_10_hourglass_flora.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 18.59,
+    "payloadSha256": "c6bb9bdc7a93eb421c2c08f99ebc8ace0c0d9c5d8a1b9dc09b079f1e962351fd"
+  },
   "ref_01_macro_formulas.bmp": {
     "width": 800,
     "height": 480,
@@ -150,5 +166,21 @@
     "bytes": 1152054,
     "darkPct": 78.46,
     "payloadSha256": "dff4eb61ed79e1a5194b8b7c0b81be212117ae784c6d6aeca0b12ee65101ac00"
+  },
+  "sleep_09_luna_moth.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 86.77,
+    "payloadSha256": "34a04977429f20073acb6d44e4f3b6780d5717bbf63823fa7db1c960f2c5f758"
+  },
+  "sleep_10_hourglass_flora.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 81.41,
+    "payloadSha256": "d596bcebf441677044b5636d5ff8aed0eab5225c7f7ac20ccf5c57aaccf7880a"
   }
 }

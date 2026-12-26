@@ -1,46 +1,38 @@
-# X4C Study OS — Hardware QA Acceptance Checklist
+# X4C Study OS v9.5 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
-## 1. Boot, Safe Mode & Telemetry
+## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
 - [ ] Cold boot renders custom framed **X4C // STUDY OS** splash (zero SD I/O, double-line border, corner ticks, firmware version footer).
 - [ ] Hold `Back` during boot (Safe Mode check) lands cleanly on minimal recovery menu bypassing custom themes/screensavers.
-- [ ] **Self-Test Diagnostics** confirms button mapping, SD CRC32 read/write round-trip, RTC readout, and full-refresh ghosting scrub.
-- [ ] Crash history ring buffer retains last 5 crash tags without SD write spam.
+- [ ] **Diagnostics (`X4C V9.5`)** reports `Dark: 8/8 OK`, `Light: 8/8 OK`, `Ref: 2/2`, `Fnt: 4/4`, free SD space, `Batt d<delta>%`, active cadence (`10/20/30/OFF`), and SD CRC32 round-trip PASS.
+- [ ] Theme flips (`Night Ink` ↔ `Paper Classic` ↔ `Retro Term`) trigger clean `HALF_REFRESH` / `FULL_REFRESH` clears without ghosting; theme-neutral menu hops stay `FAST_REFRESH`.
+- [ ] `Retro Terminal` uses tightened anti-ghosting cadence (half of configured prose cadence).
 
-## 2. Hybrid 6-Slot Sleep Screen Rotation
-- [ ] Slot 1 — `SLEEP_SMOKE_POSTER` renders upright in Portrait (`480×800`), crisp serif lettering, balanced ink density.
-- [ ] Slot 2 — `SLEEP_SONORAN` renders horizontally (`800×480`), unchanged Tucson woodcut.
-- [ ] Slot 3 — `SLEEP_DESERT_MOON` renders upright in Portrait (`480×800`), crescent moon + hatched ridges.
-- [ ] Slot 4 — `SLEEP_MOUNTAIN_CABIN` renders upright in Portrait (`480×800`), quiet pines + fog bands.
-- [ ] Slot 5 — `SLEEP_BOTANICA` renders horizontally (`800×480`), unchanged circular leaf engraving.
-- [ ] Slot 6 — `SLEEP_TOPO_MAP` renders upright in Portrait (`480×800`), clean contour lines.
-- [ ] Power button sleep cycles sequentially through enabled slots across deep-sleep wakes (`RTC_DATA_ATTR`).
-- [ ] **Sleep Screen Manager** allows pinning a favorite, toggling individual slots on/off, and loading custom 1-bit `.bmp` files from `/screensavers/`.
+## 2. 8-Slot Dark + Light Screensaver Deck (RTC No-Repeat Shuffle Bag)
+- [ ] Slots 1–8 (`Pine Squirrel`, `Sonoran Nights`, `Smoke Dragon`, `Desert Owl`, `Botanica`, `Botanical Skull`, `Incense & Brass`, `Lowrider Herbarium`) all exact `48,000 B`.
+- [ ] `Night Ink` routes to `/screensavers/slot{1..8}.bin`; `Paper Classic` & `Retro Terminal` route to `/screensavers/light/slot{1..8}.bin` (natural-polarity Slot 6 skull preserved).
+- [ ] Randomized rotation visits every enabled slot once before repeating (zero back-to-back repeats).
+- [ ] Single `kSleepClean` flash per sleep (no preceding blank white flash).
+- [ ] Quick-Cmd `06 SLEEP MODE` cycles `AUTO` → `DARK` → `LIGHT` → `PIN` and persists atomically in `highscores.sav` (`32 B` CRC32).
 
-## 3. InkCards Smart Study, Analytics & Exam Simulator
-- [ ] Enters and exits InkCards cleanly with empty `/inkcards/`, root `/inkcards/*.deck`, and `/inkcards/decks/*.deck` (zero `HalFile::close()` asserts).
-- [ ] Cloze deletion (`{{c1::blank}}`) prompts hide answers until flipped.
-- [ ] **Daily Brief** merges due cards across multiple decks into one capped session.
-- [ ] **Hard Only / Missed Today** temporary cram filter never alters long-term SM-2 intervals.
-- [ ] **Timed Mock Exam** shows countdown bar, score %, time/question, readiness score (0–100%), and weak-card review filter.
-- [ ] **Stats Dashboard** displays decks, cards, Due/New/Learn/Master bars, retention %, 7-day heatmap, and rank badge (`FRESHMAN`..`GRANDMASTER`).
+## 3. InkCards Study & Analytics
+- [ ] Enters and exits cleanly with empty `/inkcards/`, root `/inkcards/*.deck`, and `/inkcards/decks/*.deck` (zero `HalFile::close()` asserts).
+- [ ] Home tile `05 INKCARDS` has **no** due-date numeric badge; Decks sort `A-Z` ↔ `LAST` with full-deck study (`includeAll`) and optional shuffle toggle (`deckShuffle`).
+- [ ] Last deck cursor position is remembered in RAM when backing out.
+- [ ] `Stats` `W / M / Y` switcher shows 7-day / 30-day / 12-month rollups, `GOAL X/20m`, `streakDays`, `7D` bar chart, and `RET A/H/G/E`.
 
-## 4. Reference Sheets, Field Almanac & Pocket Writer
-- [ ] **Macroeconomics** and **College Algebra** 1-bit reference plates render instantaneously with crisp diagrams.
-- [ ] Offline Markdown/Text viewer opens `/notes/*.txt` and `/notes/*.md` with font-size toggle.
-- [ ] Daily checklist persists atomically in `/inkcards/todo.rev` with CRC32 integrity.
-- [ ] Pocket Writing Prompt & word counter operates smoothly with zero heap leaks.
+## 4. Reader, ReadHub, ReadShelf & Hardware Soak
+- [ ] `Library` long-press `Up` (650 ms) jumps straight to **`ReadShelf`** (`PROGRESS %` / `TIME READ`, `ALL / ACTIVE / DONE` filter, active `< 99%` separated above finished `>= 99%`).
+- [ ] `Reader` HUD/time pill is coalesced into **1 single present** per page turn (zero double-flash).
+- [ ] Long-press `Confirm` toggles Focus Mode with `FOCUS ON` / `FOCUS OFF` pill feedback.
+- [ ] Long-press `Left` saves a highlight to `/sync/highlights.md` (`SAVED` pill); second long-press within 4 s undoes the appended line (`HL UNDONE`).
+- [ ] **Overwrite soak:** Confirm `/sync/highlights.md` (`32 KB` cap) and `/sync/inbox_notes.txt` (`16 KB` cap) fail closed with zero silent truncation.
+- [ ] **Battery `< 10%` guard:** Non-critical SD writes (stats flush, highlight append, quick-capture inbox) skip cleanly below 10%.
+- [ ] **`booksFinished` dedupe:** Exiting the same book at `99%+` multiple times increments `booksFinished` once only.
+- [ ] **Session Snapshot:** Exiting/sleeping after `>= 2m` displays `+<dur>`, `W / M / Y`, goal bar, and streak once, then flushes `reading_stats.rev` atomically.
+- [ ] **`Batt d<delta>%` soak:** Verify delta stays sane across 3+ sleep/wake cycles.
 
-## 5. Games Hub v2, Themes & Chill Tools
-- [ ] **Sudoku**, **2048**, and **Minesweeper** save mid-game states atomically and track **Arcade High Scores**.
-- [ ] **Chess Puzzles** (mate-in-1 / mate-in-2) render cleanly in 1-bit monochrome and accept button moves.
-- [ ] **Global Theme Switcher** toggles Paper Classic / Night Ink / Retro Terminal persistently.
-- [ ] **Battery & Refresh Profiler** reports voltage estimate, heap/PSRAM headroom, SD space, and partial-vs-full refresh counters.
-- [ ] `Up, Up, Down, Down` unlocks the **Smoke Break Lounge** Easter egg.
-- [ ] 7-day InkCards streak unlocks the bonus badge/plate status.
-
-## 6. Two-Way Wi-Fi Sync (`tools/sync_x4.py`)
-- [ ] `python tools/sync_x4.py --ip <IP> --decks --pull-state --pull-reading` pushes new `.deck` files, skips unchanged files, pulls `.rev` states to `sync/state/`, and writes `sync/study_status.json` + `sync/reading_progress.json`.
-- [ ] `python tools/watch_decks.py --once` compiles CSV/MD/TXT dropped in `sync/inbox/` into verified `.deck` files.
-- [ ] `python tools/lint_deck.py decks/macro_econ.deck --contact-sheet tools/sim/out/contact_macro.bmp` flags zero errors.
+## 5. Field Sync Bridge (`tools/sync_x4.py`)
+- [ ] `python tools/sync_x4.py --ip <IP> --all` prints compact summary (`+X notes, +Y highlights, Z rev updated`), saves timestamped backup snapshots, and writes `sync/study_status.json`, `sync/highlights_digest.json`, and `sync/inbox_digest.json`.
+- [ ] `python tools/sync_x4.py --verify` checks `D:\` parity against `dist/sd_assets/` (`8/8` dark, `8/8` light, `2/2` refsheets, `4` `.xtf` fonts).

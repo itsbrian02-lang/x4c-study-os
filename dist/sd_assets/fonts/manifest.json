@@ -1,0 +1,31 @@
+{
+  "version": "v9.5",
+  "mountPath": "/Fonts",
+  "note": "Case-insensitive FAT32 SD font packs loaded on demand by SdCardFontSystem. SHA-256 values populate automatically when running `python tools/sync_x4.py --verify` with D:\\ mounted.",
+  "fonts": [
+    {
+      "name": "26-Bitter.xtf",
+      "bytes": 276152,
+      "style": "serif-slab",
+      "sha256": "d63b63a062560cd1596c96ef4b89d5d1ac8918f89ac17f8c2ec3b4e1d01f4a20"
+    },
+    {
+      "name": "26-Lexend.xtf",
+      "bytes": 220144,
+      "style": "legibility-sans",
+      "sha256": "957218d42a5d08e62d1d8e88594de65fc6b9e983aa2dbee6339827abb544357a"
+    },
+    {
+      "name": "26-NotoSerif.xtf",
+      "bytes": 288528,
+      "style": "classic-serif-26",
+      "sha256": "1e9fdd6c3f3c70b05f474a1ab343ea6bf4aae56dd778ef14f6954a6ce103c269"
+    },
+    {
+      "name": "30-NotoSerif.xtf",
+      "bytes": 368256,
+      "style": "classic-serif-30",
+      "sha256": "c1d017657d10687f2e9c9113d734506b3d17556086c10b760d584bf242852c80"
+    }
+  ]
+}

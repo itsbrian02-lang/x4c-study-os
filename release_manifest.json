@@ -1,14 +1,15 @@
 {
-  "version": "v9.0",
-  "generatedAt": "2026-12-26T14:43:55.149829+00:00",
-  "baseCommit": "1ebb25e",
+  "version": "v9.5",
+  "generatedAt": "2026-12-26T15:36:15.374444+00:00",
+  "baseCommit": "63dd4de",
+  "sleepSlots": 10,
   "patch": {
     "files": 46,
     "hunks": 70,
     "safeCloseCalls": 45,
     "rawCloseCalls": 0,
-    "bytes": 310525,
-    "sha256": "fe4a50b1706f04fcaa71a0564c8d4a705cf71c0c9928cf964eadb8e68bf809b7"
+    "bytes": 318142,
+    "sha256": "11b9e92e90ca958b122d9b4b3275eb3777a047c75b70c354becfc4252b190fde"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -42,6 +43,14 @@
     "slot8.bin": {
       "bytes": 48000,
       "sha256": "70685d37350580bce1733fc0c79b31dd7b18e40e0c3a83263a954a9860f28a88"
+    },
+    "slot9.bin": {
+      "bytes": 48000,
+      "sha256": "ee6b23c70fccbecd093377de56751c53b5822588bbe4ef2ee76c56731853b286"
+    },
+    "slot10.bin": {
+      "bytes": 48000,
+      "sha256": "9e22305f763b308f519c7c6fa94653ab160d030cdb7b042ed438a13e2e5bbfa8"
     }
   },
   "sdScreensaversLight": {
@@ -76,8 +85,17 @@
     "slot8.bin": {
       "bytes": 48000,
       "sha256": "d7b10c837bc351e98835a9350536177449dfa63b178ab2c476df5351350f699f"
+    },
+    "slot9.bin": {
+      "bytes": 48000,
+      "sha256": "73579e12f5ef3c8ec7f544c97bd900c59d2038a0bce0756bc74f1e00d9d05307"
+    },
+    "slot10.bin": {
+      "bytes": 48000,
+      "sha256": "c258ce4311417f20467101ff34f8543fa12194574d69fe4ee02f842d56fe33da"
     }
   },
+  "fontsManifest": "dist/sd_assets/fonts/manifest.json",
   "previews": {
     "contact_macro.bmp": {
       "bytes": 1152054,
@@ -123,13 +141,21 @@
       "bytes": 1152054,
       "sha256": "bc00d5aa3a0a9459434a1a8004bf850be21b4e64ab63fecb108fc8813bd667a0"
     },
+    "sleep_09_luna_moth.bmp": {
+      "bytes": 1152054,
+      "sha256": "bc6fa6b3c1f2b2dbb9e199906431f103cfea5fe49149e5799ccb408abb04aef7"
+    },
+    "sleep_10_hourglass_flora.bmp": {
+      "bytes": 1152054,
+      "sha256": "069fe83da6879970842cff8fc45ca56d92ba801ec2e6ac8dca9869affdb94716"
+    },
     "contact_dark.png": {
-      "bytes": 770226,
-      "sha256": "7df845c1214f13ed2b91245ba719f4dab36b36c68deebec35b0bc01c4a4b7544"
+      "bytes": 831334,
+      "sha256": "73cdf3d8199faf26f4b8ed898fab5dead07ee6e83ea5d8ecf01164d908af25f0"
     },
     "contact_light.png": {
-      "bytes": 767842,
-      "sha256": "77040aecac40f1502389f6ab7795f09306893ecae9e7b2d28f4f07853d9bed3a"
+      "bytes": 830052,
+      "sha256": "0ac75df8dcbf4633dfc96ddc878415a8cb82ade0cae07e32369277a9ed29e580"
     }
   },
   "decks": {

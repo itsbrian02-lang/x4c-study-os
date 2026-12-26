@@ -2,7 +2,7 @@
 
 All heavy `800×480` 1-bit monochrome plates live on the microSD card (zero embedded Flash arrays). Each `.bin` file is exactly **`48,000` bytes** (MSB-first, bit `0` = black, bit `1` = white, upright `480×800` rotated into the X4 Classic's `800×480` panel via `phyX = ly, phyY = 479 - lx`).
 
-## Sleep Screens (`/screensavers/` — Main 8-Slot Rotation)
+## Sleep Screens (`/screensavers/` — Main 10-Slot Rotation)
 
 | File | Plate | Dark Ground (`Night Ink` / `Retro`) | Light Ground (`Paper Classic`) |
 |---|---|---|---|
@@ -14,6 +14,8 @@ All heavy `800×480` 1-bit monochrome plates live on the microSD card (zero embe
 | `slot6.bin` | Botanical Skull | `/screensavers/slot6.bin` | `/screensavers/light/slot6.bin` *(natural polarity)* |
 | `slot7.bin` | Incense & Brass | `/screensavers/slot7.bin` | `/screensavers/light/slot7.bin` |
 | `slot8.bin` | Lowrider Herbarium | `/screensavers/slot8.bin` | `/screensavers/light/slot8.bin` |
+| `slot9.bin` | Luna Moth | `/screensavers/slot9.bin` | `/screensavers/light/slot9.bin` |
+| `slot10.bin` | Hourglass Flora | `/screensavers/slot10.bin` | `/screensavers/light/slot10.bin` |
 
 ### Theme Routing Behavior
 - **`Paper Classic` (`themeId == 0`) & `Retro Terminal` (`themeId == 2`):** Loads `/screensavers/light/slot{N}.bin` first; falls back cleanly to `/screensavers/slot{N}.bin` if missing.

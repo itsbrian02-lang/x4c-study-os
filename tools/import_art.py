@@ -47,6 +47,8 @@ SLOT_META = {
     6: ("SLEEP_TOPO_MAP", "sleep_06_botanical_skull.bmp", "Botanical Skull"),
     7: ("SLEEP_INCENSE_BRASS", "sleep_07_incense_brass.bmp", "Incense & Brass"),
     8: ("SLEEP_LOWRIDER_HERBARIUM", "sleep_08_lowrider_herbarium.bmp", "Lowrider Herbarium"),
+    9: ("SLEEP_LUNA_MOTH", "sleep_09_luna_moth.bmp", "Luna Moth"),
+    10: ("SLEEP_HOURGLASS_FLORA", "sleep_10_hourglass_flora.bmp", "Hourglass Flora"),
 }
 
 
@@ -319,7 +321,7 @@ def update_baselines(baselines_path: Path, out_dir: Path) -> None:
     rows: dict[str, dict] = {}
     if baselines_path.is_file():
         rows = json.loads(baselines_path.read_text(encoding="utf-8"))
-    valid_sleep = {SLOT_META[s][1] for s in (1, 2, 3, 4, 5, 6, 7, 8)}
+    valid_sleep = {SLOT_META[s][1] for s in range(1, 11)}
     for k in list(rows.keys()):
         base = k.split("/")[-1]
         if base.startswith("sleep_") and base not in valid_sleep:
@@ -626,6 +628,8 @@ def add_plate_frame_and_caption(bits: bytearray, slot: int, dark_ground: bool = 
     captions = {
         7: "FIG. 07 // INCENSE & BRASS",
         8: "FIG. 08 // LOWRIDER HERBARIUM",
+        9: "FIG. 09 // LUNA MOTH",
+        10: "FIG. 10 // HOURGLASS FLORA",
     }
     caption = captions.get(slot)
     if caption:
@@ -643,19 +647,19 @@ def add_plate_frame_and_caption(bits: bytearray, slot: int, dark_ground: bool = 
 
 
 def generate_contact_sheet(src_dir: Path, dst_path: Path, dark_mode: bool) -> None:
-    """Write a labeled 4x2 side-by-side contact sheet PNG for visual QA before SD sync."""
+    """Write a labeled 5x2 side-by-side contact sheet PNG for all 10 slots."""
     bg = (22, 22, 24) if dark_mode else (234, 232, 228)
     fg = (232, 232, 236) if dark_mode else (26, 26, 28)
     muted = (150, 150, 160) if dark_mode else (90, 90, 96)
-    cw, ch, pad, label_h, hdr_h = 240, 400, 14, 34, 36
-    cols, rows = 4, 2
+    cw, ch, pad, label_h, hdr_h = 220, 366, 14, 34, 36
+    cols, rows = 5, 2
     canvas = Image.new("RGB", (cols * cw + (cols + 1) * pad, hdr_h + rows * (ch + label_h) + (rows + 1) * pad), bg)
     d = ImageDraw.Draw(canvas)
     hdr_font = _load_caption_font(15)
     lbl_font = _load_caption_font(11)
-    title = "X4C STUDY OS // 8-SLOT DARK SCRATCHBOARD (NIGHT INK)" if dark_mode else "X4C STUDY OS // 8-SLOT PAPER PLATES (PAPER + RETRO)"
+    title = "X4C STUDY OS // 10-SLOT DARK SCRATCHBOARD (NIGHT INK)" if dark_mode else "X4C STUDY OS // 10-SLOT PAPER PLATES (PAPER + RETRO)"
     d.text((pad, 10), title, fill=fg, font=hdr_font)
-    for slot in range(1, 9):
+    for slot in range(1, 11):
         bmp_name = SLOT_META[slot][1]
         p = src_dir / bmp_name
         if not p.is_file():
@@ -670,7 +674,7 @@ def generate_contact_sheet(src_dir: Path, dst_path: Path, dark_mode: bool) -> No
         y = hdr_h + pad + r * (ch + label_h + pad)
         canvas.paste(tile, (x, y))
         d.rectangle([x - 1, y - 1, x + cw, y + ch], outline=muted, width=1)
-        d.text((x + 2, y + ch + 4), f"0{slot}  {SLOT_META[slot][2]}", fill=fg, font=lbl_font)
+        d.text((x + 2, y + ch + 4), f"{slot:02d}  {SLOT_META[slot][2]}", fill=fg, font=lbl_font)
         d.text((x + 2, y + ch + 18), f"ink {ink:.1f}%   48,000 B", fill=muted, font=lbl_font)
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(dst_path)
@@ -683,7 +687,7 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=Path("tools/sim/out"))
     parser.add_argument("--sd-dir", type=Path, default=Path("dist/sd_assets/screensavers"))
     parser.add_argument("--baselines", type=Path, default=Path("tools/sim/baselines.json"))
-    parser.add_argument("--slots", type=str, default="1,2,3,4,5,6,7,8", help="Comma-separated slot numbers to process")
+    parser.add_argument("--slots", type=str, default="1,2,3,4,5,6,7,8,9,10", help="Comma-separated slot numbers to process")
     parser.add_argument("--invert", action="store_true", help="Output dark-background scratchboard plates (white ink on black)")
     parser.add_argument("--gild", action="store_true", help="Apply 1-bit frame/caption gilding")
     parser.add_argument("--light", action="store_true", help="Export light-mode paper plates to dist/sd_assets/screensavers/light/")
@@ -736,11 +740,11 @@ def main() -> int:
             use_clahe=not args.no_clahe,
             clahe_blend=args.clahe_blend,
             etch_strength=args.etch,
-            pad_margin=24 if slot in (7, 8) else 18,
+            pad_margin=24 if slot in (7, 8, 9, 10) else 18,
         )
         bits = atkinson_dither(gray, stipple_blend=args.stipple_blend)
         if args.gild:
-            if slot in (7, 8):
+            if slot in (7, 8, 9, 10):
                 bits = add_plate_frame_and_caption(bits, slot, dark_ground=args.invert)
             elif args.invert:
                 bits = gild_bits(slot, bits)

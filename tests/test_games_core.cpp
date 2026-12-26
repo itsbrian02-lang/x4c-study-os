@@ -176,8 +176,8 @@ void testChessAndHighScores() {
   hs.chessSolved = 6u;
   hs.maxInkStreak = 12u;
   hs.themeId = 2u;
-  hs.sleepMask = 0x3Du;
-  hs.pinnedSleep = 0xFFu;
+  hs.sleepMask = 0x023Du;  // slot 9 disabled, slot 10 enabled (10-bit mask)
+  hs.pinnedSleep = 9u;     // valid slot 10 index
   for (uint8_t mode = 0u; mode <= 3u; ++mode) {
     hs.sleepPolarityMode = mode;
     std::vector<uint8_t> mb;
@@ -185,21 +185,55 @@ void testChessAndHighScores() {
     games::HighScoreData mbBack;
     assert(mbBack.deserialize(mb.data(), mb.size()));
     assert(mbBack.sleepPolarityMode == mode);
+    assert(mbBack.sleepMask == 0x023Du);
+    assert(mbBack.pinnedSleep == 9u);
+  }
+  // Legacy 8-slot .sav (byte[27] bits 5..6 == 00) auto-enables slots 9 & 10.
+  {
+    std::vector<uint8_t> leg(games::HighScoreData::kTotalSize, 0u);
+    leg[0] = 'G'; leg[1] = 'H'; leg[2] = 'S'; leg[3] = 'C';
+    leg[24] = 1u; leg[25] = 0xFFu; leg[26] = 0xFFu; leg[27] = 0u;
+    games::appendU32Le(&leg[games::HighScoreData::kPayloadSize],
+                       games::crc32Bytes(leg.data(), games::HighScoreData::kPayloadSize));
+    games::HighScoreData legBack;
+    assert(legBack.deserialize(leg.data(), leg.size()));
+    assert(legBack.sleepMask == 0x03FFu);
   }
   // Out-of-range sleepPolarityMode (> 3) clamps cleanly to 0 (AUTO).
   hs.sleepPolarityMode = 9u;
+  hs.sleepMask = 0x033Du;
+  hs.pinnedSleep = 0xFFu;
   std::vector<uint8_t> clampBuf;
   hs.serialize(clampBuf);
   games::HighScoreData clampBack;
   assert(clampBack.deserialize(clampBuf.data(), clampBuf.size()));
   assert(clampBack.sleepPolarityMode == 0u);
 
+  // Round-trip refreshCadenceIdx (0..3 -> 10/20/30/OFF) and deckShuffle in byte [27].
+  for (uint8_t c = 0u; c <= 3u; ++c) {
+    hs.sleepPolarityMode = c;
+    hs.refreshCadenceIdx = static_cast<uint8_t>(3u - c);
+    hs.deckShuffle = (c & 1u) != 0u;
+    std::vector<uint8_t> cb;
+    hs.serialize(cb);
+    games::HighScoreData cBack;
+    assert(cBack.deserialize(cb.data(), cb.size()));
+    assert(cBack.sleepPolarityMode == c);
+    assert(cBack.refreshCadenceIdx == static_cast<uint8_t>(3u - c));
+    assert(cBack.deckShuffle == ((c & 1u) != 0u));
+  }
+  assert(games::HighScoreData::cadenceTurns(0u) == 10u && games::HighScoreData::cadenceTurns(1u) == 20u &&
+         games::HighScoreData::cadenceTurns(2u) == 30u && games::HighScoreData::cadenceTurns(3u) == 0u);
+
   hs.sleepPolarityMode = 2u;
+  hs.refreshCadenceIdx = 1u;
+  hs.deckShuffle = false;
+  hs.sleepMask = 0x023Du;
   std::vector<uint8_t> buf;
   hs.serialize(buf);
   games::HighScoreData back;
   assert(back.deserialize(buf.data(), buf.size()));
-  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x3Du &&
+  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x023Du &&
          back.sleepPolarityMode == 2u);
   buf[10] ^= 0x55u;
   assert(!back.deserialize(buf.data(), buf.size()));
