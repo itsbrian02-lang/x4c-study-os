@@ -3466,7 +3466,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,366 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -3607,8 +3607,10 @@ index 0000000..0000001
 +  }
 +  if (centerBadge && centerBadge[0] != '\0') {
 +    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
++    const int pillH = r.getLineHeight(fontSmall) + 4;
++    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
 +    const int bx = (width - (tw + 14)) / 2;
-+    drawPillTag(r, fontSmall, bx, midY - 1, centerBadge, p.ink, p.bg, 7, 2);
++    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 7, 2);
 +  }
 +  int rx = width - kEdgeMargin;
 +  if (rightText && rightText[0] != '\0') {
@@ -3688,27 +3690,25 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Sparse 1-bit stippled botanical leaf watermark (pure float vector math — zero Flash bitmap bloat).
-+// Draws only pixels matching a sparse diagonal engraving mask so it reads whisper-quiet behind tiles.
++// Clustered 1-bit stippled botanical leaf watermark (pure float vector math — zero Flash bitmap bloat).
++// Uses crisp 2x2 / 3x3 clustered dots along the 7-leaflet silhouette, herringbone ribs, and central stem
++// so the leaf shape reads clearly in peripheral vision without hurting tile text contrast.
 +inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink) {
 +  if (radius < 24) return;
-+  auto putStipple = [&](int px, int py) {
-+    if (((px + py) & 3) == 0 || (((px - py) & 7) == 0 && ((px & 1) == 0))) {
-+      r.drawPixel(px, py, ink);
-+    }
-+  };
-+  auto stippleLine = [&](int x0, int y0, int x1, int y1) {
++  auto stippleDot = [&](int px, int py, int sz) { r.fillRect(px - (sz / 2), py - (sz / 2), sz, sz, ink); };
++  auto stippleLine = [&](int x0, int y0, int x1, int y1, int stride, int dotSz) {
 +    const int dx = std::abs(x1 - x0);
 +    const int dy = std::abs(y1 - y0);
 +    const int steps = std::max(dx, dy);
 +    if (steps <= 0) {
-+      putStipple(x0, y0);
++      stippleDot(x0, y0, dotSz);
 +      return;
 +    }
-+    for (int i = 0; i <= steps; ++i) {
++    const int stepInc = std::max(1, stride);
++    for (int i = 0; i <= steps; i += stepInc) {
 +      const int px = x0 + ((x1 - x0) * i) / steps;
 +      const int py = y0 + ((y1 - y0) * i) / steps;
-+      putStipple(px, py);
++      stippleDot(px, py, dotSz);
 +    }
 +  };
 +  // 7 palmate serrated leaflets fanning upward from center base
@@ -3728,10 +3728,10 @@ index 0000000..0000001
 +    const float ny = ca;
 +    const float len = radF * kLengths[l];
 +    const float maxW = radF * kWidths[l];
-+    // Central spine vein
++    // Central spine vein: bold 3x3 clustered engraving dots
 +    stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len));
-+    // Left & right serrated edges + sparse herringbone fill ribs
++                static_cast<int>(baseX + ca * len), static_cast<int>(baseY + sa * len), 5, 3);
++    // Left & right serrated edges (2x2 dots) + herringbone fill ribs (2x2 sparse)
 +    int prevLX = static_cast<int>(baseX);
 +    int prevLY = static_cast<int>(baseY);
 +    int prevRX = prevLX;
@@ -3739,7 +3739,6 @@ index 0000000..0000001
 +    const int segs = 14;
 +    for (int s = 1; s <= segs; ++s) {
 +      const float t = static_cast<float>(s) / static_cast<float>(segs);
-+      // Classic tapered teardrop leaf profile with subtle sawtooth serration
 +      const float env = std::sin(t * 3.14159265f) * (1.0f - 0.18f * t);
 +      const float tooth = (s % 2 == 0) ? 1.0f : 0.72f;
 +      const float hw = maxW * env * tooth;
@@ -3749,11 +3748,11 @@ index 0000000..0000001
 +      const int ly = static_cast<int>(sy + ny * hw);
 +      const int rx = static_cast<int>(sx - nx * hw);
 +      const int ry = static_cast<int>(sy - ny * hw);
-+      stippleLine(prevLX, prevLY, lx, ly);
-+      stippleLine(prevRX, prevRY, rx, ry);
++      stippleLine(prevLX, prevLY, lx, ly, 4, 2);
++      stippleLine(prevRX, prevRY, rx, ry, 4, 2);
 +      if (s % 2 == 0 && hw > 3.0f) {
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly);
-+        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), lx, ly, 7, 2);
++        stippleLine(static_cast<int>(sx), static_cast<int>(sy), rx, ry, 7, 2);
 +      }
 +      prevLX = lx;
 +      prevLY = ly;
@@ -3761,10 +3760,10 @@ index 0000000..0000001
 +      prevRY = ry;
 +    }
 +  }
-+  // Delicate stem curving slightly downward
++  // Central stem curving gently downward (3x3 clustered dots)
 +  const int stemLen = radius / 3;
 +  stippleLine(static_cast<int>(baseX), static_cast<int>(baseY),
-+              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen);
++              static_cast<int>(baseX) + 3, static_cast<int>(baseY) + stemLen, 5, 3);
 +}
 +
 +// Compact side-by-side 7-day sparkline pulse box for Study + Reading stats.
@@ -6402,7 +6401,7 @@ index a395d1a..cd79f4c
    }
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..1813e83
+index 2d8d7d5..70247d5
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -6728,7 +6727,7 @@ index 2d8d7d5..1813e83
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +831,172 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +831,177 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -6768,7 +6767,7 @@ index 2d8d7d5..1813e83
 +  const auto p = x4c::makePalette(homeThemeId);
 +  display.setInverted(false);
 +  renderer.clearScreen(p.bgByte);
-+
+ 
 +  const int pad = x4c::kEdgeMargin;
 +  const int innerW = pageWidth - 2 * pad;
 +  const uint16_t battPct = powerManager.getBatteryPercentage();
@@ -6849,7 +6848,7 @@ index 2d8d7d5..1813e83
 +    const int barY = cardY + cardH - coverPad - barH;
 +    x4c::drawSegmentedBar(renderer, infoX, barY, infoW, barH, 0u, 100u, 16, p.ink);
 +  }
- 
++
 +  // C. Sculptural Compact 2-Column x 3-Row Launcher Grid with 01-06 indices
 +  struct TileSpec {
 +    const char* label;
@@ -6890,18 +6889,23 @@ index 2d8d7d5..1813e83
 +    if (sel) {
 +      renderer.fillRect(tx, ty, tileW, tileH, p.ink);
 +    } else {
-+      renderer.fillRect(tx, ty, tileW, tileH, p.bg);
 +      renderer.drawRect(tx, ty, tileW, tileH, 1, p.ink);
 +      x4c::drawBracketFrame(renderer, tx, ty, tileW, tileH, 9, 2, p.ink);
 +    }
 +    // Top-left micro-index number (01..07)
 +    char idxStr[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0'};
++    if (!sel) renderer.fillRect(tx + 8, ty + 6, 24, renderer.getLineHeight(SMALL_FONT_ID) + 2, p.bg);
 +    renderer.drawText(SMALL_FONT_ID, tx + 10, ty + 8, idxStr, fg, sel ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
-+    // Centered crisp 28x28 vector glyph + bold uppercase label
-+    drawHomeVectorIcon(renderer, tiles[i].iconKind, tx + tileW / 2, ty + tileH / 2 - 10, fg);
++    // Centered crisp 28x28 vector glyph + bold uppercase label (with crisp local halo on inactive tiles)
++    const int icx = tx + tileW / 2;
++    const int icy = ty + tileH / 2 - 10;
++    if (!sel) renderer.fillRect(icx - 19, icy - 17, 38, 34, p.bg);
++    drawHomeVectorIcon(renderer, tiles[i].iconKind, icx, icy, fg);
 +    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
-+    renderer.drawText(UI_10_FONT_ID, tx + (tileW - lw) / 2, ty + tileH - renderer.getLineHeight(UI_10_FONT_ID) - 10,
-+                      tiles[i].label, fg, EpdFontFamily::BOLD);
++    const int lx = tx + (tileW - lw) / 2;
++    const int ly = ty + tileH - renderer.getLineHeight(UI_10_FONT_ID) - 10;
++    if (!sel) renderer.fillRect(lx - 5, ly - 2, lw + 10, renderer.getLineHeight(UI_10_FONT_ID) + 4, p.bg);
++    renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
    }
  
 -  GUI.drawButtonMenu(
