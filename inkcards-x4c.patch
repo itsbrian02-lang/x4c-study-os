@@ -3569,171 +3569,6 @@ index 0000000..0000001
 +}
 +
 +}  // namespace inkcards
-diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
-new file mode 100644
-index 0000000..0000001
---- /dev/null
-+++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,159 @@
-+#pragma once
-+#include <ChessPuzzleCore.h>
-+#include <Game2048Core.h>
-+#include <HighScoreStore.h>
-+#include <MinesweeperCore.h>
-+#include <SudokuCore.h>
-+
-+#include <cstdint>
-+#include <string>
-+#include <vector>
-+
-+#include "activities/Activity.h"
-+
-+// Button-friendly Games Hub v2 + Chill Tools + Field Almanac + Diagnostics.
-+class GamesActivity final : public Activity {
-+  enum class Screen {
-+    Hub,
-+    Sudoku,
-+    Game2048,
-+    Minesweeper,
-+    ChessPuzzles,
-+    HighScores,
-+    ChillHub,
-+    Pomodoro,
-+    DiceLab,
-+    Breathing,
-+    Quotes,
-+    SleepGallery,
-+    SleepManager,
-+    RefSheets,
-+    AlmanacHub,
-+    NotesList,
-+    NotesView,
-+    Checklist,
-+    WriterPrompt,
-+    QuickCapture,
-+    ReadHub,
-+    ReadShelf,
-+    HighlightsView,
-+    Diagnostics,
-+    SmokeLounge
-+  };
-+
-+  Screen screen = Screen::Hub;
-+  int menuSel = 0;
-+  int chillSel = 0;
-+  int almanacSel = 0;
-+  int sleepMgrSel = 0;
-+  int refSheetIdx = 0;
-+  int movesSinceFullRefresh = 0;
-+  uint32_t partialRefreshes = 0u;
-+  uint32_t fullRefreshes = 0u;
-+  uint32_t seedCounter = 1u;
-+  uint8_t comboStep = 0;  // Up, Up, Down, Down -> SmokeLounge
-+
-+  // Pomodoro
-+  bool pomoDeepMode = false;
-+  bool pomoRunning = false;
-+  bool pomoBreak = false;
-+  uint32_t pomoRemainingSec = 25u * 60u;
-+  uint32_t pomoLastTickMs = 0u;
-+  uint32_t pomoLastDrawnMin = 9999u;
-+
-+  // Dice Lab
-+  std::string diceLabel = "READY";
-+  std::string diceResult = "-";
-+  std::string diceHistory;
-+
-+  // Breathing
-+  bool breathBoxMode = true;
-+  bool breathRunning = true;
-+  uint32_t breathCycleStartMs = 0u;
-+  uint32_t breathLastSec = 9999u;
-+
-+  // Quotes & Gallery
-+  int quoteIdx = 0;
-+  int sleepPreviewIdx = 0;
-+
-+  // Field Almanac (/notes)
-+  std::vector<std::string> noteFiles;
-+  int noteSel = 0;
-+  std::string noteContent;
-+  size_t noteOffset = 0u;
-+  bool noteLargeFont = false;
-+
-+  // Checklist (/inkcards/todo.rev)
-+  struct TodoItem {
-+    std::string text;
-+    bool done = false;
-+  };
-+  std::vector<TodoItem> todos;
-+  int todoSel = 0;
-+
-+  // Pocket Writer
-+  int promptIdx = 0;
-+  uint32_t draftWords = 0u;
-+  uint32_t draftBeats = 0u;
-+
-+  // Diagnostics Self-Test
-+  std::string selfTestResult = "Press Run to verify SD CRC32";
-+  int diagSlotsOk = 0;
-+  int diagLightSlotsOk = 0;
-+  int diagRefsOk = 0;
-+  int diagFontsCount = 0;
-+  struct ShelfItem {
-+    std::string path;
-+    std::string title;
-+    int progress = 0;
-+    uint32_t minutes = 0u;
-+  };
-+  std::vector<ShelfItem> shelfItems;
-+  int shelfSel = 0;
-+  uint8_t shelfSortMode = 0u;  // 0=PROGRESS%, 1=TIME READ
-+  void loadReadShelf();
-+  void sortReadShelf();
-+  int readHubSel = 0;
-+  int captureSel = 0;
-+  std::string captureStatus = "Select a tag to append to /sync/inbox_notes.txt";
-+  void appendInboxNote(const char* tag);
-+  uint64_t diagSdFreeMB = 0u;
-+  bool diagSdFreeValid = false;
-+  void refreshDiagnosticsAssets();
-+
-+  games::HighScoreData highScores;
-+  games::SudokuCore sudoku;
-+  games::Game2048Core g2048;
-+  games::MinesweeperCore mines;
-+  games::ChessPuzzleCore chess;
-+
-+  int releasedSlot() const;
-+  void loadHighScores();
-+  void saveHighScores();
-+  void loadSudoku();
-+  void saveSudoku();
-+  void load2048();
-+  void save2048();
-+  void loadNotesList();
-+  void openSelectedNote();
-+  void loadTodos();
-+  void saveTodos();
-+  void runSelfTest();
-+  void openSelected();
-+  void openChillSelected();
-+  void openAlmanacSelected();
-+  void show(Screen s);
-+  void drawCellBox(int x, int y, int w, int h, int thickness);
-+  void checkEasterEgg(int slot);
-+  void resetPomo();
-+  void rollDice(int kind);
-+
-+ public:
-+  static void openReadHubNext();
-+  GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-+      : Activity("Games", renderer, mappedInput) {}
-+  void onEnter() override;
-+  void onExit() override;
-+  void loop() override;
-+  void render(RenderLock&&) override;
-+};
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
 index 3ca7e52..f3aa744
 --- a/src/activities/reader/ReaderActivity.cpp
@@ -6507,12 +6342,178 @@ index 0000000..0000001
 +    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +  }
 +}
+diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
+new file mode 100644
+index 0000000..0000001
+--- /dev/null
++++ b/src/activities/games/GamesActivity.h
+@@ -0,0 +1,160 @@
++#pragma once
++#include <ChessPuzzleCore.h>
++#include <Game2048Core.h>
++#include <HighScoreStore.h>
++#include <MinesweeperCore.h>
++#include <SudokuCore.h>
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include "activities/Activity.h"
++
++// Button-friendly Games Hub v2 + Chill Tools + Field Almanac + Diagnostics.
++class GamesActivity final : public Activity {
++  enum class Screen {
++    Hub,
++    Sudoku,
++    Game2048,
++    Minesweeper,
++    ChessPuzzles,
++    HighScores,
++    ChillHub,
++    Pomodoro,
++    DiceLab,
++    Breathing,
++    Quotes,
++    SleepGallery,
++    SleepManager,
++    RefSheets,
++    AlmanacHub,
++    NotesList,
++    NotesView,
++    Checklist,
++    WriterPrompt,
++    QuickCapture,
++    ReadHub,
++    ReadShelf,
++    HighlightsView,
++    Diagnostics,
++    SmokeLounge
++  };
++
++  Screen screen = Screen::Hub;
++  int menuSel = 0;
++  int chillSel = 0;
++  int almanacSel = 0;
++  int sleepMgrSel = 0;
++  int refSheetIdx = 0;
++  int movesSinceFullRefresh = 0;
++  uint32_t partialRefreshes = 0u;
++  uint32_t fullRefreshes = 0u;
++  uint32_t seedCounter = 1u;
++  uint8_t comboStep = 0;  // Up, Up, Down, Down -> SmokeLounge
++
++  // Pomodoro
++  bool pomoDeepMode = false;
++  bool pomoRunning = false;
++  bool pomoBreak = false;
++  uint32_t pomoRemainingSec = 25u * 60u;
++  uint32_t pomoLastTickMs = 0u;
++  uint32_t pomoLastDrawnMin = 9999u;
++
++  // Dice Lab
++  std::string diceLabel = "READY";
++  std::string diceResult = "-";
++  std::string diceHistory;
++
++  // Breathing
++  bool breathBoxMode = true;
++  bool breathRunning = true;
++  uint32_t breathCycleStartMs = 0u;
++  uint32_t breathLastSec = 9999u;
++
++  // Quotes & Gallery
++  int quoteIdx = 0;
++  int sleepPreviewIdx = 0;
++
++  // Field Almanac (/notes)
++  std::vector<std::string> noteFiles;
++  int noteSel = 0;
++  std::string noteContent;
++  size_t noteOffset = 0u;
++  bool noteLargeFont = false;
++
++  // Checklist (/inkcards/todo.rev)
++  struct TodoItem {
++    std::string text;
++    bool done = false;
++  };
++  std::vector<TodoItem> todos;
++  int todoSel = 0;
++
++  // Pocket Writer
++  int promptIdx = 0;
++  uint32_t draftWords = 0u;
++  uint32_t draftBeats = 0u;
++
++  // Diagnostics Self-Test
++  std::string selfTestResult = "Press Run to verify SD CRC32";
++  int diagSlotsOk = 0;
++  int diagLightSlotsOk = 0;
++  int diagRefsOk = 0;
++  int diagFontsCount = 0;
++  struct ShelfItem {
++    std::string path;
++    std::string title;
++    int progress = 0;
++    uint32_t minutes = 0u;
++  };
++  std::vector<ShelfItem> shelfItems;
++  int shelfSel = 0;
++  uint8_t shelfSortMode = 0u;  // 0=PROGRESS%, 1=TIME READ
++  void loadReadShelf();
++  void sortReadShelf();
++  int readHubSel = 0;
++  int captureSel = 0;
++  std::string captureStatus = "Select a tag to append to /sync/inbox_notes.txt";
++  void appendInboxNote(const char* tag);
++  uint64_t diagSdFreeMB = 0u;
++  bool diagSdFreeValid = false;
++  void refreshDiagnosticsAssets();
++
++  games::HighScoreData highScores;
++  games::SudokuCore sudoku;
++  games::Game2048Core g2048;
++  games::MinesweeperCore mines;
++  games::ChessPuzzleCore chess;
++
++  int releasedSlot() const;
++  void loadHighScores();
++  void saveHighScores();
++  void loadSudoku();
++  void saveSudoku();
++  void load2048();
++  void save2048();
++  void loadNotesList();
++  void openSelectedNote();
++  void loadTodos();
++  void saveTodos();
++  void runSelfTest();
++  void openSelected();
++  void openChillSelected();
++  void openAlmanacSelected();
++  void show(Screen s);
++  void drawCellBox(int x, int y, int w, int h, int thickness);
++  void checkEasterEgg(int slot);
++  void resetPomo();
++  void rollDice(int kind);
++
++ public:
++  static void openReadHubNext();
++  static void openReadShelfNext();
++  GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
++      : Activity("Games", renderer, mappedInput) {}
++  void onEnter() override;
++  void onExit() override;
++  void loop() override;
++  void render(RenderLock&&) override;
++};
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1519 @@
+@@ -0,0 +1,1525 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -6659,8 +6660,9 @@ index 0000000..0000001
 +
 +}  // namespace
 +
-+namespace { bool s_openReadHubNext = false; }
++namespace { bool s_openReadHubNext = false; bool s_openReadShelfNext = false; }
 +void GamesActivity::openReadHubNext() { s_openReadHubNext = true; }
++void GamesActivity::openReadShelfNext() { s_openReadShelfNext = true; }
 +
 +void GamesActivity::onEnter() {
 +  Activity::onEnter();
@@ -6678,6 +6680,11 @@ index 0000000..0000001
 +  chess.loadPuzzle(0u);
 +  loadTodos();
 +  resetPomo();
++  if (s_openReadShelfNext) {
++    s_openReadShelfNext = false;
++    loadReadShelf();
++    return show(Screen::ReadShelf);
++  }
 +  if (s_openReadHubNext) {
 +    s_openReadHubNext = false;
 +    readHubSel = 0;
@@ -8032,3 +8039,28 @@ index 0000000..0000001
 +    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 +  }
 +}
+diff --git a/src/activities/library/LibraryListActivity.cpp b/src/activities/library/LibraryListActivity.cpp
+index 03a1e90..855198c
+--- a/src/activities/library/LibraryListActivity.cpp
++++ b/src/activities/library/LibraryListActivity.cpp
+@@ -17,6 +17,7 @@
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
+ #include "RecentBooksStore.h"
++#include "activities/games/GamesActivity.h"
+ #include "activities/util/ConfirmationActivity.h"
+ #include "activities/util/KeyboardEntryActivity.h"
+ #include "components/CatalogScreens.h"
+@@ -772,6 +773,12 @@ bool LibraryListActivity::handleCustomInput() {
+ 
+ bool LibraryListActivity::handleButtons() {
+   const int count = listCount();
++  // Long-press Up opens X4C ReadShelf (PROGRESS % / TIME READ sort) without modifying UiTabListActivity internals.
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
++    GamesActivity::openReadShelfNext();
++    activityManager.goToGames();
++    return true;
++  }
+ 
+   // Every hold action fires at the threshold, mid-hold, including the ones
+   // that open a dialog (remove-recent, delete). The release that follows is
