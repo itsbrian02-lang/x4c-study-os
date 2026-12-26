@@ -175,7 +175,7 @@ void testChessAndHighScores() {
   hs.minesWon = 3u;
   hs.chessSolved = 6u;
   hs.maxInkStreak = 12u;
-  hs.themeId = 2u;
+  hs.themeId = 0u;  // 0=Paper Classic, 1=Night Ink (Retro Terminal removed in v10.5)
   hs.sleepMask = 0x023Du;  // slot 9 disabled, slot 10 enabled (10-bit mask)
   hs.pinnedSleep = 9u;     // valid slot 10 index
   for (uint8_t mode = 0u; mode <= 3u; ++mode) {
@@ -233,7 +233,7 @@ void testChessAndHighScores() {
   hs.serialize(buf);
   games::HighScoreData back;
   assert(back.deserialize(buf.data(), buf.size()));
-  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 2u && back.sleepMask == 0x023Du &&
+  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 0u && back.sleepMask == 0x023Du &&
          back.sleepPolarityMode == 2u);
   buf[10] ^= 0x55u;
   assert(!back.deserialize(buf.data(), buf.size()));
@@ -262,7 +262,7 @@ void testChessAndHighScores() {
   assert(!freshOver.deserialize(over.data(), over.size()));
   assert(freshOver.sleepMask == 0x03FFu && freshOver.pinnedSleep == 0xFFu);
 
-  // Valid CRC with invalid pinnedSleep (>9 and != 0xFF), zero sleepMask, and invalid themeId (>2).
+  // Valid CRC with invalid pinnedSleep (>9 and != 0xFF), zero sleepMask, and legacy/out-of-range themeId (>= 2).
   {
     std::vector<uint8_t> adv = good;
     adv[25] = 0x00u;
@@ -274,12 +274,15 @@ void testChessAndHighScores() {
     assert(advBack.deserialize(adv.data(), adv.size()));
     assert(advBack.sleepMask == 0x03FFu && advBack.pinnedSleep == 0xFFu);
 
-    adv[24] = 3u;
-    games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
-                       games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
-    games::HighScoreData badTheme;
-    assert(!badTheme.deserialize(adv.data(), adv.size()));
-    assert(badTheme.themeId == 1u && badTheme.sleepMask == 0x03FFu);
+    // Legacy Retro Terminal (2) and out-of-range themeId (3) both clamp safely to Paper Classic (0).
+    for (uint8_t legacyTheme : {uint8_t{2u}, uint8_t{3u}}) {
+      adv[24] = legacyTheme;
+      games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
+                         games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
+      games::HighScoreData clampedTheme;
+      assert(clampedTheme.deserialize(adv.data(), adv.size()));
+      assert(clampedTheme.themeId == 0u && clampedTheme.sleepMask == 0x03FFu && clampedTheme.pinnedSleep == 0xFFu);
+    }
   }
 }
 

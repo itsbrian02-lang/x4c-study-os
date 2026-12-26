@@ -2889,7 +2889,7 @@ index a395d1a..445e3aa
    }
    bool hasContinueReading = false;
    int continueReadingProgress = -1;
-+  uint8_t homeThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
++  uint8_t homeThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
 +  uint8_t lastRenderedThemeId = 0xFFu;
 +  uint32_t homeStreakDays = 0u;
 +  uint32_t homeLastBookMinutes = 0u;
@@ -3673,7 +3673,7 @@ index 0000000..0000001
 +  bool deckShuffle = false;
 +  uint8_t refreshCadenceIdx = 0u;
 +  void sortDecks();
-+  uint8_t uiThemeId = 1u;  // 0=Paper, 1=Night Ink (default), 2=Retro Term
++  uint8_t uiThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
 +  uint8_t lastRenderedThemeId = 0xFFu;
 +  std::vector<DeckEntry> decks;
 +  int deckSel = 0;
@@ -3825,7 +3825,7 @@ index 0000000..0000001
 +  uint32_t minesWon = 0u;
 +  uint32_t chessSolved = 0u;
 +  uint32_t maxInkStreak = 0u;
-+  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default), 2=Retro Terminal
++  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default)
 +  uint16_t sleepMask = 0x03FFu;  // 10-bit enable mask for sleep slots 1..10 (low 8 in [25], inv high 2 in [27] bits 5..6)
 +  uint8_t pinnedSleep = 0xFFu;   // 0xFF = rotate enabled slots, 0..9 = pinned
 +  uint8_t sleepPolarityMode = 0u;  // bits 0..1 of [27]: 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
@@ -3853,7 +3853,7 @@ index 0000000..0000001
 +    appendU32Le(&out[12], minesWon);
 +    appendU32Le(&out[16], chessSolved);
 +    appendU32Le(&out[20], maxInkStreak);
-+    out[24] = themeId;
++    out[24] = (themeId == 1u) ? 1u : 0u;
 +    const uint16_t sm = sleepMask == 0u ? 0x03FFu : static_cast<uint16_t>(sleepMask & 0x03FFu);
 +    out[25] = static_cast<uint8_t>(sm & 0xFFu);
 +    out[26] = pinnedSleep;
@@ -3870,13 +3870,13 @@ index 0000000..0000001
 +    if (data == nullptr || len != kTotalSize) return false;
 +    if (data[0] != 'G' || data[1] != 'H' || data[2] != 'S' || data[3] != 'C') return false;
 +    if (crc32Bytes(data, kPayloadSize) != readU32Le(&data[kPayloadSize])) return false;
-+    if (data[24] > 2u) return false;
++    // Clamp any legacy or out-of-range themeId (>= 2) safely to Paper Classic (0).
 +    sudokuSolved = readU32Le(&data[4]);
 +    best2048 = readU32Le(&data[8]);
 +    minesWon = readU32Le(&data[12]);
 +    chessSolved = readU32Le(&data[16]);
 +    maxInkStreak = readU32Le(&data[20]);
-+    themeId = data[24];
++    themeId = (data[24] == 1u) ? 1u : 0u;
 +    const uint8_t hiDisabled = static_cast<uint8_t>((data[27] >> 5) & 0x03u);
 +    const uint16_t hiMask = static_cast<uint16_t>(((~hiDisabled) & 0x03u) << 8);
 +    const uint16_t loadedMask = static_cast<uint16_t>(data[25]) | hiMask;
@@ -4062,7 +4062,7 @@ index 7d974c2..6a3747a
 +  uint8_t* fb = renderer.getFrameBuffer();
 +  if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
 +      renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
-+    // Polarity modes: 0=AUTO (Paper+Retro light, Night dark), 1=DARK ONLY, 2=LIGHT ONLY, 3=PIN SLOT (theme polarity).
++    // Polarity modes: 0=AUTO (Paper light, Night dark), 1=DARK ONLY, 2=LIGHT ONLY, 3=PIN SLOT (theme polarity).
 +    uint8_t themeId = 1u;
 +    uint8_t polMode = s_sleepPolarityMode;
 +    uint8_t pinned = s_sleepArtPinned;
@@ -4169,7 +4169,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1642 @@
+@@ -0,0 +1,1637 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -4252,11 +4252,7 @@ index 0000000..0000001
 +}
 +
 +const char* themeLabel(uint8_t id) {
-+  switch (id) {
-+    case 1u: return "Night Ink";
-+    case 2u: return "Retro Term";
-+    default: return "Paper Classic";
-+  }
++  return (id == 1u) ? "Night Ink" : "Paper Classic";
 +}
 +
 +constexpr int kQuoteCount = 24;
@@ -5063,7 +5059,7 @@ index 0000000..0000001
 +      if (slot == 1) {
 +        runSelfTest();
 +      } else if (slot == 2) {
-+        highScores.themeId = static_cast<uint8_t>((highScores.themeId + 1u) % 3u);
++        highScores.themeId = (highScores.themeId == 1u) ? 0u : 1u;
 +        saveHighScores();
 +        forceFullRefreshNext = true;  // clean polarity switch even when cadence is OFF
 +      } else {
@@ -5799,8 +5795,7 @@ index 0000000..0000001
 +
 +  x4c::drawFooterBar(renderer, screenW, screenH, footerH, hint, p, SMALL_FONT_ID);
 +  const uint16_t baseCad = games::HighScoreData::cadenceTurns(highScores.refreshCadenceIdx);
-+  // Tighter anti-ghosting cadence for inverted Retro Terminal blocks.
-+  const int effCad = baseCad == 0u ? 0 : (highScores.themeId == 2u ? std::max(4, static_cast<int>(baseCad / 2u)) : static_cast<int>(baseCad));
++  const int effCad = static_cast<int>(baseCad);
 +  if (forceFullRefreshNext || (effCad > 0 && movesSinceFullRefresh >= effCad)) {
 +    forceFullRefreshNext = false;
 +    movesSinceFullRefresh = 0;
@@ -6086,7 +6081,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1449 @@
+@@ -0,0 +1,1446 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -7522,10 +7517,7 @@ index 0000000..0000001
 +
 +  x4c::drawFooterBar(renderer, screenW, screenH, footerH, hint, p, SMALL_FONT_ID);
 +  const uint16_t cfgCad = games::HighScoreData::cadenceTurns(refreshCadenceIdx);
-+  const int refreshEvery = (refreshCadenceIdx == 3u)
-+                               ? 0
-+                               : (cfgCad > 0u ? (uiThemeId == 2u ? std::max(4, static_cast<int>(cfgCad / 2u)) : static_cast<int>(cfgCad))
-+                                              : 0);
++  const int refreshEvery = (refreshCadenceIdx == 3u) ? 0 : static_cast<int>(cfgCad);
 +  const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != uiThemeId);
 +  lastRenderedThemeId = uiThemeId;
 +  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged) {
@@ -7541,7 +7533,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,685 @@
+@@ -0,0 +1,690 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -7556,13 +7548,11 @@ index 0000000..0000001
 +constexpr int kEdgeMargin = 20;
 +constexpr int kHeaderH = 44;
 +
-+// Unified theme palette derived from persisted themeId:
++// Unified 2-theme palette derived from persisted themeId:
 +//   0 = Paper Classic (black ink on white paper)
 +//   1 = Night Ink     (white ink on true #000000 black bezel — default)
-+//   2 = Retro Term    (black ink on white paper + double precision frames)
 +struct Palette {
 +  bool night;
-+  bool retro;
 +  bool ink;        // GfxRenderer state for foreground ink
 +  bool bg;         // GfxRenderer state for canvas background
 +  uint8_t bgByte;  // clearScreen() fill byte (0x00 = black, 0xFF = white)
@@ -7570,8 +7560,7 @@ index 0000000..0000001
 +
 +inline Palette makePalette(uint8_t themeId) {
 +  const bool night = (themeId == 1u);
-+  const bool retro = (themeId == 2u);
-+  return Palette{night, retro, !night, night, night ? static_cast<uint8_t>(0x00u) : static_cast<uint8_t>(0xFFu)};
++  return Palette{night, !night, night, night ? static_cast<uint8_t>(0x00u) : static_cast<uint8_t>(0xFFu)};
 +}
 +
 +// Precision corner brackets (top-left, top-right, bottom-left, bottom-right).
@@ -7597,16 +7586,11 @@ index 0000000..0000001
 +inline void drawCardFrame(const GfxRenderer& r, int x, int y, int w, int h, const Palette& p, bool selected) {
 +  if (w <= 0 || h <= 0) return;
 +  r.fillRect(x, y, w, h, p.bg);
-+  if (p.retro) {
-+    r.drawRect(x, y, w, h, selected ? 2 : 1, p.ink);
-+    r.drawRect(x + 4, y + 4, w - 8, h - 8, 1, p.ink);
++  r.drawRect(x, y, w, h, 1, p.ink);
++  if (selected) {
++    drawBracketFrame(r, x - 2, y - 2, w + 4, h + 4, 12, 3, p.ink);
 +  } else {
-+    r.drawRect(x, y, w, h, 1, p.ink);
-+    if (selected) {
-+      drawBracketFrame(r, x - 2, y - 2, w + 4, h + 4, 12, 3, p.ink);
-+    } else {
-+      drawBracketFrame(r, x, y, w, h, 10, 2, p.ink);
-+    }
++    drawBracketFrame(r, x, y, w, h, 10, 2, p.ink);
 +  }
 +}
 +
@@ -7953,9 +7937,8 @@ index 0000000..0000001
 +  r.drawRect(x, y, w, h, 1, p.ink);
 +  r.drawRect(x + 4, y + 4, w - 8, h - 8, 1, p.ink);
 +  if (selected) {
-+    // Crisp 2px outer frame + restrained corner ticks (never bloats on Retro Term).
 +    r.drawRect(x, y, w, h, 2, p.ink);
-+    drawBracketFrame(r, x, y, w, h, 11, p.retro ? 2 : 3, p.ink);
++    drawBracketFrame(r, x, y, w, h, 11, 3, p.ink);
 +  } else {
 +    drawDiamond(r, x + 4, y + 4, 2, p.ink);
 +    drawDiamond(r, x + w - 5, y + 4, 2, p.ink);
@@ -8102,22 +8085,36 @@ index 0000000..0000001
 +      stampRibbonCross(px, py, halfW, dens, 0x9E3779B9u + static_cast<uint32_t>(i));
 +    }
 +  }
-+  // Loose 1.25-turn Archimedean spiral curling inward behind the leaf watermark and fading cleanly.
-+  constexpr float kStartAngle = 1.57079633f;  // bottom seam (tx, ty + 62)
-+  constexpr float kSweep = 7.85398163f;       // 1.25 turns
-+  constexpr float kStartR = 62.0f;
-+  constexpr float kEndR = 14.0f;
-+  constexpr int kSpiralSteps = 135;
-+  for (int i = 1; i <= kSpiralSteps; ++i) {
-+    const float u = static_cast<float>(i) / static_cast<float>(kSpiralSteps);
-+    const float ang = kStartAngle - kSweep * u;
-+    const float rad = kStartR + (kEndR - kStartR) * u;
-+    const float px = tx + std::cos(ang) * rad;
-+    const float py = ty + std::sin(ang) * rad;
++  // Extended wide curl sweeping +/-64-72px visibly past the leaf's upper-left & upper-right blades,
++  // then carrying an airy fading trail above the leaf tip into the open channel between 01 BROWSE & 02 LIBRARY.
++  const float topLoopY = ty - 178.0f;  // cleanly above the central leaflet tip (~ty - 133)
++  const float loopRise = seamY - topLoopY;
++  constexpr int kLoopSteps = 160;
++  for (int i = 1; i <= kLoopSteps; ++i) {
++    const float u = static_cast<float>(i) / static_cast<float>(kLoopSteps);
++    const float amp = 68.0f * std::sin(u * 3.14159265f);  // widest clearing upper blades (+/-68px)
++    const float px = tx + std::sin(u * 6.2831853f) * amp;
++    const float py = seamY - loopRise * u;
 +    if (static_cast<int>(py) < minTopY) continue;
-+    const float halfW = 5.6f + 2.4f * u;        // 11.2px -> 16.0px wide
-+    const float dens = 0.27f * (1.0f - 0.85f * u);  // fades cleanly to whisper before vanishing
++    const float halfW = 5.2f + 2.8f * u;            // 10.4px -> 16.0px wide
++    const float dens = 0.28f * (1.0f - 0.50f * u);  // airy curl behind leaf, visible outside blades
 +    stampRibbonCross(px, py, halfW, dens, 0xC2B2AE35u + static_cast<uint32_t>(i));
++  }
++  // Trailing wisp rising into the upper center channel and fading out cleanly ~14px below the hero card.
++  const float tailEndY = static_cast<float>(minTopY);
++  if (topLoopY > tailEndY + 4.0f) {
++    const float tailSpan = topLoopY - tailEndY;
++    constexpr int kTailSteps = 60;
++    for (int i = 1; i <= kTailSteps; ++i) {
++      const float v = static_cast<float>(i) / static_cast<float>(kTailSteps);
++      const float sway = std::sin(v * 3.14159265f) * 10.0f * (1.0f - v);
++      const float px = tx + sway;
++      const float py = topLoopY - tailSpan * v;
++      const float halfW = 7.8f - 3.6f * v;  // tapers gently as it dissipates
++      const float fade = 1.0f - v;
++      const float dens = 0.14f * fade * fade;
++      stampRibbonCross(px, py, halfW, dens, 0x85EBCA6Bu + static_cast<uint32_t>(i));
++    }
 +  }
 +}
 +
@@ -8243,7 +8240,7 @@ index 2d8d7d5..e329878
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,267 @@
+@@ -25,18 +29,265 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8259,9 +8256,7 @@ index 2d8d7d5..e329878
 +void homeSafeClose(HalFile& f) { f = HalFile{}; }
 +
 +const char* homeThemeName(uint8_t id) {
-+  if (id == 0u) return "PAPER";
-+  if (id == 2u) return "RETRO";
-+  return "NIGHT";
++  return (id == 1u) ? "NIGHT" : "PAPER";
 +}
 +
 +const char* homeSleepModeName(uint8_t m) {
@@ -8646,8 +8641,8 @@ index 2d8d7d5..e329878
 +        requestUpdate();
 +        return;
 +      }
-+      // 04 THEME TOGGLE: Night Ink (1) -> Paper Classic (0) -> Retro Term (2) -> Night Ink (1)
-+      homeThemeId = (homeThemeId == 1u) ? 0u : (homeThemeId == 0u ? 2u : 1u);
++      // 04 THEME TOGGLE: clean 2-theme flip Night Ink (1) <-> Paper Classic (0)
++      homeThemeId = (homeThemeId == 1u) ? 0u : 1u;
 +      saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
 +      requestUpdate();
 +    }
@@ -8874,7 +8869,7 @@ index 2d8d7d5..e329878
 +  }
 +
 +  // Z-ORDER 2: Organic variable-width stippled smoke ribbon & loose spiral (below hero card).
-+  x4c::drawSmokeRibbon(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, cardY + cardH + 24, p.ink);
++  x4c::drawSmokeRibbon(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, cardY + cardH + 14, p.ink);
 +
 +  // Z-ORDER 3: Full-weight botanical leaf watermark centerpiece (subtle = false).
 +  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy, static_cast<int>(leafRad), p.ink, false);
