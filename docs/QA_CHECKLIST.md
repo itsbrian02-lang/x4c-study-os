@@ -35,4 +35,17 @@ Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB P
 
 ## 5. Field Sync Bridge (`tools/sync_x4.py`)
 - [ ] `python tools/sync_x4.py --ip <IP> --all` prints compact summary (`+X notes, +Y highlights, Z rev updated`), saves timestamped backup snapshots, and writes `sync/study_status.json`, `sync/highlights_digest.json`, and `sync/inbox_digest.json`.
-- [ ] `python tools/sync_x4.py --verify` checks `D:\` parity against `dist/sd_assets/` (`8/8` dark, `8/8` light, `2/2` refsheets, `4` `.xtf` fonts).
+- [ ] `python tools/sync_x4.py --verify` checks `D:\` parity against `dist/sd_assets/` (`10/10` dark, `10/10` light, `4/4` fonts, `MANIFEST OK`).
+
+## 6. v9.7 On-Glass Panel Characterization Log (Physical Hardware Sign-Off)
+> Fill in once `v9.7` `firmware.bin` is flashed to the X4 Classic (keep `v9.5` run `51969184278` as rollback).
+
+| Theme | Cadence Preset | Effective Cadence | Dense Plate Check (`slot7` Incense & Brass / `slot9` Luna Moth / `slot10` Hourglass Flora) | Prose Turn Flash / Ghosting | Pass |
+|---|---|---|---|---|---|
+| `Paper Classic` (`0`) | `10` / `20` / `30` / `OFF` | `10` / `20` / `30` / `OFF` | _Pending on-glass check_ | _Pending_ | [ ] |
+| `Night Ink` (`1`) | `10` / `20` / `30` / `OFF` | `10` / `20` / `30` / `OFF` | _Pending on-glass check_ | _Pending_ | [ ] |
+| `Retro Terminal` (`2`) | `10` / `20` / `30` / `OFF` | `5` / `10` / `15` / `OFF` | _Pending on-glass check_ | _Pending_ | [ ] |
+
+- [ ] `Home` → `Library` → `ReadShelf` → `Reader` → `InkCards`: confirm zero redundant `HALF_REFRESH` / `FULL_REFRESH` strobing on theme-neutral hops.
+- [ ] `XTF0` font packs (`26-Bitter.xtf`, `26-Lexend.xtf`, `26-NotoSerif.xtf`, `30-NotoSerif.xtf`) visually paired with `ReaderActivity` HUD pill, `FOCUS ON`/`OFF` toast, and `ReadShelf` divider + `*` marker.
+- [ ] `04 Deck Shuffle` (`ON` / `OFF`) verified across multi-card session + sleep/wake + resume with zero repeats/drops on real `.deck` files.

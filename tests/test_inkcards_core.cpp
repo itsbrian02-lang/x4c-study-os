@@ -722,13 +722,17 @@ void testReadingStats() {
   assert(finLoaded.booksFinished == 2u);
 }
 
-void testSeededDeckShuffle(const char* triviaPath) {
-  const auto bytes = readFileBytes(triviaPath);
+void testSeededDeckShuffle() {
+  std::vector<std::pair<std::string, std::string>> cards;
+  for (int i = 0; i < 20; ++i) {
+    cards.emplace_back("Q" + std::to_string(i), "A" + std::to_string(i));
+  }
+  const auto bytes = makeDeckBytes("ShuffleTest", static_cast<uint32_t>(cards.size()), cards);
   inkcards::MemoryReader reader(bytes);
   inkcards::DeckReader deck;
   assert(deck.open(reader));
   const uint32_t total = deck.cardCount();
-  assert(total >= 10u);
+  assert(total == 20u);
 
   inkcards::ReviewStore store;
   auto collectOrder = [&](uint32_t seed) {
@@ -780,7 +784,7 @@ int main(int argc, char** argv) {
   testSessionAndBackwardClock();
   testStudyEngineAndExam();
   testReadingStats();
-  testSeededDeckShuffle(triviaPath);
+  testSeededDeckShuffle();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
