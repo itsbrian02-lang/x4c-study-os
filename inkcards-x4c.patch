@@ -3227,7 +3227,7 @@ index 0000000..0000001
 +uint32_t fnv1aTitleHash(const char* s) {
 +  if (s == nullptr || s[0] == '\0') return 0u;
 +  uint32_t h = 2166136261u;
-+  for (size_t i = 0u; s[i] != '\0' && i < kReadingStatsTitleCap; ++i) {
++  for (size_t i = 0u; i < kReadingStatsTitleCap && s[i] != '\0'; ++i) {
 +    h ^= static_cast<uint8_t>(s[i]);
 +    h *= 16777619u;
 +  }
