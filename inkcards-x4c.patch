@@ -7504,7 +7504,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,679 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -8009,7 +8009,76 @@ index 0000000..0000001
 +  }
 +}
 +
-+// Minimal, high-contrast 1-bit smoking joint silhouette + 3 curling smoke wisp arcs (pure primitives).
++// Continuous, sparse 1-bit stippled smoke trail (1px dots, widening stride as it rises)
++// rising from the joint ember tip up the center channel into a loose spiral behind the leaf watermark.
++inline void drawSmokeTrail(const GfxRenderer& r, int startX, int startY, int spiralCx, int spiralCy,
++                           bool ink) {
++  const float sx = static_cast<float>(startX);
++  const float sy = static_cast<float>(startY);
++  const float tx = static_cast<float>(spiralCx);
++  const float ty = static_cast<float>(spiralCy);
++  // Rising seam joins the bottom of the loose spiral at (tx, ty + 46).
++  const float seamY = ty + 46.0f;
++  const float rise = sy - seamY;
++  if (rise > 8.0f) {
++    float distAcc = 0.0f;
++    float nextDot = 0.0f;
++    float prevX = sx;
++    float prevY = sy;
++    constexpr int kSteps = 120;
++    for (int i = 0; i <= kSteps; ++i) {
++      const float t = static_cast<float>(i) / static_cast<float>(kSteps);
++      // Ease horizontally onto the center channel while swaying gently along the rise.
++      const float ease = t * t * (3.0f - 2.0f * t);
++      const float baseX = sx + (tx - sx) * ease;
++      const float sway = std::sin(t * 9.424778f) * (6.5f - 2.0f * t) * std::sin(t * 3.14159265f);
++      const float px = baseX + sway;
++      const float py = sy - rise * t;
++      if (i > 0) {
++        const float dx = px - prevX;
++        const float dy = py - prevY;
++        distAcc += std::sqrt(dx * dx + dy * dy);
++      }
++      if (i == 0 || distAcc >= nextDot) {
++        r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
++        const float stride = 2.2f + 5.8f * t;  // dense near ember, airy entering center channel
++        nextDot = distAcc + stride;
++      }
++      prevX = px;
++      prevY = py;
++    }
++  }
++  // Loose 1.35-turn Archimedean spiral curling inward behind the centered leaf watermark.
++  // Starts seamlessly at angle +pi/2 (bottom: tx, ty + 46) and spirals counter-clockwise.
++  constexpr float kStartAngle = 1.57079633f;
++  constexpr float kSweep = 8.48230016f;  // ~1.35 turns
++  constexpr float kStartR = 46.0f;
++  constexpr float kEndR = 11.0f;
++  float sDist = 0.0f;
++  float sNext = 6.0f;
++  float spPrevX = tx;
++  float spPrevY = seamY;
++  constexpr int kSpiralSteps = 140;
++  for (int i = 1; i <= kSpiralSteps; ++i) {
++    const float u = static_cast<float>(i) / static_cast<float>(kSpiralSteps);
++    const float ang = kStartAngle - kSweep * u;
++    const float rad = kStartR + (kEndR - kStartR) * u;
++    const float px = tx + std::cos(ang) * rad;
++    const float py = ty + std::sin(ang) * rad;
++    const float dx = px - spPrevX;
++    const float dy = py - spPrevY;
++    sDist += std::sqrt(dx * dx + dy * dy);
++    if (sDist >= sNext) {
++      r.fillRect(static_cast<int>(px), static_cast<int>(py), 1, 1, ink);
++      const float stride = 7.5f + 4.5f * u;  // widening airy stipple as trail dissipates
++      sNext = sDist + stride;
++    }
++    spPrevX = px;
++    spPrevY = py;
++  }
++}
++
++// Minimal, high-contrast 1-bit smoking joint colophon silhouette (smoke trail drawn separately behind leaf).
 +inline void drawJointAccent(const GfxRenderer& r, int cx, int cy, bool ink, bool bg) {
 +  // Flank with quiet balanced colophon hairline rules and 1px stop ticks.
 +  r.fillRect(cx - 56, cy, 22, 1, ink);
@@ -8039,18 +8108,6 @@ index 0000000..0000001
 +  r.fillRect(tipX + 1, cy - 2, 2, 5, ink);
 +  r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
 +
-+  // 3 minimal curling smoke wisp arcs drifting up-right from ember tip
-+  const int sx = tipX + 2;
-+  const int sy = cy - 4;
-+  // Arc 1 (near ember, tight curve)
-+  const int arc1[8][2] = {{0, 0}, {1, -1}, {2, -2}, {2, -3}, {1, -4}, {1, -5}, {2, -6}, {3, -7}};
-+  for (int k = 0; k < 8; ++k) r.fillRect(sx + arc1[k][0], sy + arc1[k][1], 1, 1, ink);
-+  // Arc 2 (middle rising plume, staggered left)
-+  const int arc2[9][2] = {{-1, -3}, {-2, -4}, {-2, -5}, {-1, -6}, {0, -7}, {0, -8}, {-1, -9}, {0, -10}, {1, -11}};
-+  for (int k = 0; k < 9; ++k) r.fillRect(sx + arc2[k][0], sy + arc2[k][1], 1, 1, ink);
-+  // Arc 3 (faint upper trailing arc, airy stipple)
-+  const int arc3[7][2] = {{4, -4}, {5, -6}, {5, -8}, {4, -10}, {5, -12}, {6, -13}, {7, -14}};
-+  for (int k = 0; k < 7; ++k) r.fillRect(sx + arc3[k][0], sy + arc3[k][1], 1, 1, ink);
 +}
 +
 +// Tightened Home status bar inset cleanly inside the inner Bookplate frame.
@@ -8510,7 +8567,7 @@ index 2d8d7d5..e329878
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +860,222 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +860,230 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8561,8 +8618,18 @@ index 2d8d7d5..e329878
 +  const std::string pctStr = std::to_string(battPct) + "%";
 +  const std::string streakBadge = homeStreakDays > 0u ? (std::to_string(homeStreakDays) + "D") : "";
 +
++  const int hintH = std::max(40, metrics.buttonHintsHeight);
++  const int footY = pageHeight - (frameInset + 1) - hintH;
++  const int jointCx = pageWidth / 2;
++  const int jointCy = footY - 13;
++  const int leafCx = pageWidth / 2;
++  const int leafCy = (pageHeight + x4c::kHeaderH + 220) / 2;
++
++  // Sparse continuous smoke trail drawn FIRST so leaf watermark and tile/text p.bg halos sit cleanly in front.
++  x4c::drawSmokeTrail(renderer, jointCx + 18, jointCy - 3, leafCx, leafCy, p.ink);
++
 +  // Quiet background-plate botanical leaf watermark centered behind the launcher matrix.
-+  x4c::drawBotanicalWatermark(renderer, pageWidth / 2, (pageHeight + x4c::kHeaderH + 220) / 2,
++  x4c::drawBotanicalWatermark(renderer, leafCx, leafCy,
 +                              std::min(pageWidth - 2 * pad, 340) / 2, p.ink, true);
 +
 +  // Full-screen Bookplate double-hairline border with corner diamonds & inward ticks (zero Flash bloat).
@@ -8679,9 +8746,7 @@ index 2d8d7d5..e329878
 -    // Insert Continue Reading at the top if enabled in theme
 -    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
 -    menuIcons.insert(menuIcons.begin(), Book);
-+  const int hintH = std::max(40, metrics.buttonHintsHeight);
-+  const int footY = pageHeight - (frameInset + 1) - hintH;
-+  const int colophonH = 42;  // dedicated clearance for joint + smoke wisp between matrix and footer
++  const int colophonH = 42;  // dedicated clearance for joint colophon between matrix and footer
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
 +  const int gridMarginTop = cardY + cardH + 16;
@@ -8740,7 +8805,7 @@ index 2d8d7d5..e329878
 +  }
 +
 +  // Intentional centered colophon mark: explicit vertical clearance from matrix rule & footer rail
-+  x4c::drawJointAccent(renderer, pageWidth / 2, footY - 13, p.ink, p.bg);
++  x4c::drawJointAccent(renderer, jointCx, jointCy, p.ink, p.bg);
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
 -                                            tr(STR_DIR_DOWN));
