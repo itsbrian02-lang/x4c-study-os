@@ -194,6 +194,15 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     pages_7d = list(struct.unpack_from("<7H", data, 32))
     raw_title = data[46:110].split(b"\x00", 1)[0]
     title = raw_title.decode("utf-8", errors="replace")
+    last_book_mins, last_book_secs = struct.unpack_from("<II", data, 110)
+    if last_book_mins == 0:
+        last_book_dur = ""
+    elif last_book_mins < 60:
+        last_book_dur = f"{last_book_mins}m"
+    elif last_book_mins % 60 == 0:
+        last_book_dur = f"{last_book_mins // 60}h"
+    else:
+        last_book_dur = f"{last_book_mins // 60}h {last_book_mins % 60}m"
     return {
         "file": rev_path.name,
         "version": version,
@@ -208,6 +217,9 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "pagesPerDay7": pages_7d,
         "lastBookTitle": title,
         "lastBookPercent": last_pct,
+        "lastBookMinutes": last_book_mins,
+        "lastBookSeconds": last_book_secs,
+        "lastBookDuration": last_book_dur,
     }
 
 

@@ -646,6 +646,34 @@ void testReadingStats() {
   rec.rolloverToDay(520u);
   assert(rec.streakDays == 0u && rec.todayPages == 0u);
   for (size_t i = 0u; i < 7u; ++i) assert(rec.pagesPerDay[i] == 0u);
+
+  // Per-book time accumulation (sub-minute seconds roll into minutes) + formatDuration.
+  inkcards::ReadingStats pb;
+  assert(inkcards::ReadingStats::formatDuration(0u).empty());
+  assert(inkcards::ReadingStats::formatDuration(42u) == "42m");
+  assert(inkcards::ReadingStats::formatDuration(72u) == "1h 12m");
+  assert(inkcards::ReadingStats::formatDuration(120u) == "2h");
+
+  pb.recordSessionSeconds(600u, 3u, 45u, "Meditations", 5u, false);
+  assert(pb.lastBookSeconds == 45u && pb.lastBookMinutes == 0u && pb.totalMinutes == 0u);
+  pb.recordSessionSeconds(600u, 4u, 45u, "Meditations", 8u, false);
+  assert(pb.lastBookSeconds == 90u && pb.lastBookMinutes == 1u && pb.totalMinutes == 1u);
+  pb.recordSession(600u, 10u, 71u, "Meditations", 22u, false);
+  assert(pb.lastBookMinutes == 72u && pb.totalMinutes == 72u);
+  assert(inkcards::ReadingStats::formatDuration(pb.lastBookMinutes) == "1h 12m");
+
+  // Round-trip preserves per-book seconds & minutes.
+  inkcards::MemoryWriter pbmw;
+  assert(pb.save(pbmw));
+  inkcards::MemoryReader pbmr(pbmw.bytes());
+  inkcards::ReadingStats pbl;
+  assert(pbl.load(pbmr));
+  assert(pbl.lastBookMinutes == 72u && pbl.lastBookSeconds == 4350u && pbl.totalMinutes == 72u);
+
+  // Switching book resets per-book counter while keeping lifetime totalMinutes.
+  pbl.recordSessionSeconds(601u, 5u, 120u, "The Road", 3u, false);
+  assert(pbl.booksStarted == 2u && pbl.lastBookMinutes == 2u && pbl.lastBookSeconds == 120u);
+  assert(pbl.totalMinutes == 74u);
 }
 
 }  // namespace

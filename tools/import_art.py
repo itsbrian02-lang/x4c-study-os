@@ -45,6 +45,8 @@ SLOT_META = {
     4: ("SLEEP_MOUNTAIN_CABIN", "sleep_04_desert_owl.bmp", "Desert Owl"),
     5: ("SLEEP_BOTANICA", "sleep_05_botanica.bmp", "Botanica"),
     6: ("SLEEP_TOPO_MAP", "sleep_06_botanical_skull.bmp", "Botanical Skull"),
+    7: ("BONUS_INCENSE_BRASS", "sleep_07_incense_brass.bmp", "Incense & Brass"),
+    8: ("BONUS_LOWRIDER_HERBARIUM", "sleep_08_lowrider_herbarium.bmp", "Lowrider Herbarium"),
 }
 
 
@@ -206,7 +208,7 @@ def update_baselines(baselines_path: Path, out_dir: Path) -> None:
     rows: dict[str, dict] = {}
     if baselines_path.is_file():
         rows = json.loads(baselines_path.read_text(encoding="utf-8"))
-    valid_sleep = {SLOT_META[s][1] for s in (1, 2, 3, 4, 5, 6)}
+    valid_sleep = {SLOT_META[s][1] for s in (1, 2, 3, 4, 5, 6, 7, 8)}
     for k in list(rows.keys()):
         if k.startswith("sleep_") and k not in valid_sleep:
             del rows[k]
@@ -263,9 +265,9 @@ def draw_botanical_corner(draw: ImageDraw.ImageDraw, ox: int, oy: int, sx: int, 
 
 
 def gild_bits(slot: int, bits: bytearray) -> bytearray:
-    """Apply precision 1-bit white-on-black ornamental gilding to Slots 1, 4, 5, 6 only."""
-    if slot in (2, 3):
-        return bits  # Keep full-bleed Sonoran Nights and Smoke Dragon unframed!
+    """Apply precision 1-bit white-on-black ornamental gilding to Slots 1, 3, 4, 5, 6 (Slot 2 stays full-bleed)."""
+    if slot == 2:
+        return bits  # Keep full-bleed Sonoran Nights unframed!
 
     im = Image.new("L", (PORTRAIT_W, PORTRAIT_H))
     im.putdata([255 if b else 0 for b in bits])
@@ -289,6 +291,23 @@ def gild_bits(slot: int, bits: bytearray) -> bytearray:
             draw_diamond(d, W // 2, fy + dy * 3, 5, fill=255, outline=255)
             draw_diamond(d, W // 2 - 18, fy + dy * 3, 2, fill=255, outline=255)
             draw_diamond(d, W // 2 + 18, fy + dy * 3, 2, fill=255, outline=255)
+
+    elif slot == 3:
+        # Smoke Dragon: thin double-hairline scroll frame (1px outer, 1px inner, tight 4px gap) + corner brackets
+        # Clears bbox (47, 50, 432, 778) and leaves all 4 corners clean around horn & tail clouds.
+        m1, m2, br = 12, 16, 26
+        d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+        d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=255, width=1)
+        # Scroll corner brackets with small hollow square tips
+        for cx, sx in ((m1, 1), (W - 1 - m1, -1)):
+            for cy, sy in ((m1, 1), (H - 1 - m1, -1)):
+                d.line([(cx + sx * 10, cy + sy * 10), (cx + sx * br, cy + sy * 10)], fill=255, width=1)
+                d.line([(cx + sx * 10, cy + sy * 10), (cx + sx * 10, cy + sy * br)], fill=255, width=1)
+                d.rectangle([min(cx + sx * (br - 1), cx + sx * (br + 4)), min(cy + sy * 8, cy + sy * 12),
+                             max(cx + sx * (br - 1), cx + sx * (br + 4)), max(cy + sy * 8, cy + sy * 12)], outline=255, width=1)
+                d.rectangle([min(cx + sx * 8, cx + sx * 12), min(cy + sy * (br - 1), cy + sy * (br + 4)),
+                             max(cx + sx * 8, cx + sx * 12), max(cy + sy * (br - 1), cy + sy * (br + 4))], outline=255, width=1)
+                draw_diamond(d, cx + sx * 10, cy + sy * 10, 3, fill=255, outline=255)
 
     elif slot == 4:
         # Desert Owl: Almanac double border with notched corner cutouts, midpoint tick marks, top-corner 4-pt stars
@@ -383,6 +402,218 @@ def gild_bits(slot: int, bits: bytearray) -> bytearray:
     return bytearray(1 if p >= 128 else 0 for p in raw)
 
 
+def _load_caption_font(size: int = 14) -> ImageFont.ImageFont:
+    for cand in ("C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/cour.ttf"):
+        if Path(cand).is_file():
+            try:
+                return ImageFont.truetype(cand, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def generate_bonus_slot7() -> bytearray:
+    """Slot 7 (Incense & Brass): upright 480x800 woodcut-style incense censer + curling smoke + FIG. 07 // SMOKE."""
+    W, H = PORTRAIT_W, PORTRAIT_H
+    im = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(im)
+    cx = W // 2
+
+    # Clean hairline frame with subtle corner ticks
+    m1, m2 = 16, 22
+    d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+    for cx0, sx in ((m2, 1), (W - 1 - m2, -1)):
+        for cy0, sy in ((m2, 1), (H - 1 - m2, -1)):
+            d.line([(cx0, cy0), (cx0 + sx * 18, cy0)], fill=255, width=1)
+            d.line([(cx0, cy0), (cx0, cy0 + sy * 18)], fill=255, width=1)
+            draw_diamond(d, cx0 + sx * 6, cy0 + sy * 6, 2, fill=255, outline=255)
+
+    # Flowing layered stippled smoke ribbons rising gracefully from censer aperture (y=462 -> y=96)
+    for ribbon, (amp, freq, phase, spread) in enumerate((
+        (46.0, 2.35, 0.0, 1.0),
+        (32.0, 1.75, 1.4, 0.72),
+        (56.0, 2.95, 2.5, 1.25),
+    )):
+        pts = []
+        steps = 220
+        for i in range(steps + 1):
+            t = i / steps
+            y = 468.0 - t * 372.0
+            env = math.pow(t, 0.72) * (1.0 - 0.12 * t)
+            x = cx + math.sin(t * math.pi * freq + phase) * amp * env
+            pts.append((x, y))
+        for i in range(len(pts)):
+            t = i / steps
+            x, y = pts[i]
+            half_w = 1.5 + t * 14.0 * spread
+            # Delicate engraved edge contour
+            lx, rx = int(round(x - half_w)), int(round(x + half_w))
+            iy = int(round(y))
+            if 0 <= lx < W and 0 <= iy < H and (i % 2 == 0 or ribbon == 0):
+                im.putpixel((lx, iy), 255)
+            if 0 <= rx < W and 0 <= iy < H and (i % 2 == 0 or ribbon == 0):
+                im.putpixel((rx, iy), 255)
+            # Soft internal stipple wisps (sparse white dust on pure #000000)
+            if i % 3 == 0:
+                span = max(1, int(half_w * 0.85))
+                for dx in range(-span, span + 1, 5):
+                    px = int(round(x)) + dx
+                    if 0 <= px < W and 0 <= iy < H and ((px * 13 + iy * 7 + ribbon * 5) % 11 == 0):
+                        im.putpixel((px, iy), 255)
+
+    # Ornate brass incense censer body (pure crisp engraving linework + horizontal flutes)
+    # Foot pedestal base
+    d.polygon([(cx - 88, 636), (cx + 88, 636), (cx + 76, 620), (cx - 76, 620)], fill=0, outline=255)
+    d.rectangle([cx - 102, 636, cx + 102, 646], fill=0, outline=255)
+    d.line([(cx - 120, 656), (cx + 120, 656)], fill=255, width=1)
+    # Curved tripod legs
+    for s in (-1, 1):
+        d.polygon([
+            (cx + s * 46, 578), (cx + s * 62, 578),
+            (cx + s * 74, 620), (cx + s * 56, 620),
+        ], fill=0, outline=255)
+    d.rectangle([cx - 12, 582, cx + 12, 620], fill=0, outline=255)
+    # Bowl vessel
+    bowl_pts = []
+    for i in range(41):
+        t = i / 40.0
+        ang = t * math.pi
+        bx = cx - math.cos(ang) * 86.0
+        by = 508.0 + math.sin(ang) * 76.0
+        bowl_pts.append((bx, by))
+    d.polygon(bowl_pts, fill=0, outline=255)
+    # Brass rim + engraved bands
+    d.rectangle([cx - 94, 496, cx + 94, 512], fill=0, outline=255)
+    d.line([(cx - 86, 504), (cx + 86, 504)], fill=255, width=1)
+    for ry in (526, 540, 554):
+        hw = int(math.sqrt(max(0.0, 1.0 - ((ry - 508.0) / 76.0) ** 2)) * 84.0)
+        d.line([(cx - hw, ry), (cx + hw, ry)], fill=255, width=1)
+        if ry == 540:
+            for dx in range(-hw + 10, hw - 8, 16):
+                draw_diamond(d, cx + dx, ry - 7, 3, fill=255, outline=255)
+    # Side ring handles
+    for s in (-1, 1):
+        hx = cx + s * 98
+        d.ellipse([hx - 14, 512, hx + 14, 542], outline=255, width=1)
+        d.ellipse([hx - 9, 517, hx + 9, 537], outline=255, width=1)
+    # Domed pierced lid with glowing tip finial
+    lid_pts = []
+    for i in range(37):
+        t = i / 36.0
+        ang = t * math.pi
+        lx = cx - math.cos(ang) * 74.0
+        ly = 496.0 - math.sin(ang) * 34.0
+        lid_pts.append((lx, ly))
+    d.polygon(lid_pts, fill=0, outline=255)
+    # Pierced smoke vents on lid
+    for ox in (-36, -18, 0, 18, 36):
+        vy = 478 if ox == 0 else (482 if abs(ox) == 18 else 488)
+        d.ellipse([cx + ox - 3, vy - 3, cx + ox + 3, vy + 3], fill=255)
+    # Subtle hatch shading on left side of bowl
+    for hy in range(516, 578, 4):
+        hw = int(math.sqrt(max(0.0, 1.0 - ((hy - 508.0) / 76.0) ** 2)) * 82.0)
+        d.line([(cx - hw + 4, hy), (cx - hw // 3, hy)], fill=255, width=1)
+
+    # Bottom plate caption
+    font = _load_caption_font(14)
+    caption = "FIG. 07 // SMOKE"
+    bbox = d.textbbox((0, 0), caption, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    tx, ty = (W - tw) // 2, 728
+    d.line([(tx - 40, ty + th // 2 + 1), (tx - 12, ty + th // 2 + 1)], fill=255, width=1)
+    d.line([(tx + tw + 12, ty + th // 2 + 1), (tx + tw + 40, ty + th // 2 + 1)], fill=255, width=1)
+    d.text((tx, ty), caption, fill=255, font=font)
+
+    raw = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    return bytearray(1 if p >= 128 else 0 for p in raw)
+
+
+def generate_bonus_slot8() -> bytearray:
+    """Slot 8 (Lowrider Herbarium): botanical leaf specimen + minimalist spoked wheel emblem + FIG. 08 // HERBARIUM."""
+    W, H = PORTRAIT_W, PORTRAIT_H
+    im = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(im)
+    cx = W // 2
+
+    # Double hairline border with stepped corner diamonds
+    m1, m2 = 14, 20
+    d.rectangle([m1, m1, W - 1 - m1, H - 1 - m1], outline=255, width=1)
+    d.rectangle([m2, m2, W - 1 - m2, H - 1 - m2], outline=255, width=1)
+    for cx0, sx in ((m1, 1), (W - 1 - m1, -1)):
+        for cy0, sy in ((m1, 1), (H - 1 - m1, -1)):
+            draw_diamond(d, cx0 + sx * 12, cy0 + sy * 12, 5, fill=0, outline=255)
+            draw_diamond(d, cx0 + sx * 12, cy0 + sy * 12, 2, fill=255, outline=255)
+
+    # Minimalist spoked wire-wheel filigree emblem centered in lower half (cy=510, r=128)
+    wcy, wr = 514, 126
+    for rr in (wr, wr - 8, wr - 22, 34, 18):
+        d.ellipse([cx - rr, wcy - rr, cx + rr, wcy + rr], outline=255, width=1)
+    # 36 crisp criss-crossed lowrider wire spokes
+    spoke_count = 36
+    for i in range(spoke_count):
+        a1 = (i / spoke_count) * math.tau
+        a2 = a1 + (0.28 if i % 2 == 0 else -0.28)
+        x1 = cx + math.cos(a1) * 34.0
+        y1 = wcy + math.sin(a1) * 34.0
+        x2 = cx + math.cos(a2) * (wr - 22.0)
+        y2 = wcy + math.sin(a2) * (wr - 22.0)
+        d.line([(x1, y1), (x2, y2)], fill=255, width=1)
+    # Center knock-off spinner hub (3-blade wing silhouette)
+    d.ellipse([cx - 10, wcy - 10, cx + 10, wcy + 10], fill=0, outline=255)
+    for k in range(3):
+        ak = math.radians(k * 120.0 - 90.0)
+        bx, by = cx + math.cos(ak) * 30.0, wcy + math.sin(ak) * 30.0
+        px, py = -math.sin(ak) * 6.0, math.cos(ak) * 6.0
+        d.polygon([(cx + px, wcy + py), (bx, by), (cx - px, wcy - py)], fill=0, outline=255)
+    draw_diamond(d, cx, wcy, 4, fill=255, outline=255)
+
+    # Clear halo pocket above/behind the 7-blade botanical leaf specimen (centered at cy=278)
+    lbase_x, lbase_y = float(cx), 348.0
+    angles = (-114.0, -76.0, -39.0, 0.0, 39.0, 76.0, 114.0)
+    lengths = (84.0, 134.0, 178.0, 212.0, 178.0, 134.0, 84.0)
+    widths = (17.0, 23.0, 27.0, 30.0, 27.0, 23.0, 17.0)
+    for a_deg, ln, mw in zip(angles, lengths, widths):
+        ang = math.radians(a_deg - 90.0)
+        ca, sa = math.cos(ang), math.sin(ang)
+        nx, ny = -sa, ca
+        left_pts = []
+        right_pts = []
+        segs = 26
+        for s in range(segs + 1):
+            t = s / segs
+            env = math.sin(t * math.pi) * (1.0 - 0.16 * t)
+            tooth = 1.0 if s % 2 == 0 else 0.72
+            hw = mw * env * tooth
+            sx, sy = lbase_x + ca * ln * t, lbase_y + sa * ln * t
+            left_pts.append((sx + nx * hw, sy + ny * hw))
+            right_pts.append((sx - nx * hw, sy - ny * hw))
+        poly = left_pts + list(reversed(right_pts))
+        d.polygon(poly, fill=0, outline=255)
+        # Central spine vein + delicate angled veins
+        d.line([(lbase_x, lbase_y), (lbase_x + ca * ln, lbase_y + sa * ln)], fill=255, width=1)
+        for s in range(2, segs, 2):
+            t = s / segs
+            sx, sy = lbase_x + ca * ln * t, lbase_y + sa * ln * t
+            d.line([(sx, sy), left_pts[s]], fill=255, width=1)
+            d.line([(sx, sy), right_pts[s]], fill=255, width=1)
+    # Leaf stem descending cleanly toward the top of the spoked wheel
+    d.line([(cx - 1, int(lbase_y)), (cx - 1, 392)], fill=255, width=1)
+    d.line([(cx + 1, int(lbase_y)), (cx + 1, 392)], fill=255, width=1)
+
+    # Bottom plate caption
+    font = _load_caption_font(14)
+    caption = "FIG. 08 // HERBARIUM"
+    bbox = d.textbbox((0, 0), caption, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    tx, ty = (W - tw) // 2, 728
+    d.line([(tx - 36, ty + th // 2 + 1), (tx - 12, ty + th // 2 + 1)], fill=255, width=1)
+    d.line([(tx + tw + 12, ty + th // 2 + 1), (tx + tw + 36, ty + th // 2 + 1)], fill=255, width=1)
+    d.text((tx, ty), caption, fill=255, font=font)
+
+    raw = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    return bytearray(1 if p >= 128 else 0 for p in raw)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Convert all 6 upright 480x800 sleep screens for X4C.")
     parser.add_argument("--src-dir", type=Path, default=Path("tools/art_src"))
@@ -397,10 +628,10 @@ def main() -> int:
     args.sd_dir.mkdir(parents=True, exist_ok=True)
 
     if args.gild:
-        # Gild strictly from the existing packed .bin plates so Slots 2 & 3 stay bit-for-bit identical
-        # and Slot 6 keeps its flood-filled true-polarity hollow eye socket!
-        print("Applying --gild pass to SD assets (Slots 1, 4, 5, 6; Slots 2 & 3 untouched):")
-        for slot in (1, 4, 5, 6):
+        # Gild Slot 3 from existing packed plate (keeps Slots 2, 1, 4, 5, 6 untouched — or re-gilds 3 only),
+        # and export bonus SD-only plates Slots 7 & 8 (zero embedded Flash bloat!).
+        print("Applying --gild pass to Slot 3 + generating SD-only bonus plates 7 & 8:")
+        for slot in (3,):
             bmp_name = SLOT_META[slot][1]
             with Image.open(args.out_dir / bmp_name) as im:
                 g = im.convert("L")
@@ -409,6 +640,15 @@ def main() -> int:
             gilded = gild_bits(slot, bits)
             panel_bytes = pack_portrait_to_panel(gilded)
             save_upright_bmp_from_bits(gilded, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
+            (args.sd_dir / f"slot{slot}.bin").write_bytes(panel_bytes)
+            dark = dark_pct_from_panel(panel_bytes)
+            sha = hashlib.sha256(panel_bytes).hexdigest()[:16]
+            print(f"  Slot {slot}  {bmp_name:30s} {PORTRAIT_W}x{PORTRAIT_H}  dark={dark:5.2f}%  white={100-dark:5.2f}%  sha256={sha}...")
+        for slot, gen_fn in ((7, generate_bonus_slot7), (8, generate_bonus_slot8)):
+            bmp_name = SLOT_META[slot][1]
+            bits = gen_fn()
+            panel_bytes = pack_portrait_to_panel(bits)
+            save_upright_bmp_from_bits(bits, PORTRAIT_W, PORTRAIT_H, args.out_dir / bmp_name)
             (args.sd_dir / f"slot{slot}.bin").write_bytes(panel_bytes)
             dark = dark_pct_from_panel(panel_bytes)
             sha = hashlib.sha256(panel_bytes).hexdigest()[:16]

@@ -44,8 +44,8 @@
     "height": 800,
     "bpp": 24,
     "bytes": 1152054,
-    "darkPct": 86.33,
-    "payloadSha256": "cd99c066be0eb5c6f34b0b2e298a0073cfe1b2eec984395e01f451fba56eaf6b"
+    "darkPct": 84.97,
+    "payloadSha256": "0bbbf8c0050953a92c7cb01bc9c19cd15339e726ee75f7841a561d5c3bee9ba6"
   },
   "sleep_04_desert_owl.bmp": {
     "width": 480,
@@ -70,5 +70,21 @@
     "bytes": 1152054,
     "darkPct": 80.78,
     "payloadSha256": "31aa36dcd8d703314b03fb86529d17138ab8443ae73cfe6adf6aec8a67d951d1"
+  },
+  "sleep_07_incense_brass.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 98.0,
+    "payloadSha256": "eb2d1c4c06b3c4ccbaeae2d6c8aff6427f88dcaa77a109d3374f66f40fa083a2"
+  },
+  "sleep_08_lowrider_herbarium.bmp": {
+    "width": 480,
+    "height": 800,
+    "bpp": 24,
+    "bytes": 1152054,
+    "darkPct": 96.09,
+    "payloadSha256": "e6b184bd3278bcc841fc7c04d0d7569ed25655fb368af8af5a5d235337053112"
   }
 }
