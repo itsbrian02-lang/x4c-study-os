@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/games_core/Game2048Core.cpp
-@@ -0,0 +0,153 @@
+@@ -0,0 +1,153 @@
 +#include "Game2048Core.h"
 +
 +#include "GamesPrng.h"
@@ -162,7 +162,7 @@ new file mode 100644
 index 0000000..0000002
 --- /dev/null
 +++ b/lib/games_core/Game2048Core.h
-@@ -0,0 +0,42 @@
+@@ -0,0 +1,42 @@
 +// Pure C++17 2048 engine (zero Arduino/display/storage dependencies).
 +#pragma once
 +
@@ -210,7 +210,7 @@ new file mode 100644
 index 0000000..0000003
 --- /dev/null
 +++ b/lib/games_core/GamesPrng.h
-@@ -0,0 +0,50 @@
+@@ -0,0 +1,50 @@
 +// Deterministic XorShift32 PRNG and IEEE CRC32 helper for pure C++17 games core.
 +#pragma once
 +
@@ -266,7 +266,7 @@ new file mode 100644
 index 0000000..0000004
 --- /dev/null
 +++ b/lib/games_core/MinesweeperCore.cpp
-@@ -0,0 +0,123 @@
+@@ -0,0 +1,123 @@
 +#include "MinesweeperCore.h"
 +
 +#include "GamesPrng.h"
@@ -395,7 +395,7 @@ new file mode 100644
 index 0000000..0000005
 --- /dev/null
 +++ b/lib/games_core/MinesweeperCore.h
-@@ -0,0 +0,51 @@
+@@ -0,0 +1,51 @@
 +// Pure C++17 9x9 Minesweeper engine with first-click safety and iterative
 +// flood-fill (zero recursion, zero heap allocation, zero Arduino dependencies).
 +#pragma once
@@ -452,7 +452,7 @@ new file mode 100644
 index 0000000..0000006
 --- /dev/null
 +++ b/lib/games_core/SudokuCore.cpp
-@@ -0,0 +0,162 @@
+@@ -0,0 +1,162 @@
 +#include "SudokuCore.h"
 +
 +#include <algorithm>
@@ -620,7 +620,7 @@ new file mode 100644
 index 0000000..0000007
 --- /dev/null
 +++ b/lib/games_core/SudokuCore.h
-@@ -0,0 +0,45 @@
+@@ -0,0 +1,45 @@
 +// Pure C++17 9x9 Sudoku engine (zero Arduino/display/storage dependencies).
 +#pragma once
 +
@@ -671,7 +671,7 @@ new file mode 100644
 index 0000000..6831e1f
 --- /dev/null
 +++ b/lib/inkcards_core/ByteStream.h
-@@ -0,0 +0,83 @@
+@@ -0,0 +1,83 @@
 +// Minimal seekable byte-stream abstractions used by the InkCards core so the
 +// same parsing/serialisation code runs against an SD-card file on the device
 +// and against an in-memory buffer in host unit tests.
@@ -760,7 +760,7 @@ new file mode 100644
 index 0000000..458ed37
 --- /dev/null
 +++ b/lib/inkcards_core/DeckReader.cpp
-@@ -0,0 +0,105 @@
+@@ -0,0 +1,105 @@
 +#include "DeckReader.h"
 +
 +#include <utility>
@@ -871,7 +871,7 @@ new file mode 100644
 index 0000000..7ac4259
 --- /dev/null
 +++ b/lib/inkcards_core/DeckReader.h
-@@ -0,0 +0,82 @@
+@@ -0,0 +1,82 @@
 +// Streaming reader for .deck files. Holds at most one card in RAM and seeks
 +// directly to any card by index via the on-disk offset table. Matches
 +// tools/csv2deck.py (INKD v1).
@@ -959,7 +959,7 @@ new file mode 100644
 index 0000000..7bd82e7
 --- /dev/null
 +++ b/lib/inkcards_core/Fnv.h
-@@ -0,0 +0,31 @@
+@@ -0,0 +1,31 @@
 +// FNV-1a 32-bit hash, used for the stable deck id that pairs a .deck with its
 +// .rev file (hashed from the deck filename to avoid header-name collisions).
 +#pragma once
@@ -996,7 +996,7 @@ new file mode 100644
 index 0000000..5336276
 --- /dev/null
 +++ b/lib/inkcards_core/InkCardsFormat.h
-@@ -0,0 +0,52 @@
+@@ -0,0 +1,52 @@
 +// InkCards on-card format constants, shared by the firmware and mirrored by
 +// tools/csv2deck.py (INKD v1 / INKR v2 with legacy v1 read support).
 +//
@@ -1054,7 +1054,7 @@ new file mode 100644
 index 0000000..57f325e
 --- /dev/null
 +++ b/lib/inkcards_core/InkCardsSerialization.h
-@@ -0,0 +0,120 @@
+@@ -0,0 +1,120 @@
 +// Little-endian integer, varint (unsigned LEB128), length-prefixed string, and
 +// IEEE CRC32 helpers over the ByteReader / ByteWriter interfaces.
 +#pragma once
@@ -1180,7 +1180,7 @@ new file mode 100644
 index 0000000..d884df9
 --- /dev/null
 +++ b/lib/inkcards_core/ReviewState.cpp
-@@ -0,0 +0,251 @@
+@@ -0,0 +1,251 @@
 +#include "ReviewState.h"
 +
 +#include <cstddef>
@@ -1437,7 +1437,7 @@ new file mode 100644
 index 0000000..71be573
 --- /dev/null
 +++ b/lib/inkcards_core/ReviewState.h
-@@ -0,0 +0,64 @@
+@@ -0,0 +1,64 @@
 +// In-memory model of a deck's review state (.rev file), with load/save over the
 +// ByteReader/ByteWriter interfaces (INKR v2 with CRC32 trailer + legacy v1 read).
 +//
@@ -1507,7 +1507,7 @@ new file mode 100644
 index 0000000..277f1e6
 --- /dev/null
 +++ b/lib/inkcards_core/Session.cpp
-@@ -0,0 +0,113 @@
+@@ -0,0 +1,113 @@
 +#include "Session.h"
 +
 +#include <algorithm>
@@ -1626,7 +1626,7 @@ new file mode 100644
 index 0000000..09fe969
 --- /dev/null
 +++ b/lib/inkcards_core/Session.h
-@@ -0,0 +0,102 @@
+@@ -0,0 +1,102 @@
 +// A study session: turns a deck plus its review state into an ordered queue of
 +// cards to review today (or flagged-only cram mode), and applies grades back.
 +#pragma once
@@ -1734,7 +1734,7 @@ new file mode 100644
 index 0000000..b355d50
 --- /dev/null
 +++ b/lib/inkcards_core/Sm2.cpp
-@@ -0,0 +0,61 @@
+@@ -0,0 +1,61 @@
 +#include "Sm2.h"
 +
 +namespace inkcards {
@@ -1801,7 +1801,7 @@ new file mode 100644
 index 0000000..4ae9538
 --- /dev/null
 +++ b/lib/inkcards_core/Sm2.h
-@@ -0,0 +0,36 @@
+@@ -0,0 +1,36 @@
 +// SM-2 spaced-repetition scheduling, pure and side-effect free so it can be
 +// unit tested on the host. The four on-device grades map onto SM-2 quality
 +// values in Sm2.cpp (Again=1, Hard=3, Good=4, Easy=5).
@@ -1843,7 +1843,7 @@ new file mode 100644
 index 0000000..2c582c5
 --- /dev/null
 +++ b/lib/inkcards_core/TimeUtil.h
-@@ -0,0 +0,18 @@
+@@ -0,0 +1,18 @@
 +// Day-number helper. The scheduler works in whole local days rather than
 +// timestamps so "due today" is an integer comparison and roughly-set device
 +// clocks do not cause intraday churn.
@@ -1914,7 +1914,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/games_core/ChessPuzzleCore.cpp
-@@ -0,0 +0,157 @@
+@@ -0,0 +1,157 @@
 +#include "ChessPuzzleCore.h"
 +
 +namespace games {
@@ -2077,7 +2077,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/games_core/ChessPuzzleCore.h
-@@ -0,0 +0,46 @@
+@@ -0,0 +1,46 @@
 +// Pure C++17 button-friendly Chess tactical puzzle engine (mate-in-1 / mate-in-2).
 +// Zero Arduino/display/SD dependencies, zero heap allocation, zero recursion.
 +#pragma once
@@ -2129,7 +2129,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/StudyEngine.cpp
-@@ -0,0 +0,103 @@
+@@ -0,0 +1,103 @@
 +#include "StudyEngine.h"
 +
 +#include <algorithm>
@@ -2238,7 +2238,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/StudyEngine.h
-@@ -0,0 +0,68 @@
+@@ -0,0 +1,68 @@
 +// Pure C++17 Smart Study & Exam Readiness engine (zero Arduino/display/SD deps).
 +#pragma once
 +
@@ -2446,7 +2446,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/screensaver_art.h
-@@ -0,0 +0,56 @@
+@@ -0,0 +1,56 @@
 +// Lightweight SD-backed sleep plate metadata (reclaims 384 KB Flash!).
 +// Dark 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/slot{1..8}.bin.
 +// Light 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/light/slot{1..8}.bin.
@@ -2508,7 +2508,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/refsheets_art.h
-@@ -0,0 +0,19 @@
+@@ -0,0 +1,19 @@
 +// Lightweight SD-backed reference sheet metadata (reclaims 96 KB Flash!).
 +// Raw 48,000-byte 1bpp plates live in dist/sd_assets/refsheets/ref{1,2}.bin.
 +#pragma once
@@ -2533,7 +2533,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/games_core/HighScoreStore.h
-@@ -0,0 +0,62 @@
+@@ -0,0 +1,62 @@
 +// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
 +#pragma once
 +
@@ -2790,7 +2790,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.h
-@@ -0,0 +0,70 @@
+@@ -0,0 +1,70 @@
 +// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
 +// Binary wire format (little-endian, fixed size = 128 bytes):
 +//   [0..3]    magic "RDST"
@@ -2866,7 +2866,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +0,217 @@
+@@ -0,0 +1,217 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -3089,7 +3089,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +0,366 @@
+@@ -0,0 +1,366 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -3661,7 +3661,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +0,151 @@
+@@ -0,0 +1,151 @@
 +#pragma once
 +#include <DeckReader.h>
 +#include <ReadingStats.h>
@@ -3818,7 +3818,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +0,1316 @@
+@@ -0,0 +1,1316 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -5140,7 +5140,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +0,137 @@
+@@ -0,0 +1,137 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -5283,7 +5283,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +0,1256 @@
+@@ -0,0 +1,1256 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
