@@ -5843,7 +5843,7 @@ index a395d1a..3f70f98
    }
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..a7a58af
+index 2d8d7d5..01e09c8
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -6082,7 +6082,7 @@ index 2d8d7d5..a7a58af
 +  }
 +  const std::string pctStr = std::to_string(battPct) + "%";
 +  const int pctW = renderer.getTextWidth(SMALL_FONT_ID, pctStr.c_str());
-+  renderer.drawText(pageWidth - pad - pctW, 14, pctStr.c_str(), ink);
++  renderer.drawText(SMALL_FONT_ID, pageWidth - pad - pctW, 14, pctStr.c_str(), ink);
 +  drawBatteryGlyph(renderer, pageWidth - pad - pctW - 38, 14, battPct, ink);
 +  renderer.fillRect(0, statusH, pageWidth, night ? 1 : 2, ink);
 +
@@ -6135,7 +6135,7 @@ index 2d8d7d5..a7a58af
 +      const int fillW = ((barW - 6) * (prog > 100 ? 100 : prog)) / 100;
 +      if (fillW > 0) renderer.fillRect(infoX + 3, barY + 3, fillW, 8, ink);
 +    }
-+    renderer.drawText(infoX + barW + 10, barY - 2, pLbl.c_str(), ink);
++    renderer.drawText(SMALL_FONT_ID, infoX + barW + 10, barY - 2, pLbl.c_str(), ink);
 +  } else {
 +    renderer.drawText(UI_12_FONT_ID, infoX, cardY + 52, "Open Library", ink, EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, infoX, cardY + 88, "No book started yet", ink);
@@ -6187,7 +6187,7 @@ index 2d8d7d5..a7a58af
 +    }
 +    drawHomeVectorIcon(renderer, tiles[i].iconKind, tx + tileW / 2, ty + tileH / 2 - 14, fg);
 +    const int lw = renderer.getTextWidth(UI_10_FONT_ID, tiles[i].label, EpdFontFamily::BOLD);
-+    renderer.drawText(tx + (tileW - lw) / 2, ty + tileH / 2 + 18, tiles[i].label, fg, EpdFontFamily::BOLD);
++    renderer.drawText(UI_10_FONT_ID, tx + (tileW - lw) / 2, ty + tileH / 2 + 18, tiles[i].label, fg, EpdFontFamily::BOLD);
    }
  
 -  GUI.drawButtonMenu(
@@ -6210,7 +6210,7 @@ index 2d8d7d5..a7a58af
 +  const int cellW = pageWidth / 4;
 +  for (int i = 0; i < 4; ++i) {
 +    const int lw = renderer.getTextWidth(SMALL_FONT_ID, footLabels[i]);
-+    renderer.drawText(i * cellW + (cellW - lw) / 2, footY + (hintH - 14) / 2, footLabels[i], ink);
++    renderer.drawText(SMALL_FONT_ID, i * cellW + (cellW - lw) / 2, footY + (hintH - 14) / 2, footLabels[i], ink);
 +  }
  
    renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
