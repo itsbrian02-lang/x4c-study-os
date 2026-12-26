@@ -6608,7 +6608,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/Session.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,105 @@
 +// A study session: turns a deck plus its review state into an ordered queue of
 +// cards to review today (or flagged-only cram mode), and applies grades back.
 +#pragma once
@@ -6710,6 +6710,7 @@ index 0000000..0000001
 +  uint32_t newCards_ = 0;
 +
 +  void recordReviewDay(uint32_t todayDay);
++  void shuffleQueue();
 +};
 +
 +}  // namespace inkcards
@@ -6723,13 +6724,14 @@ index 0000000..0000001
 +
 +#include <algorithm>
 +#include <cstddef>
++#include <utility>
 +
 +namespace inkcards {
 +
 +namespace {
 +
 +uint32_t xorshift32Next(uint32_t& state) {
-+  uint32_t x = state != 0u ? state : 0x9E3779B9u;
++  uint32_t x = state;
 +  x ^= x << 13;
 +  x ^= x >> 17;
 +  x ^= x << 5;
@@ -6737,18 +6739,17 @@ index 0000000..0000001
 +  return x;
 +}
 +
-+template <typename T>
-+void deterministicShuffle(std::vector<T>& items, uint32_t seed) {
-+  if (seed == 0u || items.size() <= 1u) return;
-+  uint32_t st = seed;
-+  for (size_t i = items.size() - 1u; i > 0u; --i) {
++}  // namespace
++
++void Session::shuffleQueue() {
++  if (config_.shuffleSeed == 0u || queue_.size() <= 1u) return;
++  uint32_t st = config_.shuffleSeed;
++  for (size_t i = queue_.size() - 1u; i > 0u; --i) {
 +    const uint32_t r = xorshift32Next(st);
-+    const size_t j = static_cast<size_t>(r % static_cast<uint32_t>(i + 1u));
-+    std::swap(items[i], items[j]);
++    const size_t j = static_cast<size_t>(r) % (i + 1u);
++    std::swap(queue_[i], queue_[j]);
 +  }
 +}
-+
-+}  // namespace
 +
 +bool Session::build(uint32_t todayDay) {
 +  queue_.clear();
@@ -6782,7 +6783,7 @@ index 0000000..0000001
 +      if (isNew) ++newCards_;
 +      else ++dueReviews_;
 +    }
-+    deterministicShuffle(queue_, config_.shuffleSeed);
++    shuffleQueue();
 +    return true;
 +  }
 +
@@ -6813,7 +6814,7 @@ index 0000000..0000001
 +  }
 +
 +  for (const auto& it : newItems) queue_.push_back(it);
-+  deterministicShuffle(queue_, config_.shuffleSeed);
++  shuffleQueue();
 +  return true;
 +}
 +
