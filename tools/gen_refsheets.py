@@ -171,9 +171,111 @@ def render_algebra_ref() -> gs.Canvas:
     return c
 
 
+def render_logic_ref() -> gs.Canvas:
+    c = gs.Canvas(WIDTH, HEIGHT, bg_black=False)
+    c.rect(12, 12, WIDTH - 24, HEIGHT - 24, True, 3)
+    c.fill_rect(12, 12, WIDTH - 24, 42, True)
+    c.draw_text(28, 25, "REF 03 // LOGIC, FALLACIES & BIASES", scale=2, black=False)
+    c.draw_text(WIDTH - 120, 25, "X4C ED.", scale=2, black=False)
+
+    items = (
+        "STRAWMAN : ATTACK WEAK COPY",
+        "AD HOM   : ATTACK PERSON",
+        "FALSE DI : ONLY A OR B",
+        "SLIPPERY : EXTREME CHAIN",
+        "SUNKCST  : PAST != FUTURE",
+        "CONFIRM  : SEEK AGREEING",
+        "SURVIVOR : IGNORE FAILURES",
+        "ANCHOR   : FIRST # BIAS",
+        "BAYES    : UPDATE W/ DATA",
+    )
+    y = 74
+    for line in items:
+        c.draw_text(28, y, line, scale=2, black=True, spacing=1)
+        c.line(28, y + 22, 466, y + 22, True, 1)
+        y += 38
+
+    gx0, gy0, gw, gh = 500, 92, 260, 250
+    c.rect(gx0 - 12, gy0 - 24, gw + 28, gh + 66, True, 2)
+    c.draw_text(gx0 + 18, gy0 - 16, "DECISION MATRIX", scale=2, black=True)
+    mx, my = gx0 + gw // 2, gy0 + gh // 2 + 6
+    c.line(mx, gy0 + 14, mx, gy0 + gh - 6, True, 2)
+    c.line(gx0 + 6, my, gx0 + gw - 6, my, True, 2)
+    c.draw_text(gx0 + 18, gy0 + 48, "1-WAY", scale=2, black=True)
+    c.draw_text(gx0 + 18, gy0 + 70, "SLOW", scale=2, black=True)
+    c.draw_text(mx + 18, gy0 + 48, "2-WAY", scale=2, black=True)
+    c.draw_text(mx + 18, gy0 + 70, "FAST", scale=2, black=True)
+    c.draw_text(gx0 + 18, my + 24, "LUCKY", scale=2, black=True)
+    c.draw_text(gx0 + 18, my + 46, "RISK", scale=2, black=True)
+    c.draw_text(mx + 18, my + 24, "GOOD", scale=2, black=True)
+    c.draw_text(mx + 18, my + 46, "BET", scale=2, black=True)
+    c.draw_text(gx0 + 16, gy0 + gh + 10, "REVERSIBLE = MOVE", scale=2, black=True)
+
+    c.fill_rect(26, 420, WIDTH - 52, 34, True)
+    c.draw_text_centered(430, "STEELMAN BEFORE YOU CRITIQUE", scale=2, black=False)
+    return c
+
+
+def render_field_ref() -> gs.Canvas:
+    c = gs.Canvas(WIDTH, HEIGHT, bg_black=False)
+    c.rect(12, 12, WIDTH - 24, HEIGHT - 24, True, 3)
+    c.fill_rect(12, 12, WIDTH - 24, 42, True)
+    c.draw_text(28, 25, "REF 04 // FIELD, STOIC & NATO CODES", scale=2, black=False)
+    c.draw_text(WIDTH - 120, 25, "X4C ED.", scale=2, black=False)
+
+    nato_l = (
+        "A ALFA      N NOVEMBR",
+        "B BRAVO     O OSCAR",
+        "C CHARLIE   P PAPA",
+        "D DELTA     Q QUEBEC",
+        "E ECHO      R ROMEO",
+        "F FOXTROT   S SIERRA",
+        "G GOLF      T TANGO",
+        "H HOTEL     U UNIFORM",
+        "I INDIA     V VICTOR",
+        "J JULIETT   W WHISKEY",
+        "K KILO      X X-RAY",
+        "L LIMA      Y YANKEE",
+        "M MIKE      Z ZULU",
+    )
+    y = 70
+    for line in nato_l:
+        c.draw_text(28, y, line, scale=2, black=True, spacing=1)
+        y += 26
+
+    # Right column: Unit conversions & Stoic rule
+    rx0, ry0, rw, rh = 492, 74, 280, 326
+    c.rect(rx0, ry0, rw, rh, True, 2)
+    c.draw_text(rx0 + 18, ry0 + 12, "QUICK CONVERSIONS", scale=2, black=True)
+    c.line(rx0 + 10, ry0 + 34, rx0 + rw - 10, ry0 + 34, True, 1)
+    convs = (
+        "1 IN = 2.54 CM",
+        "1 MI = 1.61 KM",
+        "1 LB = 0.45 KG",
+        "1 GAL = 3.79 L",
+        "C = (F-32)*5/9",
+        "WATER: 100C/212F",
+        "",
+        "STOIC 4 VIRTUES:",
+        "WISDOM - COURAGE",
+        "JUSTICE - TEMPER.",
+    )
+    cy = ry0 + 50
+    for ln in convs:
+        if ln:
+            c.draw_text(rx0 + 16, cy, ln, scale=2, black=True)
+        cy += 26
+
+    c.fill_rect(26, 420, WIDTH - 52, 34, True)
+    c.draw_text_centered(430, "CONTROL YOUR MIND, ACCEPT THE REST", scale=2, black=False)
+    return c
+
+
 SHEETS = (
     ("REF_MACRO", "ref_01_macro_formulas.bmp", "Macro Formulas", render_macro_ref),
     ("REF_ALGEBRA", "ref_02_algebra_identities.bmp", "Algebra Identities", render_algebra_ref),
+    ("REF_LOGIC", "ref_03_logic_biases.bmp", "Logic & Biases", render_logic_ref),
+    ("REF_FIELD", "ref_04_field_nato.bmp", "Field & NATO", render_field_ref),
 )
 
 

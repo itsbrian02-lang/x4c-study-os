@@ -4937,7 +4937,7 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..6ac36fb
+index 0000000..4bd46e6
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
 @@ -0,0 +1,1707 @@
@@ -5494,7 +5494,7 @@ index 0000000..6ac36fb
 +    }
 +  }
 +  diagRefsOk = 0;
-+  for (int r = 1; r <= 2; ++r) {
++  for (int r = 1; r <= 4; ++r) {
 +    const std::string rp = "/refsheets/ref" + std::to_string(r) + ".bin";
 +    HalFile rf;
 +    if (Storage.openFileForRead("DIAG", rp, rf) && rf && rf.size() == 48000u) ++diagRefsOk;
@@ -11965,28 +11965,32 @@ index 3ca7e52..a9c8719 100644
        !fromTilt && SETTINGS.longPressButtonBehavior == SETTINGS.CHAPTER_SKIP && heldMs >= ReaderUtils::SKIP_HOLD_MS;
 diff --git a/src/activities/refsheets_art.h b/src/activities/refsheets_art.h
 new file mode 100644
-index 0000000..e251c31
+index 0000000..d2f3675
 --- /dev/null
 +++ b/src/activities/refsheets_art.h
-@@ -0,0 +1,19 @@
-+// Lightweight SD-backed reference sheet metadata (reclaims 96 KB Flash!).
-+// Raw 48,000-byte 1bpp plates live in dist/sd_assets/refsheets/ref{1,2}.bin.
+@@ -0,0 +1,23 @@
++// Lightweight SD-backed reference sheet metadata (zero embedded Flash bitmaps).
++// Raw 48,000-byte 1bpp plates live in dist/sd_assets/refsheets/ref{1..4}.bin.
 +#pragma once
 +
 +#include <cstddef>
 +#include <cstdint>
 +
-+constexpr int kRefSheetCount = 2;
++constexpr int kRefSheetCount = 4;
 +constexpr size_t kRefSheetBytes = 48000u;
 +
 +static constexpr const char* kRefSheetFiles[kRefSheetCount] = {
 +    "/refsheets/ref1.bin",
 +    "/refsheets/ref2.bin",
++    "/refsheets/ref3.bin",
++    "/refsheets/ref4.bin",
 +};
 +
 +static constexpr const char* kRefSheetNames[kRefSheetCount] = {
 +    "Macro Formulas",
 +    "Algebra Identities",
++    "Logic & Biases",
++    "Field & NATO",
 +};
 diff --git a/src/activities/screensaver_art.h b/src/activities/screensaver_art.h
 new file mode 100644

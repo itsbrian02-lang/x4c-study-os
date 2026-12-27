@@ -1,7 +1,7 @@
 {
   "version": "v11.6",
-  "generatedAt": "2026-12-27T20:29:32.997387+00:00",
-  "baseCommit": "7afd5af",
+  "generatedAt": "2026-12-27T20:35:29.984673+00:00",
+  "baseCommit": "2d934f2",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -16,8 +16,8 @@
     "hunks": 142,
     "safeCloseCalls": 93,
     "rawCloseCalls": 0,
-    "bytes": 509639,
-    "sha256": "90093bd003e41305f8126523f295f05764417a4b1acc441e6ba86aabc4e9e714"
+    "bytes": 509746,
+    "sha256": "426e25c8a55c460e7f5b3465ff3ac1702ad9fbf794af87691e4a3b5660569ada"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -91,6 +91,14 @@
     "ref2.bin": {
       "bytes": 48000,
       "sha256": "ffb78097dc0f199684e61770a0a5d9eaf3f883d112c3090aef9a0673dd9ce1f5"
+    },
+    "ref3.bin": {
+      "bytes": 48000,
+      "sha256": "abd9ad89744b02da538fb59e5de454f8d52e1e8c808bac45a06608c770a34091"
+    },
+    "ref4.bin": {
+      "bytes": 48000,
+      "sha256": "5853392ef3ecca119a26a7250b3e0ed2d1d6ed93c926ff4a71eb1064b2dd3927"
     }
   },
   "docs": {
@@ -120,6 +128,14 @@
     "ref_02_algebra_identities.bmp": {
       "bytes": 1152054,
       "sha256": "ca2798076e34ddb15f80de7cc351e62f4d4bf00226a04605f7b5781fbc415723"
+    },
+    "ref_03_logic_biases.bmp": {
+      "bytes": 1152054,
+      "sha256": "3982e4a1b89a863ff4753d95f672558b3aac35990b3d0cb3243e1f183275a4a0"
+    },
+    "ref_04_field_nato.bmp": {
+      "bytes": 1152054,
+      "sha256": "bf50982832c02bf070148058ca9a53e9154d3e4d2f42efa56dcbc1eddb31b3f4"
     },
     "sleep_01_sonoran_diamondback.bmp": {
       "bytes": 1152054,
