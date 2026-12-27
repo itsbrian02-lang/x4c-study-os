@@ -8295,7 +8295,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..e37fe39 100644
+index 2d8d7d5..9ac8e62 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -8836,7 +8836,7 @@ index 2d8d7d5..e37fe39 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1038,260 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1038,261 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8893,12 +8893,12 @@ index 2d8d7d5..e37fe39 100644
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad);
 +
-+  // 2. Hero Section (y=44..324 on 800px portrait).
++  // 2. Hero Section (y=44..298 on 800px portrait, tightened ~24px).
 +  const int heroTop = headerBottom + 2;  // 44
 +  const int thumbX = sidePad;            // 20
-+  const int thumbY = heroTop + (isPortrait ? 16 : 10);  // 60
-+  const int maxCoverW = isPortrait ? 154 : 104;
-+  const int maxCoverH = isPortrait ? 226 : 156;
++  const int thumbY = heroTop + (isPortrait ? 12 : 8);  // 56
++  const int maxCoverW = isPortrait ? 140 : 104;
++  const int maxCoverH = isPortrait ? 204 : 152;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
 +  int coverW = maxCoverW;
 +  int coverH = maxCoverH;
@@ -8915,9 +8915,9 @@ index 2d8d7d5..e37fe39 100644
 +  // Tight 1px border, 0px inner margin (x=20..174, y=60..286 for full 154x226 cover).
 +  renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
 +
-+  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 194 for 154px cover
++  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 180 for 140px cover
 +  const int infoRight = pageWidth - sidePad;                   // 460
-+  const int infoW = std::max(80, infoRight - infoX);           // 266 for 154px cover
++  const int infoW = std::max(80, infoRight - infoX);           // 280 for 140px cover
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
 +
@@ -8949,37 +8949,37 @@ index 2d8d7d5..e37fe39 100644
 +      ty += titleLh;
 +    }
 +    int afterAuthorY = ty + 4;
-+    if (!bk.author.empty() && ty + 4 + smallLh < heroBaselineBottom - (isPortrait ? 124 : 36)) {
++    if (!bk.author.empty() && ty + 4 + smallLh < heroBaselineBottom - (isPortrait ? 96 : 32)) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
 +      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
 +      afterAuthorY = ty + 4 + smallLh;
 +    }
 +
-+    // Continuous left-aligned bottom baseline starting at x=194: `42%  .  TODAY 64/60m DONE`.
-+    const std::string pctLbl = std::to_string(heroProg) + "%";
-+    const int pctY = heroBaselineBottom - titleLh;
-+    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
-+    const int pctW = renderer.getTextWidth(UI_12_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
-+    const int dotCx = infoX + pctW + 11;
-+    const int midBaselineY = pctY + titleLh / 2;
-+    renderer.fillRect(dotCx - 1, midBaselineY - 1, 2, 2, p.ink);
-+
-+    const std::string bookDur = (homeLastBookMinutes == 0u)
-+                                    ? std::string("0m")
-+                                    : inkcards::ReadingStats::formatDuration(homeLastBookMinutes);
-+    const std::string bookLbl = "BOOK " + bookDur;
-+    const int todayY = pctY + std::max(0, (titleLh - smallLh) / 2);
-+    renderer.drawText(SMALL_FONT_ID, dotCx + 10, todayY, bookLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
-+
-+    // Centerpiece 92px circular 60m daily goal ring (r=46, 6px solid arc, 1px dotted track),
-+    // owning the linear daily `XX/60m` readout cleanly inside (checkmark when >=60m).
-+    if (isPortrait && (pctY - afterAuthorY) >= 98) {
-+      const int outerR = 46;  // 92px outer diameter
-+      const int ringCx = infoX + infoW / 2;  // 327 for 154px cover
-+      const int ringCy = afterAuthorY + (pctY - afterAuthorY) / 2;
++    // Right-nudged 92px circular 60m daily goal ring (x=404, y=158..250 -> ringCy=204).
++    const int outerR = 46;  // 92px outer diameter
++    const int ringCx = infoRight - outerR - 10;  // 404
++    const int ringCy = isPortrait
++                           ? std::max(afterAuthorY + outerR + 6, std::min(heroBaselineBottom - outerR - 10, 204))
++                           : (afterAuthorY + (heroBaselineBottom - afterAuthorY) / 2);
++    if (isPortrait) {
 +      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
 +                                SMALL_FONT_ID);
 +    }
++
++    // Clean per-book readout (no "BOOK" label): `42%  .  1h 12m` or `6%  .  23m`,
++    // pulled higher beside the lower-middle of the ring (x=180).
++    const std::string pctLbl = std::to_string(heroProg) + "%";
++    const int pctY = isPortrait ? (ringCy + 10 - titleLh / 2) : (heroBaselineBottom - titleLh);
++    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++    const int pctW = renderer.getTextWidth(UI_12_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
++    const int dotCx = infoX + pctW + 10;
++    const int midBlY = pctY + titleLh / 2;
++    renderer.fillRect(dotCx - 1, midBlY - 1, 2, 2, p.ink);
++    const std::string bookDur = (homeLastBookMinutes == 0u)
++                                    ? std::string("0m")
++                                    : inkcards::ReadingStats::formatDuration(homeLastBookMinutes);
++    const int durY = pctY + std::max(0, (titleLh - smallLh) / 2);
++    renderer.drawText(SMALL_FONT_ID, dotCx + 9, durY, bookDur.c_str(), p.ink, EpdFontFamily::REGULAR);
 +  } else {
 +    const int titleTop = thumbY + pillH + 14;
 +    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Library", p.ink, EpdFontFamily::BOLD);
@@ -8987,8 +8987,8 @@ index 2d8d7d5..e37fe39 100644
 +                      EpdFontFamily::REGULAR);
 +  }
 +
-+  // Book Progress Bar (y=300..310, x=20..460, 1px border, 1px inner gap, 6px solid fill).
-+  const int barY = isPortrait ? 300 : (heroBaselineBottom + 10);
++  // Book Progress Bar (y=274..284, x=20..460, 1px border, 1px inner gap, 6px solid fill).
++  const int barY = isPortrait ? 274 : (heroBaselineBottom + 10);
 +  const int barH = 10;
 +  renderer.drawRect(sidePad, barY, innerW, barH, 1, p.ink);
 +  if (heroProg > 0) {
@@ -8996,11 +8996,11 @@ index 2d8d7d5..e37fe39 100644
 +    const int fillW = std::max(6, (maxFillW * heroProg) / 100);
 +    renderer.fillRect(sidePad + 2, barY + 2, std::min(maxFillW, fillW), 6, p.ink);
 +  }
-+  // 2px full-width section rule at y=324.
-+  const int heroRuleY = isPortrait ? 324 : (barY + barH + 8);
++  // 2px full-width section rule at y=298.
++  const int heroRuleY = isPortrait ? 298 : (barY + barH + 8);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
  
-+  // 3. Command Grid (y=326..488 on 800px portrait: 3 rows x 54px = 162px).
++  // 3. Command Grid (y=300..462 on 800px portrait: 3 rows x 54px = 162px).
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
@@ -9020,10 +9020,10 @@ index 2d8d7d5..e37fe39 100644
 -    menuIcons.insert(menuIcons.begin(), Book);
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
-+  const int listTop = heroRuleY + 2;  // 326
++  const int listTop = heroRuleY + 2;  // 300
 +  const int rowH = isPortrait ? 54 : 44;
 +  const int listH = rows * rowH;      // 162 for 3 rows
-+  const int listRuleY = listTop + listH;  // 488
++  const int listRuleY = listTop + listH;  // 462
 +  const int colW = pageWidth / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
@@ -9060,14 +9060,15 @@ index 2d8d7d5..e37fe39 100644
 +  // 2px full-width rule at y=488 terminating command grid.
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
 +
-+  // 4. Split Bottom Band (y=490..758, 268px tall):
-+  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=256..480): 224x268 SD-streamed leaf plate.
-+  const int bandY = listRuleY + 2;  // 490
-+  const int bandH = footY - bandY;  // 268
++  // 4. Split Bottom Band (y=464..758, 294px tall):
++  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=260..476): 216x268 SD-streamed leaf plate.
++  const int bandY = listRuleY + 2;  // 464
++  const int bandH = footY - bandY;  // 294
 +  if (isPortrait && bandH >= 160) {
 +    const int lx = 20;
 +    const int lw = 228;  // x=20..248
-+    const int hdrY = bandY + 22;
++    const int ledgerTotalH = smallLh + 8 + 4 * 50;
++    const int hdrY = bandY + (bandH - ledgerTotalH) / 2;
 +    renderer.drawText(SMALL_FONT_ID, lx, hdrY, "ALL-TIME", p.ink, EpdFontFamily::BOLD);
 +    const int hdrRuleY = hdrY + smallLh + 8;
 +    renderer.fillRect(lx, hdrRuleY, lw, 1, p.ink);
