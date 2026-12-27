@@ -884,14 +884,19 @@ void testBookLedger() {
   assert(ledger.markUnread(h3));
   assert(!ledger.isFinished(h3) && ledger.finishedCount() == 1u);
   assert(!ledger.markUnread(h3));
-  // Calling markFinished again works cleanly and round-trips through save/load.
-  assert(ledger.markFinished(h3, "Meditations", 20817u));
-  inkcards::MemoryWriter mwToggle;
-  assert(ledger.save(mwToggle));
-  inkcards::MemoryReader mrToggle(mwToggle.bytes());
-  inkcards::BookLedger loadedToggle;
-  assert(loadedToggle.load(mrToggle));
-  assert(loadedToggle.isFinished(h3) && loadedToggle.finishedCount() == 2u);
+  // Sticky kBookFlagCountedFinished: A(read) -> B(read) -> A(unread) -> A(read) never double-counts.
+  const uint32_t hA = inkcards::BookLedger::computeBookHash("/Books/BookA.epub", "Book A");
+  const uint32_t hB = inkcards::BookLedger::computeBookHash("/Books/BookB.epub", "Book B");
+  uint32_t countedFinished = 0u;
+  if (ledger.markFinished(hA, "Book A", 20818u)) ++countedFinished;
+  if (ledger.markFinished(hB, "Book B", 20819u)) ++countedFinished;
+  assert(countedFinished == 2u && ledger.isFinished(hA) && ledger.isFinished(hB));
+  assert(ledger.markUnread(hA) && !ledger.isFinished(hA));
+  if (ledger.markFinished(hA, "Book A", 20820u)) ++countedFinished;
+  assert(ledger.isFinished(hA));
+  assert(countedFinished == 2u);  // A must NOT be counted a second time!
+  // Also recordSession(..., finished=true) on previously counted A must return false.
+  assert(!ledger.recordSession(hA, "Book A", 1u, 60u, 20821u, 100u, true));
 }
 
 void testSeededDeckShuffle() {
