@@ -870,6 +870,28 @@ void testBookLedger() {
   inkcards::MemoryReader cmr(corrupt);
   inkcards::BookLedger bad;
   assert(!bad.load(cmr));
+
+  // Manual markFinished() / markUnread() toggling + no double-counting of booksFinished.
+  const uint32_t h3 = inkcards::BookLedger::computeBookHash("/Books/Meditations.epub", "Meditations");
+  assert(!ledger.isFinished(h3));
+  assert(ledger.finishedCount() == 1u);
+  assert(ledger.markFinished(h3, "Meditations", 20815u));
+  assert(ledger.isFinished(h3) && ledger.finishedCount() == 2u);
+  // Repeated markFinished MUST return false (no double-count).
+  assert(!ledger.markFinished(h3, "Meditations", 20816u));
+  assert(ledger.finishedCount() == 2u);
+  // Move back to main Library via markUnread().
+  assert(ledger.markUnread(h3));
+  assert(!ledger.isFinished(h3) && ledger.finishedCount() == 1u);
+  assert(!ledger.markUnread(h3));
+  // Calling markFinished again works cleanly and round-trips through save/load.
+  assert(ledger.markFinished(h3, "Meditations", 20817u));
+  inkcards::MemoryWriter mwToggle;
+  assert(ledger.save(mwToggle));
+  inkcards::MemoryReader mrToggle(mwToggle.bytes());
+  inkcards::BookLedger loadedToggle;
+  assert(loadedToggle.load(mrToggle));
+  assert(loadedToggle.isFinished(h3) && loadedToggle.finishedCount() == 2u);
 }
 
 void testSeededDeckShuffle() {
