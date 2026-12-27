@@ -8295,7 +8295,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..9ac8e62 100644
+index 2d8d7d5..228ec7e 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -8836,7 +8836,7 @@ index 2d8d7d5..9ac8e62 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1038,261 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1038,257 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8893,12 +8893,12 @@ index 2d8d7d5..9ac8e62 100644
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad);
 +
-+  // 2. Hero Section (y=44..298 on 800px portrait, tightened ~24px).
++  // 2. Hero Section (y=44..286 on 800px portrait, tightened flush bottom row).
 +  const int heroTop = headerBottom + 2;  // 44
 +  const int thumbX = sidePad;            // 20
 +  const int thumbY = heroTop + (isPortrait ? 12 : 8);  // 56
-+  const int maxCoverW = isPortrait ? 140 : 104;
-+  const int maxCoverH = isPortrait ? 204 : 152;
++  const int maxCoverW = isPortrait ? 136 : 100;
++  const int maxCoverH = isPortrait ? 192 : 146;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
 +  int coverW = maxCoverW;
 +  int coverH = maxCoverH;
@@ -8915,9 +8915,9 @@ index 2d8d7d5..9ac8e62 100644
 +  // Tight 1px border, 0px inner margin (x=20..174, y=60..286 for full 154x226 cover).
 +  renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
 +
-+  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 180 for 140px cover
++  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 176 for 136px cover
 +  const int infoRight = pageWidth - sidePad;                   // 460
-+  const int infoW = std::max(80, infoRight - infoX);           // 280 for 140px cover
++  const int infoW = std::max(80, infoRight - infoX);           // 284 full right-column width
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
 +
@@ -8941,35 +8941,31 @@ index 2d8d7d5..9ac8e62 100644
 +    const auto& bk = recentBooks.front();
 +    heroProg = continueReadingProgress >= 0 ? (continueReadingProgress > 100 ? 100 : continueReadingProgress) : 0;
 +    const uint32_t goalMin = homeDailyGoalMinutes >= 60u ? homeDailyGoalMinutes : 60u;
-+    const int titleTop = thumbY + pillH + (isPortrait ? 10 : 6);
++    const int titleTop = thumbY + pillH + (isPortrait ? 8 : 5);
 +    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
 +    int ty = titleTop;
 +    for (const auto& ln : titleLines) {
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
 +      ty += titleLh;
 +    }
-+    int afterAuthorY = ty + 4;
-+    if (!bk.author.empty() && ty + 4 + smallLh < heroBaselineBottom - (isPortrait ? 96 : 32)) {
++    if (!bk.author.empty() && ty + 2 + smallLh < heroBaselineBottom - (isPortrait ? 94 : 28)) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
-+      afterAuthorY = ty + 4 + smallLh;
++      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
 +    }
 +
-+    // Right-nudged 92px circular 60m daily goal ring (x=404, y=158..250 -> ringCy=204).
++    // 92px circular 60m goal ring snug left (x=384, bottom edge flush with cover bottom y=248).
 +    const int outerR = 46;  // 92px outer diameter
-+    const int ringCx = infoRight - outerR - 10;  // 404
-+    const int ringCy = isPortrait
-+                           ? std::max(afterAuthorY + outerR + 6, std::min(heroBaselineBottom - outerR - 10, 204))
-+                           : (afterAuthorY + (heroBaselineBottom - afterAuthorY) / 2);
++    const int ringCx = infoRight - outerR - 30;  // 384 (x=338..430)
++    const int ringCy = heroBaselineBottom - outerR;  // 202 (y=156..248)
 +    if (isPortrait) {
 +      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
 +                                SMALL_FONT_ID);
 +    }
 +
-+    // Clean per-book readout (no "BOOK" label): `42%  .  1h 12m` or `6%  .  23m`,
-+    // pulled higher beside the lower-middle of the ring (x=180).
++    // Flush-bottom per-book readout (no "BOOK"): `42%  .  1h 12m` / `6%  .  23m`
++    // locked on the exact cover bottom baseline (y=248) as one tight bottom pair with the ring.
 +    const std::string pctLbl = std::to_string(heroProg) + "%";
-+    const int pctY = isPortrait ? (ringCy + 10 - titleLh / 2) : (heroBaselineBottom - titleLh);
++    const int pctY = heroBaselineBottom - titleLh;
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
 +    const int pctW = renderer.getTextWidth(UI_12_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
 +    const int dotCx = infoX + pctW + 10;
@@ -8987,8 +8983,8 @@ index 2d8d7d5..9ac8e62 100644
 +                      EpdFontFamily::REGULAR);
 +  }
 +
-+  // Book Progress Bar (y=274..284, x=20..460, 1px border, 1px inner gap, 6px solid fill).
-+  const int barY = isPortrait ? 274 : (heroBaselineBottom + 10);
++  // Book Progress Bar (y=262..272, x=20..460, 1px border, 1px inner gap, 6px solid fill).
++  const int barY = isPortrait ? 262 : (heroBaselineBottom + 10);
 +  const int barH = 10;
 +  renderer.drawRect(sidePad, barY, innerW, barH, 1, p.ink);
 +  if (heroProg > 0) {
@@ -8996,11 +8992,11 @@ index 2d8d7d5..9ac8e62 100644
 +    const int fillW = std::max(6, (maxFillW * heroProg) / 100);
 +    renderer.fillRect(sidePad + 2, barY + 2, std::min(maxFillW, fillW), 6, p.ink);
 +  }
-+  // 2px full-width section rule at y=298.
-+  const int heroRuleY = isPortrait ? 298 : (barY + barH + 8);
++  // 2px full-width section rule at y=286.
++  const int heroRuleY = isPortrait ? 286 : (barY + barH + 8);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
  
-+  // 3. Command Grid (y=300..462 on 800px portrait: 3 rows x 54px = 162px).
++  // 3. Command Grid (y=288..450 on 800px portrait: 3 rows x 54px = 162px).
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
@@ -9020,10 +9016,10 @@ index 2d8d7d5..9ac8e62 100644
 -    menuIcons.insert(menuIcons.begin(), Book);
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
-+  const int listTop = heroRuleY + 2;  // 300
++  const int listTop = heroRuleY + 2;  // 288
 +  const int rowH = isPortrait ? 54 : 44;
 +  const int listH = rows * rowH;      // 162 for 3 rows
-+  const int listRuleY = listTop + listH;  // 462
++  const int listRuleY = listTop + listH;  // 450
 +  const int colW = pageWidth / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
@@ -9060,10 +9056,10 @@ index 2d8d7d5..9ac8e62 100644
 +  // 2px full-width rule at y=488 terminating command grid.
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
 +
-+  // 4. Split Bottom Band (y=464..758, 294px tall):
++  // 4. Split Bottom Band (y=452..758, 306px tall):
 +  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=260..476): 216x268 SD-streamed leaf plate.
-+  const int bandY = listRuleY + 2;  // 464
-+  const int bandH = footY - bandY;  // 294
++  const int bandY = listRuleY + 2;  // 452
++  const int bandH = footY - bandY;  // 306
 +  if (isPortrait && bandH >= 160) {
 +    const int lx = 20;
 +    const int lw = 228;  // x=20..248
