@@ -7837,15 +7837,15 @@ index 0000000..0000001
 +    }
 +  }
 +
-+  // 3. Centered minutes readout (+ crisp 1-bit checkmark when daily goal is met).
-+  const std::string txt = std::to_string(currentMin) + "m";
++  // 3. Centered `XX/60m` ratio readout (+ crisp 1-bit checkmark when daily goal is met).
++  const std::string txt = std::to_string(currentMin) + "/" + std::to_string(goalMin) + "m";
 +  const int tw = r.getTextWidth(fontId, txt.c_str(), EpdFontFamily::BOLD);
 +  const int lh = r.getLineHeight(fontId);
 +  if (met) {
-+    // Vector checkmark above minutes (zero missing-glyph tofu).
-+    r.drawLine(cx - 7, cy - 11, cx - 2, cy - 6, 2, p.ink);
-+    r.drawLine(cx - 2, cy - 6, cx + 8, cy - 16, 2, p.ink);
-+    r.drawText(fontId, cx - tw / 2, cy - 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
++    // Vector checkmark above ratio (zero missing-glyph tofu).
++    r.drawLine(cx - 7, cy - 10, cx - 2, cy - 5, 2, p.ink);
++    r.drawLine(cx - 2, cy - 5, cx + 8, cy - 15, 2, p.ink);
++    r.drawText(fontId, cx - tw / 2, cy + 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
 +  } else {
 +    r.drawText(fontId, cx - tw / 2, cy - lh / 2, txt.c_str(), p.ink, EpdFontFamily::BOLD);
 +  }
@@ -8295,7 +8295,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..afb07de 100644
+index 2d8d7d5..e37fe39 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -8321,7 +8321,7 @@ index 2d8d7d5..afb07de 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +32,352 @@
+@@ -25,18 +32,354 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8610,19 +8610,21 @@ index 2d8d7d5..afb07de 100644
 +void streamHomeLeafBin(const GfxRenderer& r, const char* path, int destX, int bandY, int bandH, bool ink,
 +                       bool drawBit) {
 +  if (bandH <= 0) return;
-+  constexpr uint32_t kRowBytes = 28u;  // 224 px / 8
-+  constexpr uint32_t kWidth = 224u;
++  constexpr uint32_t kRowBytes = 27u;    // 216 px / 8 (exact byte-aligned)
++  constexpr uint32_t kWidth = 216u;
++  constexpr uint32_t kHeight = 268u;
++  constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;  // 7,236 B
 +  HalFile f;
 +  if (!Storage.openFileForRead("HOME", path, f) || !f) {
 +    homeSafeClose(f);
 +    return;
 +  }
 +  const uint32_t sz = f.size();
-+  if (sz == 0u || (sz % kRowBytes) != 0u || sz > kRowBytes * 360u) {
++  if (sz != kExpectedBytes) {
 +    homeSafeClose(f);
 +    return;
 +  }
-+  const int srcH = static_cast<int>(sz / kRowBytes);
++  const int srcH = static_cast<int>(kHeight);
 +  const int drawH = std::min(srcH, bandH);
 +  const int skipTop = (srcH > bandH) ? ((srcH - bandH) / 2) : 0;
 +  const int startY = bandY + (bandH - drawH) / 2;
@@ -8675,7 +8677,7 @@ index 2d8d7d5..afb07de 100644
    return count;
  }
  
-@@ -299,6 +640,72 @@ void HomeActivity::onEnter() {
+@@ -299,6 +642,72 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8748,7 +8750,7 @@ index 2d8d7d5..afb07de 100644
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,11 +788,85 @@ void HomeActivity::loop() {
+@@ -381,11 +790,85 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -8834,7 +8836,7 @@ index 2d8d7d5..afb07de 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1036,260 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1038,260 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8962,21 +8964,21 @@ index 2d8d7d5..afb07de 100644
 +    const int midBaselineY = pctY + titleLh / 2;
 +    renderer.fillRect(dotCx - 1, midBaselineY - 1, 2, 2, p.ink);
 +
-+    const bool goalMet = homeTodayMinutes >= goalMin;
-+    const std::string todayLbl = "TODAY " + std::to_string(homeTodayMinutes) + "/" +
-+                                 std::to_string(goalMin) + "m" + (goalMet ? " DONE" : "");
-+    const auto tStyle = goalMet ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++    const std::string bookDur = (homeLastBookMinutes == 0u)
++                                    ? std::string("0m")
++                                    : inkcards::ReadingStats::formatDuration(homeLastBookMinutes);
++    const std::string bookLbl = "BOOK " + bookDur;
 +    const int todayY = pctY + std::max(0, (titleLh - smallLh) / 2);
-+    renderer.drawText(SMALL_FONT_ID, dotCx + 10, todayY, todayLbl.c_str(), p.ink, tStyle);
++    renderer.drawText(SMALL_FONT_ID, dotCx + 10, todayY, bookLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
 +
 +    // Centerpiece 92px circular 60m daily goal ring (r=46, 6px solid arc, 1px dotted track),
-+    // centered horizontally at x=327 and vertically between author line and bottom baseline row.
++    // owning the linear daily `XX/60m` readout cleanly inside (checkmark when >=60m).
 +    if (isPortrait && (pctY - afterAuthorY) >= 98) {
 +      const int outerR = 46;  // 92px outer diameter
 +      const int ringCx = infoX + infoW / 2;  // 327 for 154px cover
 +      const int ringCy = afterAuthorY + (pctY - afterAuthorY) / 2;
 +      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
-+                                UI_10_FONT_ID);
++                                SMALL_FONT_ID);
 +    }
 +  } else {
 +    const int titleTop = thumbY + pillH + 14;
@@ -9100,7 +9102,7 @@ index 2d8d7d5..afb07de 100644
 -      [&menuIcons](int index) { return menuIcons[index]; });
 +    const bool isNight = (homeThemeId == 1u);
 +    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-+    streamHomeLeafBin(renderer, leafPath, 256, bandY, bandH, p.ink, isNight);
++    streamHomeLeafBin(renderer, leafPath, 260, bandY, bandH, p.ink, isNight);
 +  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
