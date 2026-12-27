@@ -7544,7 +7544,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,856 @@
+@@ -0,0 +1,917 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -7789,10 +7789,62 @@ index 0000000..0000001
 +  }
 +}
 +
-+// High-detail procedural 1-bit botanical cannabis copperplate engraving (zero Flash bitmap arrays).
-+// Slender curved 7-leaflet geometry, sharp forward-pointing sawtooth serrations, tapered midrib
-+// with craspedodromous lateral veins branching to each tooth tip, one-sided hatching/stipple shading,
-+// and a slender curved tapered petiole stem.
++// Crisp 1-bit circular daily reading goal ring (pure trig vector math — zero Flash arrays).
++// Subtle 1px dotted background track, bold solid arc sweeping clockwise from 12 o'clock,
++// centered minutes readout + vector checkmark when goal is met.
++inline void drawCircularGoalRing(const GfxRenderer& r, int cx, int cy, int outerR, int strokeW,
++                                 uint32_t currentMin, uint32_t goalMin, const Palette& p, int fontId) {
++  if (outerR < 20 || strokeW < 2) return;
++  const int innerR = std::max(6, outerR - strokeW);
++  const float midR = static_cast<float>(innerR + outerR) * 0.5f;
++  constexpr float kTwoPi = 6.2831853f;
++  constexpr float kStart = -1.5707963f;  // 12 o'clock
++
++  // 1. Subtle 1px dotted circular background track along mid-radius.
++  const int dotCount = std::max(24, static_cast<int>(kTwoPi * midR / 5.5f));
++  for (int i = 0; i < dotCount; ++i) {
++    const float ang = kStart + kTwoPi * (static_cast<float>(i) / static_cast<float>(dotCount));
++    const int px = cx + static_cast<int>(std::round(std::cos(ang) * midR));
++    const int py = cy + static_cast<int>(std::round(std::sin(ang) * midR));
++    r.fillRect(px, py, 1, 1, p.ink);
++  }
++
++  // 2. Bold solid clockwise arc proportional to min(current, goal) / goal.
++  const bool met = (goalMin > 0u && currentMin >= goalMin);
++  const float frac = (goalMin == 0u) ? 0.0f : (met ? 1.0f : static_cast<float>(currentMin) / static_cast<float>(goalMin));
++  if (frac > 0.0f) {
++    const float sweep = kTwoPi * frac;
++    const int steps = std::max(12, static_cast<int>(sweep * static_cast<float>(outerR) * 2.0f));
++    for (int i = 0; i <= steps; ++i) {
++      const float ang = kStart + sweep * (static_cast<float>(i) / static_cast<float>(steps));
++      const float ca = std::cos(ang);
++      const float sa = std::sin(ang);
++      const int x0 = cx + static_cast<int>(std::round(ca * static_cast<float>(innerR)));
++      const int y0 = cy + static_cast<int>(std::round(sa * static_cast<float>(innerR)));
++      const int x1 = cx + static_cast<int>(std::round(ca * static_cast<float>(outerR)));
++      const int y1 = cy + static_cast<int>(std::round(sa * static_cast<float>(outerR)));
++      r.drawLine(x0, y0, x1, y1, 2, p.ink);
++    }
++  }
++
++  // 3. Centered minutes readout (+ crisp 1-bit checkmark when daily goal is met).
++  const std::string txt = std::to_string(currentMin) + "m";
++  const int tw = r.getTextWidth(fontId, txt.c_str(), EpdFontFamily::BOLD);
++  const int lh = r.getLineHeight(fontId);
++  if (met) {
++    // Vector checkmark above minutes (zero missing-glyph tofu).
++    r.drawLine(cx - 7, cy - 11, cx - 2, cy - 6, 2, p.ink);
++    r.drawLine(cx - 2, cy - 6, cx + 8, cy - 16, 2, p.ink);
++    r.drawText(fontId, cx - tw / 2, cy - 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
++  } else {
++    r.drawText(fontId, cx - tw / 2, cy - lh / 2, txt.c_str(), p.ink, EpdFontFamily::BOLD);
++  }
++}
++
++// Refined procedural 1-bit woodcut botanical cannabis plate (zero Flash bitmap arrays).
++// Graceful outward-arching 7-leaflet geometry, organically tapered sawtooth serrations,
++// continuous tapered midribs with craspedodromous lateral veins, directional one-sided
++// woodcut hatching + stipple curvature shading, and slender curved stem.
 +inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink,
 +                                   bool subtle = false) {
 +  if (radius < 24) return;
@@ -7802,12 +7854,13 @@ index 0000000..0000001
 +  constexpr float kPi = 3.14159265f;
 +  constexpr float kDegToRad = 0.0174532925f;
 +
-+  // Symmetrical 7-leaflet layout: slender lower pair, wide sweeping main side pair, tall center blade.
-+  static constexpr float kAnglesDeg[7] = {-116.0f, -78.0f, -39.0f, 0.0f, 39.0f, 78.0f, 116.0f};
-+  static constexpr float kLengths[7] = {0.42f, 0.80f, 0.94f, 1.00f, 0.94f, 0.80f, 0.42f};
-+  static constexpr float kWidths[7] = {0.072f, 0.095f, 0.105f, 0.112f, 0.105f, 0.095f, 0.072f};
-+  static constexpr int kTeeth[7] = {6, 10, 12, 13, 12, 10, 6};
-+  static constexpr float kBend[7] = {-0.06f, -0.055f, -0.035f, 0.018f, 0.035f, 0.055f, 0.06f};
++  // Sweeping woodcut 7-leaflet silhouette (~195px tall x ~264px wide at radius=152).
++  static constexpr float kAnglesDeg[7] = {-118.0f, -81.0f, -41.0f, 0.0f, 41.0f, 81.0f, 118.0f};
++  static constexpr float kLengths[7] = {0.48f, 0.88f, 0.96f, 1.00f, 0.96f, 0.88f, 0.48f};
++  static constexpr float kWidths[7] = {0.075f, 0.100f, 0.110f, 0.116f, 0.110f, 0.100f, 0.075f};
++  static constexpr int kTeeth[7] = {7, 11, 13, 14, 13, 11, 7};
++  // Pronounced natural outward arch/droop on side & lower blades (no rigid triangles).
++  static constexpr float kBend[7] = {-0.145f, -0.135f, -0.095f, 0.028f, 0.095f, 0.135f, 0.145f};
 +
 +  auto evalMid = [&](int l, float t, float& ox, float& oy, float& nx, float& ny) {
 +    const float ang = (kAnglesDeg[l] - 90.0f) * kDegToRad;
@@ -7816,13 +7869,16 @@ index 0000000..0000001
 +    const float px = -sa;
 +    const float py = ca;
 +    const float len = radF * kLengths[l];
-+    const float arc = std::sin(t * kPi) * (len * kBend[l]);
++    // Asymmetric droop curve peaks slightly past mid-blade for organic botanical gravity.
++    const float bendCurve = std::sin(std::pow(t, 0.85f) * kPi) * (0.72f + 0.28f * t);
++    const float arc = bendCurve * (len * kBend[l]);
 +    ox = baseX + ca * (len * t) + px * arc;
 +    oy = baseY + sa * (len * t) + py * arc;
-+    // Analytic derivative for crisp perpendicular normal along curved midrib.
-+    const float dArc = std::cos(t * kPi) * kPi * (len * kBend[l]);
-+    const float tx = ca * len + px * dArc;
-+    const float ty = sa * len + py * dArc;
++    // Finite-difference tangent for crisp perpendicular normal along arched midrib.
++    const float t2 = std::min(1.0f, t + 0.015f);
++    const float arc2 = std::sin(std::pow(t2, 0.85f) * kPi) * (0.72f + 0.28f * t2) * (len * kBend[l]);
++    const float tx = (baseX + ca * (len * t2) + px * arc2) - ox;
++    const float ty = (baseY + sa * (len * t2) + py * arc2) - oy;
 +    const float tLen = std::sqrt(tx * tx + ty * ty);
 +    nx = (tLen > 0.001f) ? (-ty / tLen) : px;
 +    ny = (tLen > 0.001f) ? (tx / tLen) : py;
@@ -7830,21 +7886,23 @@ index 0000000..0000001
 +
 +  auto bladeHalfW = [&](int l, float t) -> float {
 +    if (t <= 0.02f || t >= 1.0f) return 0.0f;
-+    const float env = std::pow(std::sin(t * kPi), 0.72f) * (1.0f - 0.36f * t);
++    const float env = std::pow(std::sin(t * kPi), 0.76f) * (1.0f - 0.34f * t);
 +    const float maxW = radF * kWidths[l];
-+    // Taper smoothly into a petiolule stalk near base and sharp needle tip at apex.
-+    if (t < 0.09f) {
-+      const float f = (t - 0.02f) / 0.07f;
-+      return maxW * env * (0.22f + 0.56f * f);
++    if (t < 0.08f) {
++      const float f = (t - 0.02f) / 0.06f;
++      return maxW * env * (0.20f + 0.56f * f);
 +    }
 +    if (t > 0.92f) {
-+      return maxW * env * 0.85f;
++      return maxW * env * 0.80f;
 +    }
-+    // Forward-pointing sharp sawtooth serrations along mid-blade.
++    // Organically swelled sawtooth serrations: sharper across belly, gentler near base & apex.
 +    const float teethF = static_cast<float>(kTeeth[l]);
-+    const float u = ((t - 0.09f) / 0.83f) * teethF;
++    const float u = ((t - 0.08f) / 0.84f) * teethF;
 +    const float ph = u - std::floor(u);
-+    const float saw = (ph < 0.72f) ? (0.72f + 0.28f * (ph / 0.72f)) : (1.0f - 0.28f * ((ph - 0.72f) / 0.28f));
++    const float depth = 0.20f + 0.14f * std::sin(t * kPi);
++    const float base = 1.0f - depth;
++    const float saw = (ph < 0.74f) ? (base + depth * std::pow(ph / 0.74f, 1.15f))
++                                  : (1.0f - depth * ((ph - 0.74f) / 0.26f));
 +    return maxW * env * saw;
 +  };
 +
@@ -7857,7 +7915,7 @@ index 0000000..0000001
 +    int prevMX = prevLX;
 +    int prevMY = prevLY;
 +
-+    // 1. Crisp serrated outline + gracefully tapered central midrib.
++    // 1. Crisp arched serrated outline + tapered central midrib.
 +    for (int s = 1; s <= segs; ++s) {
 +      const float t = static_cast<float>(s) / static_cast<float>(segs);
 +      float mx = 0.0f, my = 0.0f, nx = 1.0f, ny = 0.0f;
@@ -7874,9 +7932,8 @@ index 0000000..0000001
 +        r.drawLine(prevLX, prevLY, lx, ly, 1, ink);
 +        r.drawLine(prevRX, prevRY, rx, ry, 1, ink);
 +      }
-+      const int veinW = (!subtle && t < 0.26f) ? 2 : 1;
++      const int veinW = (!subtle && t < 0.30f) ? 2 : 1;
 +      r.drawLine(prevMX, prevMY, imx, imy, veinW, ink);
-+
 +      prevLX = lx;
 +      prevLY = ly;
 +      prevRX = rx;
@@ -7885,11 +7942,11 @@ index 0000000..0000001
 +      prevMY = imy;
 +    }
 +
-+    // 2. Delicate craspedodromous lateral veins branching forward to each sawtooth tip.
++    // 2. Delicate craspedodromous lateral veins branching forward into every tooth tip.
 +    const int nTeeth = kTeeth[l];
 +    for (int k = 0; k < nTeeth; ++k) {
-+      const float tTip = 0.09f + 0.83f * (static_cast<float>(k) + 0.72f) / static_cast<float>(nTeeth);
-+      const float tOrig = std::max(0.05f, tTip - 0.11f);
++      const float tTip = 0.08f + 0.84f * (static_cast<float>(k) + 0.74f) / static_cast<float>(nTeeth);
++      const float tOrig = std::max(0.04f, tTip - 0.11f);
 +      float ox = 0.0f, oy = 0.0f, onx = 1.0f, ony = 0.0f;
 +      float tx = 0.0f, ty = 0.0f, tnx = 1.0f, tny = 0.0f;
 +      evalMid(l, tOrig, ox, oy, onx, ony);
@@ -7903,28 +7960,33 @@ index 0000000..0000001
 +      }
 +    }
 +
-+    // 3. Nuanced copperplate 1-bit hatching & stipple shading on the shadow (left) side of each midrib.
++    // 3. Directional one-sided woodcut hatching & stipple shading along shadow half of each blade.
 +    if (!subtle) {
-+      const int hatchSteps = static_cast<int>(radF * kLengths[l] / 4.2f);
++      const int hatchSteps = static_cast<int>(radF * kLengths[l] / 3.4f);
 +      for (int h = 1; h < hatchSteps; ++h) {
 +        const float t = static_cast<float>(h) / static_cast<float>(hatchSteps);
-+        if (t < 0.05f || t > 0.90f) continue;
++        if (t < 0.04f || t > 0.92f) continue;
 +        float mx = 0.0f, my = 0.0f, nx = 1.0f, ny = 0.0f;
 +        evalMid(l, t, mx, my, nx, ny);
 +        const float hw = bladeHalfW(l, t);
-+        if (hw < 2.5f) continue;
-+        // Short delicate parallel engraving ticks from midrib into the shadow side.
-+        const float hLen = hw * (t < 0.35f ? 0.62f : 0.44f);
-+        const float tEnd = std::min(0.96f, t + 0.025f);
++        if (hw < 2.2f) continue;
++        // Longer woodcut hatch lines on the shadow half, denser near the base for depth.
++        const float hLen = hw * (t < 0.36f ? 0.78f : (t < 0.70f ? 0.56f : 0.38f));
++        const float tEnd = std::min(0.96f, t + 0.028f);
 +        float ex = 0.0f, ey = 0.0f, enx = 1.0f, eny = 0.0f;
 +        evalMid(l, tEnd, ex, ey, enx, eny);
 +        r.drawLine(static_cast<int>(mx), static_cast<int>(my),
 +                   static_cast<int>(ex + enx * hLen), static_cast<int>(ey + eny * hLen), 1, ink);
-+        // Subtle 1x1 stipple grain tucked along the outer shadow edge & leaf base for curvature.
-+        const int stipN = (t < 0.32f) ? 3 : 2;
++        // Subtle secondary lit-side base hatch for 3D cylindrical curl where stalks converge.
++        if (t < 0.24f && (h % 2 == 0)) {
++          r.drawLine(static_cast<int>(mx), static_cast<int>(my),
++                     static_cast<int>(ex - enx * (hw * 0.38f)), static_cast<int>(ey - eny * (hw * 0.38f)), 1, ink);
++        }
++        // Fine directional 1x1 stipple fading into the mid-blade contour.
++        const int stipN = (t < 0.36f) ? 3 : 2;
 +        for (int g = 0; g < stipN; ++g) {
-+          const uint32_t hash = static_cast<uint32_t>(h * 53 + l * 97 + g * 31) * 2654435761u;
-+          const float fSide = (g == 0 && t < 0.28f) ? -0.35f : (0.45f + 0.48f * static_cast<float>((hash >> 24) & 15u) / 15.0f);
++          const uint32_t hash = static_cast<uint32_t>(h * 59 + l * 101 + g * 37) * 2654435761u;
++          const float fSide = 0.42f + 0.52f * static_cast<float>((hash >> 24) & 15u) / 15.0f;
 +          const int px = static_cast<int>(mx + nx * (hw * fSide));
 +          const int py = static_cast<int>(my + ny * (hw * fSide));
 +          r.fillRect(px, py, 1, 1, ink);
@@ -7933,24 +7995,23 @@ index 0000000..0000001
 +    }
 +  }
 +
-+  // Tiny dark convergence node where all 7 leaflet stalks meet.
++  // Clean convergence hub where all 7 stalks merge into the petiole.
 +  r.fillRect(static_cast<int>(baseX) - 2, static_cast<int>(baseY) - 2, 5, 4, ink);
 +
-+  // 4. Slender, gracefully curved tapered petiole stem.
-+  const float stemLen = radF * 0.32f;
++  // 4. Slender gracefully curved woodcut petiole stem (~0.28 * radius).
++  const float stemLen = radF * 0.28f;
 +  constexpr int kStemSegs = 14;
 +  int psx = static_cast<int>(baseX);
 +  int psy = static_cast<int>(baseY);
 +  for (int i = 1; i <= kStemSegs; ++i) {
 +    const float t = static_cast<float>(i) / static_cast<float>(kStemSegs);
-+    const float sx = baseX + std::sin(t * 2.1f) * (radF * 0.045f) + t * (radF * 0.03f);
++    const float sx = baseX + std::sin(t * 2.4f) * (radF * 0.05f) + t * (radF * 0.035f);
 +    const float sy = baseY + stemLen * t;
 +    const int isx = static_cast<int>(sx);
 +    const int isy = static_cast<int>(sy);
 +    const int sw = (!subtle && (t < 0.35f || t > 0.90f)) ? 2 : 1;
 +    r.drawLine(psx, psy, isx, isy, sw, ink);
 +    if (!subtle) {
-+      // Delicate parallel shadow line along stem left side for cylindrical depth.
 +      r.fillRect(isx - 2, isy, 1, 1, ink);
 +    }
 +    psx = isx;
@@ -8402,7 +8463,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..a09851c 100644
+index 2d8d7d5..f7765fd 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,13 @@
@@ -8867,7 +8928,7 @@ index 2d8d7d5..a09851c 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +969,219 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +969,243 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8922,7 +8983,7 @@ index 2d8d7d5..a09851c 100644
 +  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS",
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad);
- 
++
 +  // 2. Full-Bleed Editorial Hero (0px white void: frame hugs exact rendered cover bitmap).
 +  const bool isPortrait = pageHeight > 600;
 +  const int heroTop = headerBottom + 2;
@@ -8979,27 +9040,51 @@ index 2d8d7d5..a09851c 100644
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
 +      ty += titleLh;
 +    }
-+    if (!bk.author.empty() && ty + 8 + smallLh < thumbY + coverH - (isPortrait ? 68 : 44)) {
++    int afterAuthorY = ty + 4;
++    if (!bk.author.empty() && ty + 6 + smallLh < thumbY + coverH - (isPortrait ? 92 : 44)) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 8, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
++      renderer.drawText(SMALL_FONT_ID, infoX, ty + 6, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
++      afterAuthorY = ty + 6 + smallLh;
 +    }
-+    // Stacked 60m daily goal readout / active book % anchored flush with cover bottom baseline.
-+    const std::string todayStr = "TODAY " + std::to_string(homeTodayMinutes) + "/" +
-+                                 std::to_string(goalMin) + "m" +
-+                                 (homeTodayMinutes >= goalMin ? " OK" : "");
++    // Active book % anchored flush with cover bottom baseline (distinct from daily goal ring).
 +    const std::string pctLbl = std::to_string(heroProg) + "%";
 +    const int pctY = thumbY + coverH - titleLh;
-+    const int timeY = pctY - smallLh - 6;
-+    renderer.drawText(SMALL_FONT_ID, infoX, timeY, todayStr.c_str(), p.ink,
-+                      homeTodayMinutes >= goalMin ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++
++    // Circular 60m daily reading goal ring filling the right-column gap between author and book %.
++    if (isPortrait && (pctY - afterAuthorY) >= 82) {
++      const int outerR = 37;  // 74px outer diameter, 6px bold solid arc
++      const int ringCx = infoX + outerR;
++      const int ringCy = afterAuthorY + (pctY - afterAuthorY) / 2;
++      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
++                                UI_10_FONT_ID);
++      const int lblX = ringCx + outerR + 14;
++      if (lblX + 44 <= infoRight) {
++        const int mainLh = renderer.getLineHeight(UI_10_FONT_ID);
++        const bool goalMet = homeTodayMinutes >= goalMin;
++        const int stackH = smallLh + 3 + mainLh + (goalMet ? 22 : 0);
++        int ly = ringCy - stackH / 2;
++        renderer.drawText(SMALL_FONT_ID, lblX, ly, "TODAY", p.ink, EpdFontFamily::BOLD);
++        ly += smallLh + 3;
++        const std::string ratioStr = std::to_string(homeTodayMinutes) + "/" + std::to_string(goalMin) + "m";
++        renderer.drawText(UI_10_FONT_ID, lblX, ly, ratioStr.c_str(), p.ink, EpdFontFamily::BOLD);
++        if (goalMet) {
++          ly += mainLh + 5;
++          x4c::drawPillTag(renderer, SMALL_FONT_ID, lblX, ly, "DONE", p.ink, p.bg, 6, 1);
++        }
++      }
++    } else {
++      const std::string todayStr = "TODAY " + std::to_string(homeTodayMinutes) + "/" + std::to_string(goalMin) + "m";
++      renderer.drawText(SMALL_FONT_ID, infoX, pctY - smallLh - 6, todayStr.c_str(), p.ink,
++                        homeTodayMinutes >= goalMin ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
++    }
 +  } else {
 +    const int titleTop = thumbY + pillH + 18;
 +    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Library", p.ink, EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, infoX, titleTop + titleLh + 8, "No active book yet", p.ink,
 +                      EpdFontFamily::REGULAR);
 +  }
-+
+ 
 +  // Full-width 10px progress instrument: 1px outer border, 1px inner gap, solid 6px fill bar.
 +  const int barY = thumbY + coverH + (isPortrait ? 22 : 14);
 +  const int barH = 10;
@@ -9083,10 +9168,10 @@ index 2d8d7d5..a09851c 100644
 +  if (showcaseH >= 72) {
 +    const auto prevClip = renderer.getClipRect();
 +    renderer.setClipRect(0, listBottom, pageWidth, showcaseH);
-+    // Total height ~= 1.32 * leafRad (1.00 center blade + 0.32 curved stem); width ~= 1.60 * leafRad.
-+    const int maxRadByH = ((showcaseH - (isPortrait ? 24 : 12)) * 100) / 132;
-+    const int leafRad = std::max(36, std::min(isPortrait ? 140 : 88, maxRadByH));
-+    const int totalArtH = (leafRad * 132) / 100;
++    // Total height ~= 1.28 * leafRad (1.00 center blade + 0.28 curved stem); width ~= 1.74 * leafRad.
++    const int maxRadByH = ((showcaseH - (isPortrait ? 14 : 10)) * 100) / 128;
++    const int leafRad = std::max(36, std::min(isPortrait ? 152 : 92, maxRadByH));
++    const int totalArtH = (leafRad * 128) / 100;
 +    const int topY = listBottom + (showcaseH - totalArtH) / 2;
 +    // drawBotanicalWatermark places the convergence node at (cy + 0.22*rad); center tip at (nodeY - rad).
 +    const int nodeY = topY + leafRad;
