@@ -1085,6 +1085,71 @@ index 0000000..b6c58ad
 +};
 +
 +}  // namespace games
+diff --git a/lib/hal/HalClock.cpp b/lib/hal/HalClock.cpp
+index 6903b27..28618a3 100644
+--- a/lib/hal/HalClock.cpp
++++ b/lib/hal/HalClock.cpp
+@@ -3,6 +3,7 @@
+ #include <Logging.h>
+ #include <WiFi.h>
+ #include <esp_sntp.h>
++#include <sys/time.h>
+ #include <time.h>
+ 
+ HalClock halClock;  // Singleton instance
+@@ -139,3 +140,40 @@ bool HalClock::syncFromNTP() {
+   setTimezone(savedTz);
+   return false;
+ }
++
++bool HalClock::setLocalDateTime(int year, int month, int day, int hour, int minute) {
++  struct tm local = {};
++  local.tm_year = year - 1900;
++  local.tm_mon = month - 1;
++  local.tm_mday = day;
++  local.tm_hour = hour;
++  local.tm_min = minute;
++  local.tm_sec = 0;
++  local.tm_isdst = -1;
++  const time_t utc = mktime(&local);
++  if (utc <= 0) return false;
++
++  struct timeval tv = {utc, 0};
++  settimeofday(&tv, nullptr);
++
++  struct tm utcTm = {};
++  gmtime_r(&utc, &utcTm);
++  Rtc::DateTime dt;
++  dt.year = static_cast<uint16_t>(utcTm.tm_year + 1900);
++  dt.month = static_cast<uint8_t>(utcTm.tm_mon + 1);
++  dt.day = static_cast<uint8_t>(utcTm.tm_mday);
++  dt.hour = static_cast<uint8_t>(utcTm.tm_hour);
++  dt.minute = static_cast<uint8_t>(utcTm.tm_min);
++  dt.second = static_cast<uint8_t>(utcTm.tm_sec);
++  dt.weekday = static_cast<uint8_t>(utcTm.tm_wday);
++
++  if (_available) {
++    (void)_sdkRtc.set(dt);
++  }
++  _cachedUtc = utc;
++  _hasCachedTime = true;
++  _lastReadMs = millis();
++  _lastPollMs = 0;
++  LOG_INF("CLK", "Manual time set to %04u-%02u-%02u %02u:%02u UTC", dt.year, dt.month, dt.day, dt.hour, dt.minute);
++  return true;
++}
+diff --git a/lib/hal/HalClock.h b/lib/hal/HalClock.h
+index 7dc4dfd..cd23eb9 100644
+--- a/lib/hal/HalClock.h
++++ b/lib/hal/HalClock.h
+@@ -55,4 +55,7 @@ class HalClock {
+   // Debouncing (skip if already synced once) is enforced by the caller, not here,
+   // so the HAL stays free of any app-layer settings dependency.
+   bool syncFromNTP();
++
++  // Set the system clock (settimeofday) and SDK RTC from local wall-clock fields.
++  bool setLocalDateTime(int year, int month, int day, int hour, int minute);
+ };
 diff --git a/lib/inkcards_core/BookLedger.cpp b/lib/inkcards_core/BookLedger.cpp
 new file mode 100644
 index 0000000..227a2f6
@@ -3531,16 +3596,17 @@ index 999ef72..2ee3342 100644
    -DUSE_BLOCK_DEVICE_INTERFACE=1
  
 diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
-index fbff79d..fce351e 100644
+index fbff79d..cb42382 100644
 --- a/src/activities/ActivityManager.cpp
 +++ b/src/activities/ActivityManager.cpp
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,6 @@
 +#include "inkcards/InkCardsActivity.h"
 +#include "games/GamesActivity.h"
++#include "settings/SetDateTimeActivity.h"
  #include "ActivityManager.h"
  
  #include <BlePageTurner.h>
-@@ -323,6 +325,14 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
+@@ -323,6 +326,14 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
    }
  }
  
@@ -3555,6 +3621,18 @@ index fbff79d..fce351e 100644
  void ActivityManager::goToFileTransfer() {
    replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput));
  }
+@@ -452,6 +463,11 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
+     }
+   }
+ #endif
++  if (SetDateTimeActivity::shouldPromptOnBoot()) {
++    replaceActivity(std::make_unique<SetDateTimeActivity>(renderer, mappedInput, /*bootPrompt=*/true, initialMenuItem,
++                                                          cleanInitialRefresh, forceDefaultHome));
++    return;
++  }
+   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
+ }
+ void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
 diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
 index 809dc64..3b2e378 100644
 --- a/src/activities/ActivityManager.h
@@ -4437,7 +4515,7 @@ index 0000000..239c092
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..75e70f0 100644
+index 9e59ed5..c2ab14d 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4565,7 +4643,7 @@ index 9e59ed5..75e70f0 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.4 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.6 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -4845,10 +4923,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..034591a
+index 0000000..6ac36fb
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1675 @@
+@@ -0,0 +1,1707 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5236,8 +5314,9 @@ index 0000000..034591a
 +      if (!readFileAll(rp, raw, 512u)) continue;
 +      const bool isV1 = (raw.size() == 128u && raw[4] == 1u);
 +      const bool isV2 = (raw.size() == 256u && raw[4] == 2u);
-+      if ((!isV1 && !isV2) || raw[0] != 'R' || raw[1] != 'D' || raw[2] != 'S' || raw[3] != 'T') continue;
-+      const size_t pl = isV1 ? 124u : 252u;
++      const bool isV3 = (raw.size() == 320u && raw[4] == 3u);
++      if ((!isV1 && !isV2 && !isV3) || raw[0] != 'R' || raw[1] != 'D' || raw[2] != 'S' || raw[3] != 'T') continue;
++      const size_t pl = isV1 ? 124u : (isV2 ? 252u : 316u);
 +      if (games::crc32Bytes(raw.data(), pl) != games::readU32Le(&raw[pl])) continue;
 +      lastTitle.assign(reinterpret_cast<const char*>(&raw[46]), strnlen(reinterpret_cast<const char*>(&raw[46]), 64u));
 +      lastMins = games::readU32Le(&raw[110]);
@@ -5319,9 +5398,15 @@ index 0000000..034591a
 +  }
 +  Storage.mkdir("/sync");
 +  std::string existing;
++  const char* inboxReadPath = nullptr;
 +  if (Storage.exists("/sync/inbox_notes.txt")) {
++    inboxReadPath = "/sync/inbox_notes.txt";
++  } else if (Storage.exists("/sync/inbox_notes.txt.bak")) {
++    inboxReadPath = "/sync/inbox_notes.txt.bak";
++  }
++  if (inboxReadPath != nullptr) {
 +    HalFile rf;
-+    if (!Storage.openFileForRead("NOTE", "/sync/inbox_notes.txt", rf) || !rf) {
++    if (!Storage.openFileForRead("NOTE", inboxReadPath, rf) || !rf) {
 +      safeClose(rf);
 +      captureStatus = "Read failed; skipped";
 +      return;
@@ -5364,7 +5449,16 @@ index 0000000..034591a
 +    captureStatus = "Short write";
 +    return;
 +  }
-+  Storage.replaceFile("/sync/inbox_notes.txt.tmp", "/sync/inbox_notes.txt");
++  bool rotatedBak = false;
++  if (Storage.exists("/sync/inbox_notes.txt")) {
++    rotatedBak = Storage.replaceFile("/sync/inbox_notes.txt", "/sync/inbox_notes.txt.bak");
++  }
++  if (!Storage.replaceFile("/sync/inbox_notes.txt.tmp", "/sync/inbox_notes.txt")) {
++    if (rotatedBak) (void)Storage.replaceFile("/sync/inbox_notes.txt.bak", "/sync/inbox_notes.txt");
++    Storage.remove("/sync/inbox_notes.txt.tmp");
++    captureStatus = "Commit failed";
++    return;
++  }
 +  captureStatus = std::string("Saved: ") + tag;
 +}
 +
@@ -5536,9 +5630,16 @@ index 0000000..034591a
 +      return show(Screen::Checklist);
 +    case 3: return show(Screen::WriterPrompt);
 +    case 4: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
-+    default:
++    case 5:
 +      if (!diagAssetsLoaded) refreshDiagnosticsAssets(false);
 +      return show(Screen::Diagnostics);
++    default:
++      if (!Storage.exists("/inkcards/docs/user_manual.epub")) {
++        captureStatus = "Manual not found on SD";
++        return requestUpdate();
++      }
++      activityManager.goToReader("/inkcards/docs/user_manual.epub");
++      return;
 +  }
 +}
 +
@@ -5665,9 +5766,13 @@ index 0000000..034591a
 +      if (screen == Screen::ChillHub) requestUpdate();
 +      return;
 +    case Screen::AlmanacHub:
-+      if (slot == 0) return show(Screen::Hub);
++      if (slot == 0) {
++        captureStatus.clear();
++        return show(Screen::Hub);
++      }
 +      if (slot == 1) return openAlmanacSelected();
-+      almanacSel = (almanacSel + (slot == 2 ? 5 : 1)) % 6;
++      captureStatus.clear();
++      almanacSel = (almanacSel + (slot == 2 ? 6 : 1)) % 7;
 +      return requestUpdate();
 +    case Screen::ReadHub:
 +      if (slot == 0) return onGoHome();
@@ -5680,7 +5785,8 @@ index 0000000..034591a
 +          case 4: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
 +          default: {
 +            std::vector<uint8_t> raw;
-+            if (readFileAll("/sync/highlights.md", raw, 32768u)) {
++            if (readFileAll("/sync/highlights.md", raw, 32768u) ||
++                readFileAll("/sync/highlights.md.bak", raw, 32768u)) {
 +              noteContent.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
 +            } else {
 +              noteContent = "No highlights yet.\nHold Left (0.9s) while reading to capture a bookmark.";
@@ -6022,17 +6128,21 @@ index 0000000..034591a
 +      break;
 +    }
 +    case Screen::AlmanacHub: {
-+      static const char* items[6] = {
++      static const char* items[7] = {
 +          "Reference Sheets", "Field Notes (/notes)", "Daily Checklist",
 +          "Pocket Writer",    "Quick Capture Inbox",  "Diagnostics & Theme",
++          "User Manual",
 +      };
 +      x4c::drawStatusBar(renderer, screenW, "ALMANAC", "// SYSTEM", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
 +                         SMALL_FONT_ID);
-+      const int rowH = 54;
-+      for (int i = 0; i < 6; ++i) {
++      const int rowH = 48;
++      for (int i = 0; i < 7; ++i) {
 +        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, items[i], nullptr, i == almanacSel, p, UI_10_FONT_ID,
 +                          SMALL_FONT_ID);
 +        y += rowH;
++      }
++      if (!captureStatus.empty()) {
++        renderer.drawText(SMALL_FONT_ID, pad, y + 14, captureStatus.c_str(), p.ink, EpdFontFamily::BOLD);
 +      }
 +      set("Back", "Open", "Up", "Down");
 +      break;
@@ -11191,10 +11301,29 @@ index 7715349..981314f 100644
    int activeTabIndex = 0;
    library::SortOrder sortOrder = library::SortOrder::RecentDesc;
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
-index 6f93a33..c644f01 100644
+index 6f93a33..ab4ff1b 100644
 --- a/src/activities/reader/EpubReaderActivity.cpp
 +++ b/src/activities/reader/EpubReaderActivity.cpp
-@@ -2427,9 +2427,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
+@@ -858,7 +858,8 @@ void EpubReaderActivity::loop() {
+   if (bookFinished && currentSpineIndex < epub->getSpineItemsCount() - 1) bookFinished = false;
+   const bool finished = atEndOfBook || bookFinished;
+ 
+-  if (SETTINGS.removeReadBooksFromRecents) {
++  const bool isSystemDoc = epub->getPath().rfind("/inkcards/docs/", 0) == 0;
++  if (SETTINGS.removeReadBooksFromRecents && !isSystemDoc) {
+     if (finished && !recentsEntryRemoved) {
+       recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
+     } else if (!finished && recentsEntryRemoved) {
+@@ -868,7 +869,7 @@ void EpubReaderActivity::loop() {
+   }
+ 
+   if (finished) {
+-    pendingReadFolderMove = SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
++    pendingReadFolderMove = !isSystemDoc && SETTINGS.moveFinishedToReadFolder && !isInReadFolder(epub->getPath());
+   } else {
+     pendingReadFolderMove = false;
+   }
+@@ -2427,9 +2428,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
      memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
    } else {
      drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
@@ -11216,7 +11345,7 @@ index 6f93a33..c644f01 100644
  
    if (absoluteImageGrayscale) {
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
-index 3ca7e52..c98c905 100644
+index 3ca7e52..a9c8719 100644
 --- a/src/activities/reader/ReaderActivity.cpp
 +++ b/src/activities/reader/ReaderActivity.cpp
 @@ -2,7 +2,15 @@
@@ -11244,7 +11373,7 @@ index 3ca7e52..c98c905 100644
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +61,442 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +61,459 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -11256,7 +11385,10 @@ index 3ca7e52..c98c905 100644
 +constexpr char kBookLedgerBak[] = "/inkcards/state/books_stats.rev.bak";
 +constexpr char kBookLedgerTmp[] = "/inkcards/state/books_stats.rev.tmp";
 +constexpr char kHighlightsPath[] = "/sync/highlights.md";
++constexpr char kHighlightsBak[] = "/sync/highlights.md.bak";
 +constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
++
++bool isSystemDocPath(const std::string& path) { return path.rfind("/inkcards/docs/", 0) == 0; }
 +
 +uint32_t s_readStartMs = 0u;
 +uint32_t s_readSessionPages = 0u;
@@ -11293,10 +11425,12 @@ index 3ca7e52..c98c905 100644
 +}
 +
 +bool undoLastQuickHighlight() {
-+  if (s_lastHlEntry.empty() || !Storage.exists(kHighlightsPath)) return false;
++  const char* readPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
++                         : (Storage.exists(kHighlightsBak) ? kHighlightsBak : nullptr);
++  if (s_lastHlEntry.empty() || readPath == nullptr) return false;
 +  if (powerManager.getBatteryPercentage() < 10u) return false;
 +  HalFile rf;
-+  if (!Storage.openFileForRead("HL", kHighlightsPath, rf) || !rf) {
++  if (!Storage.openFileForRead("HL", readPath, rf) || !rf) {
 +    rf = HalFile{};
 +    return false;
 +  }
@@ -11324,7 +11458,12 @@ index 3ca7e52..c98c905 100644
 +    Storage.remove(kHighlightsTmp);
 +    return false;
 +  }
++  bool rotatedBak = false;
++  if (Storage.exists(kHighlightsPath)) {
++    rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
++  }
 +  if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
++    if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
 +    Storage.remove(kHighlightsTmp);
 +    return false;
 +  }
@@ -11345,11 +11484,13 @@ index 3ca7e52..c98c905 100644
 +  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
 +  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
 +                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
-+  const bool hasExisting = Storage.exists(kHighlightsPath);
++  const char* existingPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
++                             : (Storage.exists(kHighlightsBak) ? kHighlightsBak : nullptr);
++  const bool hasExisting = (existingPath != nullptr);
 +  size_t existingSz = 0u;
 +  if (hasExisting) {
 +    HalFile rf;
-+    if (!Storage.openFileForRead("HL", kHighlightsPath, rf) || !rf) {
++    if (!Storage.openFileForRead("HL", existingPath, rf) || !rf) {
 +      rf = HalFile{};
 +      return false;
 +    }
@@ -11377,7 +11518,7 @@ index 3ca7e52..c98c905 100644
 +  size_t copied = 0u;
 +  if (hasExisting && existingSz > 0u) {
 +    HalFile rf;
-+    if (!Storage.openFileForRead("HL", kHighlightsPath, rf) || !rf) {
++    if (!Storage.openFileForRead("HL", existingPath, rf) || !rf) {
 +      rf = HalFile{};
 +      wf = HalFile{};
 +      Storage.remove(kHighlightsTmp);
@@ -11426,7 +11567,12 @@ index 3ca7e52..c98c905 100644
 +    Storage.remove(kHighlightsTmp);
 +    return false;
 +  }
++  bool rotatedBak = false;
++  if (Storage.exists(kHighlightsPath)) {
++    rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
++  }
 +  if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
++    if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
 +    Storage.remove(kHighlightsTmp);
 +    return false;
 +  }
@@ -11676,7 +11822,7 @@ index 3ca7e52..c98c905 100644
 +  }
 +  // Theme-coupled dark mode reading: invert the full 1-bit framebuffer in-place for Night Ink
 +  // (margins, prose, status/progress bar, and HUD/highlight pills all become crisp white-on-black).
-+  if (s_readerThemeId == 1u) {
++  if (s_readerThemeId == 1u && !display.isInverted()) {
 +    const_cast<GfxRenderer&>(renderer).invertScreen();
 +  }
 +}
@@ -11687,7 +11833,7 @@ index 3ca7e52..c98c905 100644
    readerSession.noteTurn(forward, succeeded);
  }
  
-@@ -85,6 +529,15 @@ void ReaderActivity::onEnter() {
+@@ -85,6 +546,15 @@ void ReaderActivity::onEnter() {
      if (!handleLoadFailure()) finish();
      return;
    }
@@ -11703,34 +11849,60 @@ index 3ca7e52..c98c905 100644
  
    requestUpdate();
  }
-@@ -115,6 +568,21 @@ void ReaderActivity::onExit() {
-   // Flush BEFORE the ReaderExit event: the session's final progress must be
-   // durable before a subscriber can act on the exit notification.
-   flushReaderSession();
-+  const ScreenshotInfo rsInfo = getScreenshotInfo();
-+  const uint32_t rsPages = s_readSessionPages;
-+  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
-+  inkcards::ReadingStats rsSnap;
-+  bool rsOk = false;
-+  const uint32_t rsStreak = flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
-+                                              static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
-+  if (rsMins >= 2u && rsOk) {
-+    drawSessionSnapshot(renderer, rsSnap, rsMins);
-+    delay(1500);
-+  }
-+  if (rsPages > 0u) {
-+    LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
-+            rsInfo.progressPercent, (unsigned)rsStreak);
+@@ -92,6 +562,7 @@ void ReaderActivity::onEnter() {
+ void ReaderActivity::rememberBookOnceRendered() {
+   if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
+   bookRemembered = true;
++  if (isSystemDocPath(bookPath)) return;
+   APP_STATE.openEpubPath = bookPath;
+   APP_STATE.saveToFile();
+   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
+@@ -112,9 +583,30 @@ void ReaderActivity::onExit() {
+ 
+   LOG_INF("MEM", "reader exit: free=%u max_block=%u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+ 
+-  // Flush BEFORE the ReaderExit event: the session's final progress must be
+-  // durable before a subscriber can act on the exit notification.
+-  flushReaderSession();
++  if (isSystemDocPath(bookPath)) {
++    readerSession.reset();
++    s_readSessionPages = 0u;
++    s_readStartMs = 0u;
++  } else {
++    // Flush BEFORE the ReaderExit event: the session's final progress must be
++    // durable before a subscriber can act on the exit notification.
++    flushReaderSession();
++    const ScreenshotInfo rsInfo = getScreenshotInfo();
++    const uint32_t rsPages = s_readSessionPages;
++    const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
++    inkcards::ReadingStats rsSnap;
++    bool rsOk = false;
++    const uint32_t rsStreak = flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
++                                                static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
++    if (rsMins >= 2u && rsOk) {
++      drawSessionSnapshot(renderer, rsSnap, rsMins);
++      delay(1500);
++    }
++    if (rsPages > 0u) {
++      LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
++              rsInfo.progressPercent, (unsigned)rsStreak);
++    }
 +  }
  
    if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
      const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +602,19 @@ void ReaderActivity::onExit() {
+@@ -134,7 +626,25 @@ void ReaderActivity::onExit() {
    endOfBookOptionsReady.store(false, std::memory_order_release);
  }
  
 -void ReaderActivity::prepareForSleep() { flushReaderSession(); }
 +void ReaderActivity::prepareForSleep() {
++  if (isSystemDocPath(bookPath)) {
++    readerSession.reset();
++    s_readSessionPages = 0u;
++    s_readStartMs = 0u;
++    return;
++  }
 +  flushReaderSession();
 +  const ScreenshotInfo rsInfo = getScreenshotInfo();
 +  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
@@ -11746,7 +11918,7 @@ index 3ca7e52..c98c905 100644
  
  void ReaderActivity::flushReaderSession() {
    if (!readerSession.isEmitWorthy()) {
-@@ -313,6 +793,26 @@ void ReaderActivity::loop() {
+@@ -313,6 +823,26 @@ void ReaderActivity::loop() {
    if (!prevTriggered && !nextTriggered) return;
    if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
  
@@ -11848,6 +12020,580 @@ index 0000000..b49931d
 +
 +static constexpr bool kSleepArtPortrait[kSleepArtCount] = {
 +    true, true, true, true, true, true, true, true, true, true, false, true,
++};
+diff --git a/src/activities/settings/ClockSettingsActivity.cpp b/src/activities/settings/ClockSettingsActivity.cpp
+index 3165082..f9f89cc 100644
+--- a/src/activities/settings/ClockSettingsActivity.cpp
++++ b/src/activities/settings/ClockSettingsActivity.cpp
+@@ -11,6 +11,7 @@
+ #include "ClockSyncActivity.h"
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
++#include "SetDateTimeActivity.h"
+ #include "TimezonePickerActivity.h"
+ #include "components/UITheme.h"
+ #include "util/Timezones.h"
+@@ -23,12 +24,13 @@ enum MenuItem {
+   ITEM_DST,
+   ITEM_FORMAT,
+   ITEM_SHOW_ON_HOME,
++  ITEM_SET_DATE_TIME,
+   ITEM_SYNC,
+ };
+ 
+ const StrId menuNames[ClockSettingsActivity::ITEM_COUNT] = {
+     StrId::STR_TIMEZONE,        StrId::STR_CLOCK_DST,      StrId::STR_CLOCK_FORMAT,
+-    StrId::STR_CLOCK_IN_HEADER, StrId::STR_CLOCK_SYNC_NOW,
++    StrId::STR_CLOCK_IN_HEADER, StrId::STR_CLOCK,          StrId::STR_CLOCK_SYNC_NOW,
+ };
+ 
+ const StrId dstNames[CrossPointSettings::CLOCK_DST_MODE_COUNT] = {StrId::STR_CLOCK_DST_AUTO, StrId::STR_STATE_ON,
+@@ -41,7 +43,7 @@ ClockSettingsActivity::ClockSettingsActivity(GfxRenderer& renderer, MappedInputM
+ void ClockSettingsActivity::onEnter() {
+   UiListActivity::onEnter();
+   for (int i = 0; i < ITEM_COUNT; i++) {
+-    rowItems_[i].label = I18N.get(menuNames[i]);
++    rowItems_[i].label = (i == ITEM_SET_DATE_TIME) ? "Set Date & Time" : I18N.get(menuNames[i]);
+     rowItems_[i].actionValue = static_cast<int16_t>(i);
+   }
+ }
+@@ -69,6 +71,13 @@ void ClockSettingsActivity::activateIndex(const int index) {
+     case ITEM_SHOW_ON_HOME:
+       SETTINGS.clockShowInHeader = (SETTINGS.clockShowInHeader + 1) % 2;
+       break;
++    case ITEM_SET_DATE_TIME:
++      if (auto activity = makeUniqueNoThrow<SetDateTimeActivity>(renderer, mappedInput, /*bootPrompt=*/false)) {
++        startActivityForResult(std::move(activity), nullptr);
++      } else {
++        LOG_ERR("CLKSET", "OOM: SetDateTimeActivity");
++      }
++      return;
+     case ITEM_SYNC:
+       if (auto activity = makeUniqueNoThrow<ClockSyncActivity>(renderer, mappedInput)) {
+         startActivityForResult(std::move(activity), nullptr);
+@@ -93,6 +102,7 @@ void ClockSettingsActivity::buildScreen(UiScreen& screen) {
+   rowItems_[ITEM_DST].value = I18N.get(dstNames[dst]);
+   rowItems_[ITEM_FORMAT].value = SETTINGS.clockFormat == 1 ? tr(STR_CLOCK_FORMAT_12H) : tr(STR_CLOCK_FORMAT_24H);
+   GUI.setCheckboxRow(rowItems_[ITEM_SHOW_ON_HOME], SETTINGS.clockShowInHeader);
++  rowItems_[ITEM_SET_DATE_TIME].value = "Manual";
+   // The sync row's value is the current time itself: it confirms the sync,
+   // previews format/zone changes, and reads "Not Set" until the first sync.
+   rowItems_[ITEM_SYNC].value =
+diff --git a/src/activities/settings/ClockSettingsActivity.h b/src/activities/settings/ClockSettingsActivity.h
+index 3cb3f3c..1fca1c1 100644
+--- a/src/activities/settings/ClockSettingsActivity.h
++++ b/src/activities/settings/ClockSettingsActivity.h
+@@ -8,7 +8,7 @@ class ClockSettingsActivity final : public UiListActivity {
+  public:
+   explicit ClockSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+ 
+-  static constexpr int ITEM_COUNT = 5;
++  static constexpr int ITEM_COUNT = 6;
+ 
+   void onEnter() override;
+ 
+diff --git a/src/activities/settings/SetDateTimeActivity.cpp b/src/activities/settings/SetDateTimeActivity.cpp
+new file mode 100644
+index 0000000..5e3c2f6
+--- /dev/null
++++ b/src/activities/settings/SetDateTimeActivity.cpp
+@@ -0,0 +1,440 @@
++#include "SetDateTimeActivity.h"
++
++#include <ByteStream.h>
++#include <GfxRenderer.h>
++#include <HalClock.h>
++#include <HalDisplay.h>
++#include <HalPowerManager.h>
++#include <HalStorage.h>
++#include <HighScoreStore.h>
++#include <ReadingStats.h>
++#include <TimeUtil.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <ctime>
++#include <string>
++#include <vector>
++
++#include "CrossPointSettings.h"
++#include "MappedInputManager.h"
++#include "activities/X4cTheme.h"
++#include "fontIds.h"
++
++namespace {
++
++constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
++constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
++constexpr char kReadingStatsTmp[] = "/inkcards/state/reading_stats.rev.tmp";
++
++bool s_bootContinuityChecked = false;
++
++void dtSafeClose(HalFile& f) { f = HalFile{}; }
++
++class DtByteReader final : public inkcards::ByteReader {
++ public:
++  HalFile file;
++  size_t read(void* dst, size_t n) override {
++    if (!file) return 0u;
++    const int got = file.read(dst, n);
++    return got > 0 ? static_cast<size_t>(got) : 0u;
++  }
++  bool seek(uint32_t offset) override { return file && file.seek(offset); }
++  uint32_t size() const override { return file ? static_cast<uint32_t>(file.size()) : 0u; }
++};
++
++class DtByteWriter final : public inkcards::ByteWriter {
++ public:
++  HalFile file;
++  bool ok = true;
++  size_t write(const void* src, size_t n) override {
++    if (!file) {
++      ok = false;
++      return 0u;
++    }
++    const size_t wrote = file.write(src, n);
++    if (wrote != n) ok = false;
++    return wrote;
++  }
++};
++
++uint8_t loadUiThemeId() {
++  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
++  for (const char* path : kPaths) {
++    HalFile rf;
++    if (Storage.exists(path) && Storage.openFileForRead("CLK", path, rf) && rf) {
++      const size_t sz = rf.size();
++      if (sz == games::HighScoreData::kTotalSize) {
++        std::vector<uint8_t> buf(sz);
++        if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
++          games::HighScoreData hs;
++          if (hs.deserialize(buf.data(), buf.size())) {
++            dtSafeClose(rf);
++            return hs.themeId == 0u ? 0u : 1u;
++          }
++        }
++      }
++    }
++    dtSafeClose(rf);
++  }
++  return 1u;
++}
++
++bool loadReadingStats(inkcards::ReadingStats& out) {
++  DtByteReader pr;
++  DtByteReader bk;
++  const bool hasPr =
++      Storage.exists(kReadingStatsPath) && Storage.openFileForRead("CLK", kReadingStatsPath, pr.file) && pr.file;
++  const bool hasBk =
++      Storage.exists(kReadingStatsBak) && Storage.openFileForRead("CLK", kReadingStatsBak, bk.file) && bk.file;
++  bool ok = false;
++  if (hasPr) {
++    bool usedBk = false;
++    ok = inkcards::ReadingStats::loadWithBackup(pr, hasBk ? &bk : nullptr, out, usedBk);
++  } else if (hasBk) {
++    ok = out.load(bk);
++  }
++  dtSafeClose(pr.file);
++  dtSafeClose(bk.file);
++  return ok;
++}
++
++void civilFromEpochDay(uint32_t epochDay, int& outYear, int& outMonth, int& outDay) {
++  int64_t z = static_cast<int64_t>(epochDay) + 719468;
++  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
++  const unsigned doe = static_cast<unsigned>(z - era * 146097);
++  const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
++  int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
++  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
++  const unsigned mp = (5 * doy + 2) / 153;
++  const unsigned d = doy - (153 * mp + 2) / 5 + 1;
++  const unsigned m = mp + (mp < 10 ? 3 : -9);
++  y += (m <= 2);
++  outYear = y;
++  outMonth = static_cast<int>(m);
++  outDay = static_cast<int>(d);
++}
++
++uint32_t epochDayFromCivil(int year, int month, int day) {
++  int64_t y = year;
++  const unsigned m = static_cast<unsigned>(month);
++  const unsigned d = static_cast<unsigned>(day);
++  y -= (m <= 2u);
++  const int64_t era = (y >= 0 ? y : y - 399) / 400;
++  const unsigned yoe = static_cast<unsigned>(y - era * 400);
++  const unsigned doy = (153u * (m + (m > 2u ? -3u : 9u)) + 2u) / 5u + d - 1u;
++  const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
++  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
++  return days > 0 ? inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0) : 0u;
++}
++
++int daysInMonth(int year, int month) {
++  static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
++  if (month < 1 || month > 12) return 31;
++  if (month == 2) {
++    const bool leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
++    return leap ? 29 : 28;
++  }
++  return kDays[month - 1];
++}
++
++void persistLastKnownEpochDay(uint32_t epochDay) {
++  if (epochDay < 10000u || powerManager.getBatteryPercentage() < 10u) return;
++  Storage.mkdir("/inkcards");
++  Storage.mkdir("/inkcards/state");
++  inkcards::ReadingStats st;
++  (void)loadReadingStats(st);
++  if (epochDay <= st.lastKnownEpochDay) return;
++  st.lastKnownEpochDay = epochDay;
++
++  DtByteWriter wr;
++  if (!Storage.openFileForWrite("CLK", kReadingStatsTmp, wr.file) || !wr.file) {
++    dtSafeClose(wr.file);
++    return;
++  }
++  const bool saved = st.save(wr) && wr.ok;
++  dtSafeClose(wr.file);
++  if (!saved) {
++    Storage.remove(kReadingStatsTmp);
++    return;
++  }
++  DtByteReader vf;
++  const bool verified = Storage.openFileForRead("CLK", kReadingStatsTmp, vf.file) && vf.file &&
++                        inkcards::ReadingStats::verifyCrc(vf);
++  dtSafeClose(vf.file);
++  if (!verified) {
++    Storage.remove(kReadingStatsTmp);
++    return;
++  }
++  bool rotatedBak = false;
++  if (Storage.exists(kReadingStatsPath)) {
++    rotatedBak = Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
++  }
++  if (!Storage.replaceFile(kReadingStatsTmp, kReadingStatsPath)) {
++    if (rotatedBak) (void)Storage.replaceFile(kReadingStatsBak, kReadingStatsPath);
++    Storage.remove(kReadingStatsTmp);
++  }
++}
++
++}  // namespace
++
++SetDateTimeActivity::SetDateTimeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool bootPrompt,
++                                         HomeMenuItem bootHomeItem, bool bootCleanRefresh,
++                                         bool bootForceDefaultHome)
++    : Activity("SetDateTime", renderer, mappedInput),
++      bootPrompt_(bootPrompt),
++      bootHomeItem_(bootHomeItem),
++      bootCleanRefresh_(bootCleanRefresh),
++      bootForceDefaultHome_(bootForceDefaultHome) {}
++
++bool SetDateTimeActivity::shouldPromptOnBoot() {
++  if (s_bootContinuityChecked) return false;
++  s_bootContinuityChecked = true;
++  struct tm tmNow = {};
++  const time_t rawNow = time(nullptr);
++  if (rawNow >= 1577836800 && localtime_r(&rawNow, &tmNow) != nullptr && tmNow.tm_year >= 120) {
++    return false;
++  }
++  if (halClock.localTime(tmNow) && tmNow.tm_year >= 120) {
++    return false;
++  }
++  return true;
++}
++
++void SetDateTimeActivity::seedInitialDateTime() {
++  year_ = 2026;
++  month_ = 12;
++  day_ = 27;
++  hour_ = 12;
++  minute_ = 0;
++
++  if (!bootPrompt_) {
++    struct tm local = {};
++    if (halClock.localTime(local) && local.tm_year >= 120) {
++      year_ = std::clamp(local.tm_year + 1900, 2020, 2099);
++      month_ = std::clamp(local.tm_mon + 1, 1, 12);
++      day_ = std::clamp(local.tm_mday, 1, daysInMonth(year_, month_));
++      hour_ = std::clamp(local.tm_hour, 0, 23);
++      minute_ = std::clamp(local.tm_min, 0, 59);
++      return;
++    }
++  }
++
++  inkcards::ReadingStats st;
++  if (loadReadingStats(st)) {
++    const uint32_t seedDay = st.lastKnownEpochDay >= 10000u ? st.lastKnownEpochDay : st.lastReadDay;
++    if (seedDay >= 10000u) {
++      civilFromEpochDay(seedDay, year_, month_, day_);
++      year_ = std::clamp(year_, 2020, 2099);
++      month_ = std::clamp(month_, 1, 12);
++      clampDay();
++    }
++  }
++}
++
++void SetDateTimeActivity::clampDay() {
++  const int maxD = daysInMonth(year_, month_);
++  if (day_ > maxD) day_ = maxD;
++  if (day_ < 1) day_ = 1;
++}
++
++void SetDateTimeActivity::adjustField(int delta) {
++  switch (focus_) {
++    case FIELD_YEAR:
++      year_ += delta;
++      if (year_ < 2020) year_ = 2099;
++      if (year_ > 2099) year_ = 2020;
++      clampDay();
++      break;
++    case FIELD_MONTH:
++      month_ += delta;
++      if (month_ < 1) month_ = 12;
++      if (month_ > 12) month_ = 1;
++      clampDay();
++      break;
++    case FIELD_DAY: {
++      const int maxD = daysInMonth(year_, month_);
++      day_ += delta;
++      if (day_ < 1) day_ = maxD;
++      if (day_ > maxD) day_ = 1;
++      break;
++    }
++    case FIELD_HOUR:
++      hour_ = (hour_ + delta + 24) % 24;
++      break;
++    case FIELD_MINUTE:
++      minute_ = (minute_ + delta + 60) % 60;
++      break;
++    case FIELD_CONFIRM:
++    case FIELD_SKIP:
++      focus_ = (focus_ == FIELD_CONFIRM) ? FIELD_SKIP : FIELD_CONFIRM;
++      break;
++    default:
++      break;
++  }
++}
++
++void SetDateTimeActivity::applyAndExit() {
++  (void)halClock.setLocalDateTime(year_, month_, day_, hour_, minute_);
++  const uint32_t chosenDay = epochDayFromCivil(year_, month_, day_);
++  persistLastKnownEpochDay(chosenDay);
++  if (powerManager.getBatteryPercentage() >= 10u) {
++    SETTINGS.clockHasBeenSynced = 1;
++    SETTINGS.saveToFile();
++  }
++  if (bootPrompt_) {
++    app.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
++  } else {
++    finish();
++  }
++}
++
++void SetDateTimeActivity::skipAndExit() {
++  if (bootPrompt_) {
++    app.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
++  } else {
++    finish();
++  }
++}
++
++void SetDateTimeActivity::onEnter() {
++  Activity::onEnter();
++  uiThemeId_ = loadUiThemeId();
++  focus_ = FIELD_YEAR;
++  seedInitialDateTime();
++  requestUpdate();
++}
++
++void SetDateTimeActivity::loop() {
++  if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
++      mappedInput.wasPressed(MappedInputManager::Button::Right)) {
++    adjustField(1);
++    requestUpdate();
++    return;
++  }
++  if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
++      mappedInput.wasPressed(MappedInputManager::Button::Left)) {
++    adjustField(-1);
++    requestUpdate();
++    return;
++  }
++  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
++    if (focus_ < FIELD_CONFIRM) {
++      ++focus_;
++      requestUpdate();
++    } else if (focus_ == FIELD_CONFIRM) {
++      applyAndExit();
++    } else {
++      skipAndExit();
++    }
++    return;
++  }
++  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
++    if (focus_ > FIELD_YEAR) {
++      --focus_;
++      requestUpdate();
++    } else {
++      skipAndExit();
++    }
++  }
++}
++
++void SetDateTimeActivity::render(RenderLock&&) {
++  const x4c::Palette p = x4c::makePalette(uiThemeId_);
++  const int w = renderer.getScreenWidth();
++  const int h = renderer.getScreenHeight();
++  const int pad = x4c::kEdgeMargin;
++  const int innerW = w - pad * 2;
++
++  renderer.clearScreen(p.bgByte);
++  x4c::drawStatusBar(renderer, w, "CLOCK", bootPrompt_ ? "// CONTINUITY" : "// MANUAL", nullptr, nullptr, true,
++                     powerManager.getBatteryPercentage(), p, UI_10_FONT_ID, SMALL_FONT_ID);
++
++  int y = x4c::kHeaderH + 28;
++  renderer.drawText(UI_12_FONT_ID, pad, y, "SET DATE & TIME", p.ink, EpdFontFamily::BOLD);
++  y += renderer.getLineHeight(UI_12_FONT_ID) + 8;
++  const char* sub = bootPrompt_ ? "RTC reset detected - confirm to keep streaks accurate"
++                                : "Adjust system clock and offline study day anchor";
++  renderer.drawText(SMALL_FONT_ID, pad, y, sub, p.ink, EpdFontFamily::REGULAR);
++  y += renderer.getLineHeight(SMALL_FONT_ID) + 22;
++
++  char yearBuf[8], monBuf[8], dayBuf[8], hrBuf[8], minBuf[8];
++  std::snprintf(yearBuf, sizeof(yearBuf), "%04d", year_);
++  std::snprintf(monBuf, sizeof(monBuf), "%02d", month_);
++  std::snprintf(dayBuf, sizeof(dayBuf), "%02d", day_);
++  std::snprintf(hrBuf, sizeof(hrBuf), "%02d", hour_);
++  std::snprintf(minBuf, sizeof(minBuf), "%02d", minute_);
++
++  struct FieldBox {
++    const char* label;
++    const char* val;
++    int fieldIdx;
++  };
++  const FieldBox dateBoxes[3] = {
++      {"YEAR", yearBuf, FIELD_YEAR},
++      {"MONTH", monBuf, FIELD_MONTH},
++      {"DAY", dayBuf, FIELD_DAY},
++  };
++
++  // Date row (3 columns)
++  const int gap = 12;
++  const int colW = (innerW - gap * 2) / 3;
++  const int boxH = 88;
++  for (int i = 0; i < 3; ++i) {
++    const int bx = pad + i * (colW + gap);
++    const bool sel = (focus_ == dateBoxes[i].fieldIdx);
++    x4c::drawCardFrame(renderer, bx, y, colW, boxH, p, sel);
++    if (sel) {
++      x4c::drawPillTag(renderer, SMALL_FONT_ID, bx + 10, y + 10, dateBoxes[i].label, p.ink, p.bg, 6, 2);
++    } else {
++      renderer.drawText(SMALL_FONT_ID, bx + 12, y + 12, dateBoxes[i].label, p.ink, EpdFontFamily::REGULAR);
++    }
++    const int vw = renderer.getTextWidth(UI_12_FONT_ID, dateBoxes[i].val, EpdFontFamily::BOLD);
++    renderer.drawText(UI_12_FONT_ID, bx + (colW - vw) / 2, y + 42, dateBoxes[i].val, p.ink, EpdFontFamily::BOLD);
++  }
++  y += boxH + 20;
++
++  // Time row (2 columns)
++  const FieldBox timeBoxes[2] = {
++      {"HOUR", hrBuf, FIELD_HOUR},
++      {"MINUTE", minBuf, FIELD_MINUTE},
++  };
++  const int tColW = (innerW - gap) / 2;
++  for (int i = 0; i < 2; ++i) {
++    const int bx = pad + i * (tColW + gap);
++    const bool sel = (focus_ == timeBoxes[i].fieldIdx);
++    x4c::drawCardFrame(renderer, bx, y, tColW, boxH, p, sel);
++    if (sel) {
++      x4c::drawPillTag(renderer, SMALL_FONT_ID, bx + 10, y + 10, timeBoxes[i].label, p.ink, p.bg, 6, 2);
++    } else {
++      renderer.drawText(SMALL_FONT_ID, bx + 12, y + 12, timeBoxes[i].label, p.ink, EpdFontFamily::REGULAR);
++    }
++    const int vw = renderer.getTextWidth(UI_12_FONT_ID, timeBoxes[i].val, EpdFontFamily::BOLD);
++    renderer.drawText(UI_12_FONT_ID, bx + (tColW - vw) / 2, y + 42, timeBoxes[i].val, p.ink, EpdFontFamily::BOLD);
++  }
++  y += boxH + 34;
++
++  // Action pills: CONFIRM & SKIP
++  const int actW = (innerW - gap) / 2;
++  const int actH = 54;
++  const char* actLabels[2] = {"CONFIRM", bootPrompt_ ? "SKIP" : "CANCEL"};
++  for (int i = 0; i < 2; ++i) {
++    const int ax = pad + i * (actW + gap);
++    const bool sel = (focus_ == (FIELD_CONFIRM + i));
++    if (sel) {
++      renderer.fillRect(ax, y, actW, actH, p.ink);
++    } else {
++      renderer.fillRect(ax, y, actW, actH, p.bg);
++      renderer.drawRect(ax, y, actW, actH, 1, p.ink);
++    }
++    const int lw = renderer.getTextWidth(UI_10_FONT_ID, actLabels[i], EpdFontFamily::BOLD);
++    const int lh = renderer.getLineHeight(UI_10_FONT_ID);
++    renderer.drawText(UI_10_FONT_ID, ax + (actW - lw) / 2, y + (actH - lh) / 2, actLabels[i], sel ? p.bg : p.ink,
++                      EpdFontFamily::BOLD);
++  }
++
++  const char* const hints[4] = {focus_ > FIELD_YEAR ? "Prev" : "Skip", focus_ < FIELD_CONFIRM ? "Next" : "Select",
++                                "Dec", "Inc"};
++  x4c::drawFooterBar(renderer, w, h, 46, hints, p, SMALL_FONT_ID);
++  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++}
+diff --git a/src/activities/settings/SetDateTimeActivity.h b/src/activities/settings/SetDateTimeActivity.h
+new file mode 100644
+index 0000000..38aad56
+--- /dev/null
++++ b/src/activities/settings/SetDateTimeActivity.h
+@@ -0,0 +1,51 @@
++#pragma once
++
++#include <cstdint>
++
++#include "activities/Activity.h"
++
++// Post-reboot RTC continuity & manual clock setter (Swiss-brutalist 1-bit UI).
++class SetDateTimeActivity final : public Activity {
++ public:
++  SetDateTimeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool bootPrompt = false,
++                      HomeMenuItem bootHomeItem = HomeMenuItem::NONE, bool bootCleanRefresh = false,
++                      bool bootForceDefaultHome = false);
++
++  void onEnter() override;
++  void loop() override;
++  void render(RenderLock&& lock) override;
++
++  // Returns true once per power-on/hard-reboot when RTC continuity is lost.
++  static bool shouldPromptOnBoot();
++
++ private:
++  enum FocusField {
++    FIELD_YEAR = 0,
++    FIELD_MONTH,
++    FIELD_DAY,
++    FIELD_HOUR,
++    FIELD_MINUTE,
++    FIELD_CONFIRM,
++    FIELD_SKIP,
++    FIELD_COUNT
++  };
++
++  bool bootPrompt_ = false;
++  HomeMenuItem bootHomeItem_ = HomeMenuItem::NONE;
++  bool bootCleanRefresh_ = false;
++  bool bootForceDefaultHome_ = false;
++
++  uint8_t uiThemeId_ = 1u;
++  int focus_ = FIELD_YEAR;
++  int year_ = 2026;
++  int month_ = 12;
++  int day_ = 27;
++  int hour_ = 12;
++  int minute_ = 0;
++
++  void seedInitialDateTime();
++  void adjustField(int delta);
++  void clampDay();
++  void applyAndExit();
++  void skipAndExit();
 +};
 diff --git a/src/components/CatalogScreens.cpp b/src/components/CatalogScreens.cpp
 index 3cf27bd..2b0be70 100644

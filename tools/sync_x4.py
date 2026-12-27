@@ -23,6 +23,7 @@ import json
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import urllib.error
@@ -967,7 +968,7 @@ def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
         if exp != got:
             print(f"  MANIFEST MISMATCH [{k}]: expected={exp} actual={got}")
             errs += 1
-    for req_key in ("sdScreensaversDark", "sdHomeLeaf", "sleepSlots", "rollbackFirmware", "refsheets"):
+    for req_key in ("sdScreensaversDark", "sdHomeLeaf", "sleepSlots", "rollbackFirmware", "refsheets", "docs"):
         if req_key not in m:
             print(f"  MANIFEST MISMATCH [missingKey]: {req_key}")
             errs += 1
@@ -1042,6 +1043,15 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
                 print(f"  MISMATCH REFSHEET {lp.name}")
                 errors += 1
         print(f"SD REFSHEETS: {ref_ok}/{len(ref_files)} verified")
+    lp_doc = assets_root / "inkcards" / "docs" / "user_manual.epub"
+    if lp_doc.is_file():
+        sp_doc = sd_root / "inkcards" / "docs" / "user_manual.epub"
+        if sp_doc.is_file() and sp_doc.stat().st_size == lp_doc.stat().st_size and \
+                hashlib.sha256(sp_doc.read_bytes()).hexdigest() == hashlib.sha256(lp_doc.read_bytes()).hexdigest():
+            print(f"SD USER MANUAL: OK ({sp_doc.stat().st_size} B)")
+        else:
+            print("  MISMATCH USER MANUAL inkcards/docs/user_manual.epub")
+            errors += 1
     f_manifest = assets_root / "fonts" / "manifest.json"
     if f_manifest.is_file():
         meta = json.loads(f_manifest.read_text(encoding="utf-8"))
@@ -1076,7 +1086,8 @@ def main() -> int:
     parser.add_argument("--pull-highlights", action="store_true", help="Merge /sync/highlights.md -> sync/highlights.md (non-destructive)")
     parser.add_argument("--all", action="store_true", help="Run --pull-inbox, --pull-highlights, and --pull-state together")
     parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets against dist/sd_assets/ via SHA-256")
-    parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify (default: D:/)")
+    parser.add_argument("--sync", action="store_true", help="Sync built-in SD assets (e.g. user_manual.epub) to --sd-root")
+    parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify/--sync (default: D:/)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test for dedupe, 32 KB guard, rollback & schemas")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
@@ -1086,6 +1097,19 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test()
+
+    if args.sync:
+        if not args.sd_root.exists():
+            print(f"SD SYNC: {args.sd_root} is not mounted.", file=sys.stderr)
+            return 1
+        src_doc = Path("dist/sd_assets/inkcards/docs/user_manual.epub")
+        if src_doc.is_file():
+            dst_doc = args.sd_root / "inkcards" / "docs" / "user_manual.epub"
+            dst_doc.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_doc, dst_doc)
+            print(f"Synced {src_doc} -> {dst_doc} ({dst_doc.stat().st_size} B)")
+        if not (args.verify or args.ip or args.summarize_local or args.snapshot):
+            return 0
 
     if args.verify:
         rc = verify_sd_drive(args.sd_root, Path("dist/sd_assets"))

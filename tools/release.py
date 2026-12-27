@@ -146,6 +146,8 @@ def main() -> int:
     )
     previews = {p.name: file_receipt(p) for p in preview_paths}
     decks = {p.name: file_receipt(p) for p in sorted(Path("decks").glob("*.deck"))}
+    manual_epub = Path("dist/sd_assets/inkcards/docs/user_manual.epub")
+    docs = {"inkcards/docs/user_manual.epub": file_receipt(manual_epub)} if manual_epub.is_file() else {}
 
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     manifest = {
@@ -158,6 +160,7 @@ def main() -> int:
         "sdScreensaversDark": dark_bins,
         "sdHomeLeaf": home_leaf,
         "refsheets": ref_bins,
+        "docs": docs,
         "fontsManifest": existing.get("fontsManifest", "dist/sd_assets/fonts/manifest.json"),
         "previews": previews,
         "decks": decks,
