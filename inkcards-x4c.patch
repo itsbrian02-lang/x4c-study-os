@@ -1100,7 +1100,7 @@ index 0000000..b6c58ad
 +
 +}  // namespace games
 diff --git a/lib/hal/HalClock.cpp b/lib/hal/HalClock.cpp
-index 6903b27..28618a3 100644
+index 6903b27..9681135 100644
 --- a/lib/hal/HalClock.cpp
 +++ b/lib/hal/HalClock.cpp
 @@ -3,6 +3,7 @@
@@ -1111,7 +1111,26 @@ index 6903b27..28618a3 100644
  #include <time.h>
  
  HalClock halClock;  // Singleton instance
-@@ -139,3 +140,40 @@ bool HalClock::syncFromNTP() {
+@@ -67,9 +68,15 @@ bool HalClock::utcNow(time_t& out) const {
+ 
+ bool HalClock::localTime(struct tm& out) const {
+   time_t utc;
+-  if (!cachedUtc(utc)) return false;
+-  localtime_r(&utc, &out);
+-  return true;
++  if (cachedUtc(utc)) {
++    localtime_r(&utc, &out);
++    return true;
++  }
++  const time_t sysNow = time(nullptr);
++  if (sysNow >= 1577836800 && localtime_r(&sysNow, &out) != nullptr && out.tm_year >= 120) {
++    return true;
++  }
++  return false;
+ }
+ 
+ bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
+@@ -139,3 +146,40 @@ bool HalClock::syncFromNTP() {
    setTimezone(savedTz);
    return false;
  }
@@ -3698,10 +3717,10 @@ index 09dcd9d..a7ff318 100644
  };
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
-index 0000000..239c092
+index 0000000..6e07c37
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,826 @@
+@@ -0,0 +1,884 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -3709,6 +3728,8 @@ index 0000000..239c092
 +#include <algorithm>
 +#include <cmath>
 +#include <cstdint>
++#include <cstdio>
++#include <ctime>
 +#include <string>
 +
 +namespace x4c {
@@ -3935,6 +3956,24 @@ index 0000000..239c092
 +  }
 +}
 +
++// Lightweight wall-clock helper for X4C status bars (reads system time() set by NTP or manual Set Date & Time).
++inline bool formatHeaderClock(char* buf, size_t bufSize, bool use12Hour = false) {
++  if (!buf || bufSize < (use12Hour ? 9u : 6u)) return false;
++  const time_t raw = time(nullptr);
++  if (raw < 1577836800) return false;
++  struct tm local = {};
++  if (localtime_r(&raw, &local) == nullptr || local.tm_year < 120) return false;
++  if (use12Hour) {
++    const bool pm = local.tm_hour >= 12;
++    int h12 = local.tm_hour % 12;
++    if (h12 == 0) h12 = 12;
++    std::snprintf(buf, bufSize, "%d:%02d %s", h12, local.tm_min, pm ? "PM" : "AM");
++  } else {
++    std::snprintf(buf, bufSize, "%02d:%02d", local.tm_hour, local.tm_min);
++  }
++  return true;
++}
++
 +// Top instrument status bar (44px high) with crisp 1px edge-to-edge rule.
 +inline void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const char* leftMuted,
 +                          const char* centerBadge, const char* rightText, bool showBattery, uint16_t battPct,
@@ -3947,13 +3986,16 @@ index 0000000..239c092
 +  }
 +  if (leftMuted && leftMuted[0] != '\0') {
 +    r.drawText(fontSmall, lx, midY + 2, leftMuted, p.ink, EpdFontFamily::REGULAR);
++    lx += r.getTextWidth(fontSmall, leftMuted, EpdFontFamily::REGULAR);
 +  }
++  int minClockX = lx + 12;
 +  if (centerBadge && centerBadge[0] != '\0') {
 +    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
 +    const int pillH = r.getLineHeight(fontSmall) + 4;
 +    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
 +    const int bx = (width - (tw + 14)) / 2;
 +    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 7, 2);
++    minClockX = std::max(minClockX, bx + tw + 14 + 10);
 +  }
 +  int rx = width - kEdgeMargin;
 +  if (rightText && rightText[0] != '\0') {
@@ -3965,6 +4007,23 @@ index 0000000..239c092
 +  if (showBattery) {
 +    rx -= 36;
 +    drawBatteryGlyph(r, rx, midY + 5, battPct, p.ink);
++    rx -= 8;
++  }
++  char clkBuf[10];
++  if (formatHeaderClock(clkBuf, sizeof(clkBuf), false)) {
++    const int cw = r.getTextWidth(fontSmall, clkBuf, EpdFontFamily::REGULAR);
++    const bool hasRight = (rightText && rightText[0] != '\0') || showBattery;
++    const int reserve = cw + (hasRight ? 9 : 0);
++    if (rx - reserve >= minClockX) {
++      if (hasRight) {
++        const int sepX = rx + 2;
++        const int sepY = midY + std::max(2, (r.getLineHeight(fontSmall) - 10) / 2) + 2;
++        r.fillRect(sepX, sepY, 1, 10, p.ink);
++        rx -= 8;
++      }
++      rx -= cw;
++      r.drawText(fontSmall, rx, midY + 2, clkBuf, p.ink, EpdFontFamily::REGULAR);
++    }
 +  }
 +  r.fillRect(0, kHeaderH - 1, width, 1, p.ink);
 +}
@@ -4470,10 +4529,13 @@ index 0000000..239c092
 +  if (leftMuted && leftMuted[0] != '\0') {
 +    r.drawText(fontSmall, lx, smallY, leftMuted, p.ink, EpdFontFamily::REGULAR);
 +  }
++  int minClockX = lx + 12;
 +  // Plain bold centered streak readout (no enclosing rectangle/pill).
 +  if (centerText && centerText[0] != '\0') {
 +    const int tw = r.getTextWidth(fontBold, centerText, EpdFontFamily::BOLD);
-+    r.drawText(fontBold, (width - tw) / 2, boldY, centerText, p.ink, EpdFontFamily::BOLD);
++    const int cx = (width - tw) / 2;
++    r.drawText(fontBold, cx, boldY, centerText, p.ink, EpdFontFamily::BOLD);
++    minClockX = std::max(minClockX, cx + tw + 10);
 +  }
 +  int rx = width - sidePad;
 +  if (rightText && rightText[0] != '\0') {
@@ -4485,6 +4547,21 @@ index 0000000..239c092
 +  if (showBattery) {
 +    rx -= 36;
 +    drawBatteryGlyph(r, rx, std::max(2, (barBottom - 13) / 2) + 2, battPct, p.ink);
++    rx -= 8;
++  }
++  char clkBuf[10];
++  if (formatHeaderClock(clkBuf, sizeof(clkBuf), false)) {
++    const int cw = r.getTextWidth(fontSmall, clkBuf, EpdFontFamily::REGULAR);
++    const bool hasRight = (rightText && rightText[0] != '\0') || showBattery;
++    if (rx - (cw + (hasRight ? 9 : 0)) >= minClockX) {
++      if (hasRight) {
++        const int sepY = std::max(2, (barBottom - 10) / 2);
++        r.fillRect(rx, sepY, 1, 10, p.ink);
++        rx -= 8;
++      }
++      rx -= cw;
++      r.drawText(fontSmall, rx, smallY, clkBuf, p.ink, EpdFontFamily::REGULAR);
++    }
 +  }
 +  r.fillRect(0, barBottom, width, 2, p.ink);
 +}
@@ -4529,7 +4606,7 @@ index 0000000..239c092
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..c2ab14d 100644
+index 9e59ed5..ce7faa6 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4657,7 +4734,7 @@ index 9e59ed5..c2ab14d 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.6 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.7 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -12044,7 +12121,7 @@ index 0000000..b49931d
 +    true, true, true, true, true, true, true, true, true, true, false, true,
 +};
 diff --git a/src/activities/settings/ClockSettingsActivity.cpp b/src/activities/settings/ClockSettingsActivity.cpp
-index 3165082..f9f89cc 100644
+index 3165082..760d6f4 100644
 --- a/src/activities/settings/ClockSettingsActivity.cpp
 +++ b/src/activities/settings/ClockSettingsActivity.cpp
 @@ -11,6 +11,7 @@
@@ -12093,14 +12170,21 @@ index 3165082..f9f89cc 100644
      case ITEM_SYNC:
        if (auto activity = makeUniqueNoThrow<ClockSyncActivity>(renderer, mappedInput)) {
          startActivityForResult(std::move(activity), nullptr);
-@@ -93,6 +102,7 @@ void ClockSettingsActivity::buildScreen(UiScreen& screen) {
+@@ -93,10 +102,13 @@ void ClockSettingsActivity::buildScreen(UiScreen& screen) {
    rowItems_[ITEM_DST].value = I18N.get(dstNames[dst]);
    rowItems_[ITEM_FORMAT].value = SETTINGS.clockFormat == 1 ? tr(STR_CLOCK_FORMAT_12H) : tr(STR_CLOCK_FORMAT_24H);
    GUI.setCheckboxRow(rowItems_[ITEM_SHOW_ON_HOME], SETTINGS.clockShowInHeader);
-+  rowItems_[ITEM_SET_DATE_TIME].value = "Manual";
++  rowItems_[ITEM_SET_DATE_TIME].value =
++      halClock.formatTime(syncTime_, sizeof(syncTime_), SETTINGS.clockFormat == 1) ? syncTime_ : "Manual";
    // The sync row's value is the current time itself: it confirms the sync,
    // previews format/zone changes, and reads "Not Set" until the first sync.
    rowItems_[ITEM_SYNC].value =
+-      SETTINGS.clockHasBeenSynced && halClock.formatTime(syncTime_, sizeof(syncTime_), SETTINGS.clockFormat == 1)
++      (SETTINGS.clockHasBeenSynced || halClock.formatTime(syncTime_, sizeof(syncTime_), SETTINGS.clockFormat == 1)) &&
++              halClock.formatTime(syncTime_, sizeof(syncTime_), SETTINGS.clockFormat == 1)
+           ? syncTime_
+           : tr(STR_NOT_SET);
+ 
 diff --git a/src/activities/settings/ClockSettingsActivity.h b/src/activities/settings/ClockSettingsActivity.h
 index 3cb3f3c..1fca1c1 100644
 --- a/src/activities/settings/ClockSettingsActivity.h
@@ -12631,7 +12715,7 @@ index 3cf27bd..2b0be70 100644
  }
  
 diff --git a/src/components/themes/BaseTheme.cpp b/src/components/themes/BaseTheme.cpp
-index af8e58c..a759cb0 100644
+index af8e58c..b41ae5c 100644
 --- a/src/components/themes/BaseTheme.cpp
 +++ b/src/components/themes/BaseTheme.cpp
 @@ -1,5 +1,7 @@
@@ -12763,6 +12847,15 @@ index af8e58c..a759cb0 100644
    status.batteryLeft = false;
    status.edgeInset = static_cast<int16_t>(headerStatusInset());
  
+@@ -397,7 +363,7 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
+ 
+   // The user's setting alone controls the clock; themes cannot hide or center it.
+   static char clockText[10];
+-  if (SETTINGS.clockShowInHeader && halClock.isAvailable() &&
++  if (SETTINGS.clockShowInHeader &&
+       halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
+     status.clockText = clockText;
+   }
 @@ -506,6 +472,28 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
      props.styles.normal.borderWidth = tokens.headerUnderline;
    }
