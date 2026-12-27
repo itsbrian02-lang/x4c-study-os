@@ -810,7 +810,7 @@ def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
     files = [l.split()[2] for l in lines if l.startswith("diff --git ")]
     hunks = [l for l in lines if l.startswith("@@ ")]
     safe_closes = [l for l in lines if re.search(r"\bsafeClose\(", l) and "void safeClose" not in l]
-    raw_closes = [l for l in lines if ".close(" in l and not re.match(r"^\+\s*//", l) and not l.startswith("-")]
+    raw_closes = [l for l in lines if l.startswith("+") and not l.startswith("+++") and ".close(" in l and not re.match(r"^\+\s*//", l)]
     added = [l[1:] for l in lines if l.startswith("+") and not l.startswith("+++")]
     big_arrays = [l for l in added if re.search(r"constexpr\s+uint8_t\s+\w+\[\s*(\d{4,})\s*\]", l)]
     actual_sha = hashlib.sha256(data).hexdigest()

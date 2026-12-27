@@ -2934,31 +2934,6 @@ index a395d1a..445e3aa
      return HomeMenuItem::NONE;
    }
    void onRecentBookSelected(const std::string& path);
-diff --git a/src/activities/library/LibraryListActivity.cpp b/src/activities/library/LibraryListActivity.cpp
-index 03a1e90..855198c
---- a/src/activities/library/LibraryListActivity.cpp
-+++ b/src/activities/library/LibraryListActivity.cpp
-@@ -17,6 +17,7 @@
- #include "CrossPointSettings.h"
- #include "MappedInputManager.h"
- #include "RecentBooksStore.h"
-+#include "activities/games/GamesActivity.h"
- #include "activities/util/ConfirmationActivity.h"
- #include "activities/util/KeyboardEntryActivity.h"
- #include "components/CatalogScreens.h"
-@@ -772,6 +773,12 @@ bool LibraryListActivity::handleCustomInput() {
- 
- bool LibraryListActivity::handleButtons() {
-   const int count = listCount();
-+  // Long-press Up opens X4C ReadShelf (PROGRESS % / TIME READ sort) without modifying UiTabListActivity internals.
-+  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
-+    GamesActivity::openReadShelfNext();
-+    activityManager.goToGames();
-+    return true;
-+  }
- 
-   // Every hold action fires at the threshold, mid-hold, including the ones
-   // that open a dialog (remove-recent, delete). The release that follows is
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
 index 3ca7e52..6da0a2c
 --- a/src/activities/reader/ReaderActivity.cpp
@@ -9145,3 +9120,762 @@ index 2d8d7d5..228ec7e 100644
    firstRenderDone = true;
    if (!recentsLoaded && !recentsLoading) {
      recentsLoading = true;
+diff --git a/src/activities/library/LibraryListActivity.cpp b/src/activities/library/LibraryListActivity.cpp
+index 03a1e90..fbb2687 100644
+--- a/src/activities/library/LibraryListActivity.cpp
++++ b/src/activities/library/LibraryListActivity.cpp
+@@ -14,9 +14,15 @@
+ #include <algorithm>
+ #include <cstdio>
+ 
++#include <Epub.h>
++#include <FsHelpers.h>
++#include <cctype>
++#include <cstring>
++
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
+ #include "RecentBooksStore.h"
++#include "activities/games/GamesActivity.h"
+ #include "activities/util/ConfirmationActivity.h"
+ #include "activities/util/KeyboardEntryActivity.h"
+ #include "components/CatalogScreens.h"
+@@ -43,7 +49,65 @@ constexpr unsigned long LONG_PRESS_MS = 1000;
+ constexpr int RECENT_TAB = 0;
+ constexpr int TITLE_TAB = 1;
+ constexpr int AUTHOR_TAB = 2;
+-constexpr int TAB_SLOTS = AUTHOR_TAB + 1;
++constexpr int GENRE_TAB = 3;
++constexpr int TAB_SLOTS = GENRE_TAB + 1;
++
++constexpr char GENRE_CACHE_PATH[] = "/.crosspoint/library_genres.bin";
++constexpr char GENRE_CACHE_TMP[] = "/.crosspoint/library_genres.tmp";
++constexpr char SORT_CFG_PATH[] = "/.crosspoint/library_sort.cfg";
++constexpr char SORT_CFG_TMP[] = "/.crosspoint/library_sort.tmp";
++constexpr char GENRE_MAGIC[4] = {'G', 'R', 'N', '1'};
++constexpr uint16_t GENRE_VERSION = 1;
++constexpr char UNCATEGORIZED_GENRE[] = "Uncategorized";
++
++inline void safeClose(HalFile& f) {
++  if (f) f = HalFile{};
++}
++
++uint32_t genreCrc32(const uint8_t* data, size_t len) {
++  uint32_t crc = 0xFFFFFFFFu;
++  for (size_t i = 0; i < len; ++i) {
++    crc ^= data[i];
++    for (int b = 0; b < 8; ++b) {
++      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
++    }
++  }
++  return ~crc;
++}
++
++std::string normalizeGenre(const std::string& raw) {
++  size_t s = 0;
++  while (s < raw.size() && std::isspace(static_cast<unsigned char>(raw[s]))) ++s;
++  size_t e = raw.size();
++  while (e > s && std::isspace(static_cast<unsigned char>(raw[e - 1]))) --e;
++  if (s >= e) return UNCATEGORIZED_GENRE;
++  std::string out;
++  out.reserve(23);
++  bool prevSpace = false;
++  for (size_t i = s; i < e && out.size() < 23; ++i) {
++    const char c = raw[i];
++    if (c == ',' || c == ';' || c == '/' || c == '|') break;
++    if (std::isspace(static_cast<unsigned char>(c))) {
++      if (!prevSpace && !out.empty()) out.push_back(' ');
++      prevSpace = true;
++    } else {
++      out.push_back(c);
++      prevSpace = false;
++    }
++  }
++  while (!out.empty() && out.back() == ' ') out.pop_back();
++  return out.empty() ? std::string(UNCATEGORIZED_GENRE) : out;
++}
++
++std::string lowerGenre(const std::string& s) {
++  std::string out = s;
++  for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
++  return out;
++}
++
++constexpr bool isDescendingTab(const int tab, const uint8_t descendingTabs) {
++  return (descendingTabs & (1u << tab)) != 0;
++}
+ 
+ constexpr bool isDescending(const library::SortOrder order) {
+   return order == library::SortOrder::RecentDesc || order == library::SortOrder::TitleDesc ||
+@@ -62,12 +126,14 @@ constexpr library::SortOrder orderForTab(const int tab, const uint8_t descending
+   const bool descending = (descendingTabs & (1u << tab)) != 0;
+   if (tab == TITLE_TAB) return descending ? library::SortOrder::TitleDesc : library::SortOrder::TitleAsc;
+   if (tab == AUTHOR_TAB) return descending ? library::SortOrder::AuthorDesc : library::SortOrder::AuthorAsc;
++  if (tab == GENRE_TAB) return library::SortOrder::TitleAsc;
+   return descending ? library::SortOrder::RecentDesc : library::SortOrder::RecentAsc;
+ }
+ 
+ const char* tabLabelFor(const int tab) {
+   if (tab == TITLE_TAB) return tr(STR_LIBRARY_TAB_TITLE);
+   if (tab == AUTHOR_TAB) return tr(STR_LIBRARY_TAB_AUTHOR);
++  if (tab == GENRE_TAB) return "Genre";
+   return tr(STR_LIBRARY_TAB_RECENT);
+ }
+ 
+@@ -99,18 +165,58 @@ void LibraryListActivity::onEnter() {
+   // Rebuild when the index is missing, invalid, or was built with the other
+   // metadata mode. Otherwise entering the screen stays instant.
+   const bool readMetadata = SETTINGS.libraryUseMetadata != 0;
+-  const bool rebuildNeeded = library::isLibraryIndexDirty() || !index.open(library::libraryIndexPath()) ||
+-                             index.header().metadataEnabled != readMetadata;
++  bool rebuildNeeded = library::isLibraryIndexDirty();
++  bool metaMismatch = false;
++  if (!rebuildNeeded) {
++    library::LibraryIndexFile probe;
++    if (!probe.open(library::libraryIndexPath())) {
++      rebuildNeeded = true;
++    } else if (probe.header().metadataEnabled != readMetadata) {
++      rebuildNeeded = true;
++      metaMismatch = true;
++    }
++    (void)metaMismatch;
++  }
+   if (rebuildNeeded) {
+-    index.close();
+     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+     rebuildIndex();
+-    if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
++    rebuildGenreCache();
++  } else {
++    bool needsGenreBuild = !loadGenreCache();
++    if (!needsGenreBuild) {
++      library::LibraryIndexFile probe;
++      if (probe.open(library::libraryIndexPath()) && !probe.ranksDegraded()) {
++        const uint16_t n = probe.bookCount();
++        for (uint16_t i = 0; i < n; ++i) {
++          library::ClixRecord r{};
++          uint64_t ph = 0;
++          if (!probe.readRecord(i, r) || !probe.readPathHash(r, ph)) continue;
++          bool found = false;
++          for (const auto& g : genreCache) {
++            if (g.pathHash == ph) {
++              found = true;
++              break;
++            }
++          }
++          if (!found) {
++            needsGenreBuild = true;
++            break;
++          }
++        }
++      }
++    }
++    if (needsGenreBuild) rebuildGenreCache();
+   }
++  if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+   degraded = index.isOpen() && index.ranksDegraded();
+   if (index.isOpen() && index.dedupDegraded()) {
+     LOG_ERR("LIB", "index was built without duplicate detection");
+   }
++  loadSortPreference();
++  if (!degraded && activeTabIndex >= 0 && activeTabIndex < TAB_SLOTS) {
++    sortOrder = orderForTab(activeTabIndex, descendingTabs);
++  }
++  if (index.isOpen() && !degraded) rebuildGenreOrder();
+   resolvePinned();
+ 
+   // Entered while Confirm was still held (typical when launched from the home
+@@ -156,7 +262,7 @@ int LibraryListActivity::selectedEntry() const {
+ // oldest-first, which pinned fresh reads would contradict.
+ int LibraryListActivity::pinnedCount() const {
+   if (openedOnly()) return pinnedTotal;
+-  if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
++  if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescendingTab(RECENT_TAB, descendingTabs)) return 0;
+   return pinnedTotal;
+ }
+ 
+@@ -227,7 +333,10 @@ void LibraryListActivity::openSelectedBook() {
+     path = book->path;
+   } else {
+     if (!index.isOpen()) return;
+-    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(selectedEntry())));
++    const uint16_t row = static_cast<uint16_t>(rowFor(selectedEntry()));
++    const uint16_t ordinal = isGenreTab() && row < genreOrder.size()
++                                 ? genreOrder[row]
++                                 : index.ordinalForRow(sortOrder, row);
+     if (ordinal == 0xFFFF) return;
+ 
+     library::ClixRecord record{};
+@@ -354,6 +463,7 @@ void LibraryListActivity::promptRebuildIndex() {
+   GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
+   index.close();
+   rebuildIndex();
++  rebuildGenreCache();
+   if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot open library index");
+   resetAfterRebuild();
+   requestUpdate(true);
+@@ -361,6 +471,7 @@ void LibraryListActivity::promptRebuildIndex() {
+ 
+ void LibraryListActivity::resetAfterRebuild() {
+   // Sort positions, group starts, and pinned rows all point into the old order.
++  rebuildGenreOrder();
+   applyFilter();
+   resolvePinned();
+   auto& nav = activeNav();
+@@ -404,7 +515,10 @@ void LibraryListActivity::promptRemoveRecentBook(const std::string& path, const
+ 
+ void LibraryListActivity::promptDeleteBook(const int entry) {
+   if (!index.isOpen() || entry < 0 || entry >= bookRowCount()) return;
+-  const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
++  const uint16_t row = static_cast<uint16_t>(rowFor(entry));
++  const uint16_t ordinal = isGenreTab() && row < genreOrder.size()
++                               ? genreOrder[row]
++                               : index.ordinalForRow(sortOrder, row);
+   if (ordinal == 0xFFFF) return;
+ 
+   std::string path;
+@@ -502,11 +616,13 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive)
+ #endif
+   if (index < 0 || index >= TAB_SLOTS) return;
+   if (toggleIfActive && index == activeTab()) descendingTabs ^= static_cast<uint8_t>(1u << index);
++  activeTabIndex = index;
+   sortOrder = orderForTab(index, descendingTabs);
++  if (index == GENRE_TAB) rebuildGenreOrder();
++  saveSortPreference();
+   // The filter and the overlap rows hold positions in the old order, so they
+   // must be rebuilt.
+   applyFilter();
+-  activeTabIndex = index;
+   refreshOverlap();
+   // Tab changes happen only while the bar owns focus. A tab's remembered row
+   // must not pull focus back into the list after the switch.
+@@ -526,7 +642,7 @@ const char* LibraryListActivity::tabLabel(const int index) const { return tabLab
+ 
+ fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
+   if (index != activeTab()) return fui::TabIndicator::None;
+-  return isDescending(sortOrder) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
++  return isDescendingTab(index, descendingTabs) ? fui::TabIndicator::Down : fui::TabIndicator::Up;
+ }
+ 
+ int LibraryListActivity::bookRowCount() const {
+@@ -558,7 +674,9 @@ int LibraryListActivity::rowFor(const int entry) const {
+   return row;
+ }
+ 
+-bool LibraryListActivity::groupable() const { return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0; }
++bool LibraryListActivity::groupable() const {
++  return !degraded && (isGenreTab() || !isRecentSort(sortOrder)) && bookRowCount() > 0;
++}
+ 
+ uint32_t LibraryListActivity::titleInitialFor(const int entry) {
+   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
+@@ -583,14 +701,20 @@ bool LibraryListActivity::buildGroupStarts() {
+   groupCount = 0;
+   uint32_t previousInitial = 0;
+   std::string previousAuthor;
++  std::string previousGenre;
+   std::string title;
+   std::string author;
+   previousAuthor.reserve(128);
++  previousGenre.reserve(32);
+   title.reserve(128);
+   author.reserve(128);
+   for (int entry = 0; entry < count; entry++) {
+     bool startsGroup = entry == 0;
+-    if (isAuthorSort(sortOrder)) {
++    if (isGenreTab()) {
++      const std::string g = genreForEntry(entry);
++      startsGroup = startsGroup || g != previousGenre;
++      previousGenre = g;
++    } else if (isAuthorSort(sortOrder)) {
+       rowTextFor(entry, title, author);
+       startsGroup = startsGroup || author != previousAuthor;
+       previousAuthor = author;
+@@ -670,20 +794,23 @@ void LibraryListActivity::applyFilter() {
+   uint16_t matchCount = 0;
+   std::string author;
+   for (int row = 0; row < total; row++) {
+-    const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
++    const uint16_t ordinal = isGenreTab() && static_cast<size_t>(row) < genreOrder.size()
++                                 ? genreOrder[static_cast<size_t>(row)]
++                                 : index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
+     library::ClixRecord record{};
+     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
+     if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
+       matches[matchCount++] = static_cast<uint16_t>(row);
+       continue;
+     }
+-    // The stored fold covers the title only, so the author has to be read and
+-    // folded here. That is the search most worth having: the reader who knows
+-    // the author usually also knows where the book is, while "emily" finding
+-    // Alice Hunter is the case the shelf exists to answer.
+     author.clear();
+     if (index.readAuthor(record, author) && library::matchesQuery(library::fold(author), needle)) {
+       matches[matchCount++] = static_cast<uint16_t>(row);
++      continue;
++    }
++    const std::string g = genreForOrdinal(ordinal);
++    if (library::matchesQuery(library::fold(g), needle)) {
++      matches[matchCount++] = static_cast<uint16_t>(row);
+     }
+   }
+   filtered = std::move(matches);
+@@ -739,7 +866,10 @@ bool LibraryListActivity::rowTextFor(const int entry, std::string& title, std::s
+     if (fileName) *fileName = book->path;
+     return true;
+   }
+-  const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
++  const int r = rowFor(entry);
++  const uint16_t ordinal = isGenreTab() && r >= 0 && static_cast<size_t>(r) < genreOrder.size()
++                               ? genreOrder[static_cast<size_t>(r)]
++                               : index.ordinalForRow(sortOrder, static_cast<uint16_t>(r));
+   library::ClixRecord record{};
+   if (ordinal != 0xFFFF && index.readRecord(ordinal, record)) {
+     // The build already decided both fields — from the book's own metadata when
+@@ -772,6 +902,12 @@ bool LibraryListActivity::handleCustomInput() {
+ 
+ bool LibraryListActivity::handleButtons() {
+   const int count = listCount();
++  // Long-press Up opens X4C ReadShelf (PROGRESS % / TIME READ sort) without modifying UiTabListActivity internals.
++  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
++    GamesActivity::openReadShelfNext();
++    activityManager.goToGames();
++    return true;
++  }
+ 
+   // Every hold action fires at the threshold, mid-hold, including the ones
+   // that open a dialog (remove-recent, delete). The release that follows is
+@@ -852,8 +988,9 @@ void LibraryListActivity::navigateButtons() {
+ void LibraryListActivity::buildRows(UiScreen& screen) {
+   auto& nav = activeNav();
+   const int count = listCount();
+-  const bool authorGrouped = isAuthorSort(sortOrder);
+-  const bool grouped = !isRecentSort(sortOrder);
++  const bool genreGrouped = isGenreTab();
++  const bool authorGrouped = !genreGrouped && isAuthorSort(sortOrder);
++  const bool grouped = genreGrouped || !isRecentSort(sortOrder);
+ 
+   fui::ListProps props = makeListProps();
+   props.count = static_cast<uint16_t>(count);
+@@ -888,7 +1025,9 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
+     fui::ListItem item;
+     if (groupsCollapsed) {
+       const int bookEntry = groupStarts[entry];
+-      if (authorGrouped) {
++      if (genreGrouped) {
++        title = genreForEntry(bookEntry);
++      } else if (authorGrouped) {
+         rowTextFor(bookEntry, title, author);
+         formatAuthorHeading(author, title);
+       } else {
+@@ -898,7 +1037,12 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
+       if (!rowTextFor(entry, title, author, &rowFile)) continue;
+       uint32_t initial = 0;
+       bool startsGroup = false;
+-      if (authorGrouped) {
++      std::string rowGenre;
++      if (genreGrouped) {
++        rowGenre = genreForEntry(entry);
++        startsGroup = rows == 0 || rowGenre != lastGenreHeading;
++        lastGenreHeading = rowGenre;
++      } else if (authorGrouped) {
+         startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
+       } else if (grouped) {
+         initial = titleInitialFor(entry);
+@@ -907,13 +1051,32 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
+       }
+       if (startsGroup) {
+         std::string& heading = winHeaders[static_cast<size_t>(headers++)];
+-        if (authorGrouped)
++        if (genreGrouped)
++          heading = rowGenre;
++        else if (authorGrouped)
+           formatAuthorHeading(author, heading);
+         else
+           formatInitialHeading(initial, heading);
+         item.sectionHeading = heading.c_str();
+       }
+-      if (!authorGrouped && !author.empty()) item.subtitle = author.c_str();
++      if (genreGrouped) {
++        if (!author.empty()) item.subtitle = author.c_str();
++      } else if (authorGrouped) {
++        const std::string g = genreForEntry(entry);
++        if (!g.empty() && g != UNCATEGORIZED_GENRE) {
++          author = g;
++          item.subtitle = author.c_str();
++        }
++      } else {
++        const std::string g = genreForEntry(entry);
++        if (!author.empty() && !g.empty() && g != UNCATEGORIZED_GENRE) {
++          author.append(" · ");
++          author.append(g);
++        } else if (author.empty() && !g.empty()) {
++          author = g;
++        }
++        if (!author.empty()) item.subtitle = author.c_str();
++      }
+     }
+ 
+     item.label = title.c_str();
+@@ -1071,3 +1234,217 @@ void LibraryListActivity::drawFooter() {
+                                             canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+ }
++
++// --- X4C Genre sidecar cache (GRN1 + CRC32) & sort persistence -------------
++bool LibraryListActivity::loadGenreCache() {
++  genreCache.clear();
++  genreCacheLoaded = false;
++  HalFile f;
++  if (!Storage.openFileForRead("LIB", GENRE_CACHE_PATH, f)) return false;
++  const size_t sz = static_cast<size_t>(f.fileSize());
++  if (sz < 12u || ((sz - 12u) % sizeof(GenreRecord)) != 0) {
++    safeClose(f);
++    return false;
++  }
++  uint8_t hdr[8] = {};
++  if (f.read(hdr, sizeof(hdr)) != static_cast<int>(sizeof(hdr))) {
++    safeClose(f);
++    return false;
++  }
++  if (memcmp(hdr, GENRE_MAGIC, 4) != 0) {
++    safeClose(f);
++    return false;
++  }
++  const uint16_t count = static_cast<uint16_t>(hdr[4] | (hdr[5] << 8));
++  const uint16_t ver = static_cast<uint16_t>(hdr[6] | (hdr[7] << 8));
++  if (ver != GENRE_VERSION || sz != 12u + static_cast<size_t>(count) * sizeof(GenreRecord)) {
++    safeClose(f);
++    return false;
++  }
++  std::vector<uint8_t> buf(sz - 4u);
++  memcpy(buf.data(), hdr, sizeof(hdr));
++  const size_t bodyBytes = static_cast<size_t>(count) * sizeof(GenreRecord);
++  if (bodyBytes > 0 && f.read(buf.data() + sizeof(hdr), bodyBytes) != static_cast<int>(bodyBytes)) {
++    safeClose(f);
++    return false;
++  }
++  uint8_t crcBytes[4] = {};
++  if (f.read(crcBytes, 4) != 4) {
++    safeClose(f);
++    return false;
++  }
++  safeClose(f);
++  const uint32_t storedCrc = static_cast<uint32_t>(crcBytes[0]) | (static_cast<uint32_t>(crcBytes[1]) << 8) |
++                             (static_cast<uint32_t>(crcBytes[2]) << 16) | (static_cast<uint32_t>(crcBytes[3]) << 24);
++  if (genreCrc32(buf.data(), buf.size()) != storedCrc) return false;
++
++  genreCache.resize(count);
++  if (bodyBytes > 0) memcpy(genreCache.data(), buf.data() + sizeof(hdr), bodyBytes);
++  genreCacheLoaded = true;
++  return true;
++}
++
++bool LibraryListActivity::rebuildGenreCache() {
++  genreCache.clear();
++  struct ScanEntry {
++    uint64_t pathHash;
++    std::string path;
++  };
++  std::vector<ScanEntry> entries;
++  {
++    library::LibraryIndexFile scanIdx;
++    if (!scanIdx.open(library::libraryIndexPath())) return false;
++    const uint16_t n = scanIdx.bookCount();
++    entries.reserve(n);
++    for (uint16_t i = 0; i < n; ++i) {
++      library::ClixRecord rec{};
++      uint64_t ph = 0;
++      std::string fullPath;
++      if (!scanIdx.readRecord(i, rec) || !scanIdx.readPathHash(rec, ph) || !scanIdx.readPath(rec, fullPath)) continue;
++      entries.push_back({ph, std::move(fullPath)});
++    }
++  }  // scanIdx RAII-closes before opening any EPUB ZIP handle.
++
++  genreCache.reserve(entries.size());
++  for (const auto& e : entries) {
++    std::string g = UNCATEGORIZED_GENRE;
++    if (FsHelpers::hasEpubExtension(e.path)) {
++      std::string subj;
++      Epub epub(e.path, "/.crosspoint");
++      if (epub.loadSubject(subj)) g = normalizeGenre(subj);
++    }
++    GenreRecord gr{};
++    gr.pathHash = e.pathHash;
++    strncpy(gr.genre, g.c_str(), sizeof(gr.genre) - 1);
++    gr.genre[sizeof(gr.genre) - 1] = '\0';
++    genreCache.push_back(gr);
++  }
++
++  const uint16_t count = static_cast<uint16_t>(genreCache.size());
++  std::vector<uint8_t> payload(8u + static_cast<size_t>(count) * sizeof(GenreRecord));
++  memcpy(payload.data(), GENRE_MAGIC, 4);
++  payload[4] = static_cast<uint8_t>(count & 0xFFu);
++  payload[5] = static_cast<uint8_t>((count >> 8) & 0xFFu);
++  payload[6] = static_cast<uint8_t>(GENRE_VERSION & 0xFFu);
++  payload[7] = static_cast<uint8_t>((GENRE_VERSION >> 8) & 0xFFu);
++  if (count > 0) memcpy(payload.data() + 8u, genreCache.data(), static_cast<size_t>(count) * sizeof(GenreRecord));
++  const uint32_t crc = genreCrc32(payload.data(), payload.size());
++  const uint8_t crcBytes[4] = {
++      static_cast<uint8_t>(crc & 0xFFu),
++      static_cast<uint8_t>((crc >> 8) & 0xFFu),
++      static_cast<uint8_t>((crc >> 16) & 0xFFu),
++      static_cast<uint8_t>((crc >> 24) & 0xFFu),
++  };
++
++  HalFile out;
++  if (!Storage.openFileForWrite("LIB", GENRE_CACHE_TMP, out)) return false;
++  const bool ok = out.write(payload.data(), payload.size()) == payload.size() && out.write(crcBytes, 4) == 4;
++  safeClose(out);
++  if (!ok) {
++    Storage.remove(GENRE_CACHE_TMP);
++    return false;
++  }
++  if (Storage.exists(GENRE_CACHE_PATH)) Storage.remove(GENRE_CACHE_PATH);
++  if (!Storage.rename(GENRE_CACHE_TMP, GENRE_CACHE_PATH)) {
++    Storage.remove(GENRE_CACHE_TMP);
++    return false;
++  }
++  genreCacheLoaded = true;
++  return true;
++}
++
++void LibraryListActivity::loadSortPreference() {
++  HalFile f;
++  if (!Storage.openFileForRead("LIB", SORT_CFG_PATH, f)) return;
++  uint8_t buf[4] = {};
++  const int got = f.read(buf, sizeof(buf));
++  safeClose(f);
++  if (got == 4 && buf[0] == 'L' && buf[1] == 'S' && buf[2] < TAB_SLOTS) {
++    activeTabIndex = static_cast<int>(buf[2]);
++    descendingTabs = buf[3];
++  }
++}
++
++void LibraryListActivity::saveSortPreference() const {
++  const uint8_t buf[4] = {'L', 'S', static_cast<uint8_t>(activeTabIndex & 0xFF), descendingTabs};
++  HalFile out;
++  if (!Storage.openFileForWrite("LIB", SORT_CFG_TMP, out)) return;
++  const bool ok = out.write(buf, sizeof(buf)) == sizeof(buf);
++  safeClose(out);
++  if (!ok) {
++    Storage.remove(SORT_CFG_TMP);
++    return;
++  }
++  if (Storage.exists(SORT_CFG_PATH)) Storage.remove(SORT_CFG_PATH);
++  if (!Storage.rename(SORT_CFG_TMP, SORT_CFG_PATH)) Storage.remove(SORT_CFG_TMP);
++}
++
++std::string LibraryListActivity::genreForPathHash(const uint64_t pathHash) const {
++  for (const auto& g : genreCache) {
++    if (g.pathHash == pathHash && g.genre[0] != '\0') return std::string(g.genre);
++  }
++  return UNCATEGORIZED_GENRE;
++}
++
++std::string LibraryListActivity::genreForOrdinal(const uint16_t ordinal) {
++  if (!index.isOpen() || ordinal == 0xFFFF) return UNCATEGORIZED_GENRE;
++  library::ClixRecord rec{};
++  uint64_t ph = 0;
++  if (!index.readRecord(ordinal, rec) || !index.readPathHash(rec, ph)) return UNCATEGORIZED_GENRE;
++  return genreForPathHash(ph);
++}
++
++std::string LibraryListActivity::genreForEntry(const int entry) {
++  if (entry < pinnedCount()) {
++    const RecentBook* book = storeBook(entry);
++    if (!book) return UNCATEGORIZED_GENRE;
++    return genreForPathHash(library::clixPathHash(book->path.data(), book->path.size()));
++  }
++  const int r = rowFor(entry);
++  if (isGenreTab() && r >= 0 && static_cast<size_t>(r) < genreOrderNames.size()) {
++    return genreOrderNames[static_cast<size_t>(r)];
++  }
++  const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(r));
++  return genreForOrdinal(ordinal);
++}
++
++void LibraryListActivity::rebuildGenreOrder() {
++  genreOrder.clear();
++  genreOrderNames.clear();
++  if (!index.isOpen()) return;
++  const uint16_t n = index.bookCount();
++  struct SortItem {
++    uint16_t ordinal;
++    bool uncat;
++    std::string gLower;
++    std::string gDisp;
++    std::string tFold;
++  };
++  std::vector<SortItem> items;
++  items.reserve(n);
++  for (uint16_t i = 0; i < n; ++i) {
++    library::ClixRecord rec{};
++    uint64_t ph = 0;
++    if (!index.readRecord(i, rec) || !index.readPathHash(rec, ph)) continue;
++    std::string g = genreForPathHash(ph);
++    std::string gl = lowerGenre(g);
++    bool uncat = (g.empty() || gl == "uncategorized");
++    if (uncat) {
++      g = UNCATEGORIZED_GENRE;
++      gl = "uncategorized";
++    }
++    items.push_back({i, uncat, std::move(gl), std::move(g), std::string(rec.fold, rec.foldLen)});
++  }
++  const bool desc = isDescendingTab(GENRE_TAB, descendingTabs);
++  std::sort(items.begin(), items.end(), [desc](const SortItem& a, const SortItem& b) {
++    if (a.uncat != b.uncat) return !a.uncat;  // Uncategorized ALWAYS last
++    if (a.gLower != b.gLower) return desc ? (a.gLower > b.gLower) : (a.gLower < b.gLower);
++    return a.tFold < b.tFold;
++  });
++  genreOrder.reserve(items.size());
++  genreOrderNames.reserve(items.size());
++  for (auto& it : items) {
++    genreOrder.push_back(it.ordinal);
++    genreOrderNames.push_back(std::move(it.gDisp));
++  }
++}
+diff --git a/lib/Epub/Epub/parsers/ContentOpfParser.h b/lib/Epub/Epub/parsers/ContentOpfParser.h
+index f88c11d..ba3a4ec 100644
+--- a/lib/Epub/Epub/parsers/ContentOpfParser.h
++++ b/lib/Epub/Epub/parsers/ContentOpfParser.h
+@@ -19,6 +19,7 @@ class ContentOpfParser final : public Print {
+     IN_BOOK_TITLE,
+     IN_BOOK_AUTHOR,
+     IN_BOOK_LANGUAGE,
++    IN_BOOK_SUBJECT,
+     IN_BOOK_IDENTIFIER,
+     IN_META_TEXT,
+     IN_MANIFEST,
+@@ -76,6 +77,7 @@ class ContentOpfParser final : public Print {
+   std::string title;
+   std::string author;
+   std::string language;
++  std::string subject;
+   std::string isbn;
+   std::string asin;
+   std::string series;
+diff --git a/lib/Epub/Epub/parsers/ContentOpfParser.cpp b/lib/Epub/Epub/parsers/ContentOpfParser.cpp
+index 03301e4..977111c 100644
+--- a/lib/Epub/Epub/parsers/ContentOpfParser.cpp
++++ b/lib/Epub/Epub/parsers/ContentOpfParser.cpp
+@@ -222,6 +222,15 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
+     return;
+   }
+ 
++  if (self->state == IN_METADATA && xmlLocalNameEquals(name, "subject")) {
++    // Capture only the first (primary) dc:subject tag as the book's genre.
++    if (self->subject.empty()) {
++      self->state = IN_BOOK_SUBJECT;
++      self->metadataSpacePending = false;
++    }
++    return;
++  }
++
+   if (self->state == IN_METADATA && xmlLocalNameEquals(name, "identifier")) {
+     self->state = IN_BOOK_IDENTIFIER;
+     self->identifierText.clear();
+@@ -489,6 +498,11 @@ void XMLCALL ContentOpfParser::characterData(void* userData, const XML_Char* s,
+     return;
+   }
+ 
++  if (self->state == IN_BOOK_SUBJECT) {
++    appendMetadataText(self->subject, s, len, self->metadataSpacePending);
++    return;
++  }
++
+   if (self->state == IN_BOOK_IDENTIFIER) {
+     appendMetadataText(self->identifierText, s, len, self->metadataSpacePending);
+     return;
+@@ -541,6 +555,11 @@ void XMLCALL ContentOpfParser::endElement(void* userData, const XML_Char* name)
+     return;
+   }
+ 
++  if (self->state == IN_BOOK_SUBJECT && xmlLocalNameEquals(name, "subject")) {
++    self->state = IN_METADATA;
++    return;
++  }
++
+   if (self->state == IN_BOOK_IDENTIFIER && xmlLocalNameEquals(name, "identifier")) {
+     const std::string scheme = lowerAscii(self->identifierScheme);
+     if (self->isbn.empty() &&
+diff --git a/lib/Epub/Epub.h b/lib/Epub/Epub.h
+index 7c0aa2e..7ec5412 100644
+--- a/lib/Epub/Epub.h
++++ b/lib/Epub/Epub.h
+@@ -70,6 +70,7 @@ class Epub {
+   std::string& getBasePath() { return contentBasePath; }
+   bool load(bool buildIfMissing = true, bool skipLoadingCss = false);
+   bool loadMetadata(std::string& title, std::string& author);
++  bool loadSubject(std::string& subject);
+   bool loadSyncMetadata(SyncMetadata& metadata);
+   bool clearCache() const;
+   void setupCacheDir() const;
+diff --git a/lib/Epub/Epub.cpp b/lib/Epub/Epub.cpp
+index 4a8eef5..1be3911 100644
+--- a/lib/Epub/Epub.cpp
++++ b/lib/Epub/Epub.cpp
+@@ -794,6 +794,30 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
+   return true;
+ }
+ 
++bool Epub::loadSubject(std::string& subject) {
++  subject.clear();
++  if (Txt::isTxtOrMd(filepath)) return false;
++
++  ZipFile zip(filepath);
++  if (!zip.open()) return false;
++
++  std::string contentOpfFilePath;
++  if (!findContentOpfFile(&contentOpfFilePath, &zip)) return false;
++
++  contentBasePath = contentOpfFilePath.substr(0, contentOpfFilePath.find_last_of('/') + 1);
++  size_t contentOpfSize = 0;
++  if (!zip.getInflatedFileSize(contentOpfFilePath.c_str(), &contentOpfSize)) return false;
++
++  ContentOpfParser opfParser(getCachePath(), getBasePath(), contentOpfSize, nullptr, /*metadataOnly=*/true);
++  if (!opfParser.setup()) return false;
++
++  const bool read = zip.readFileToStream(contentOpfFilePath.c_str(), opfParser, 1024, /*allowEarlyStop=*/true);
++  if (!read) return false;
++
++  subject = utf8ComposeNfc(opfParser.subject);
++  return !subject.empty();
++}
++
+ bool Epub::loadSyncMetadata(SyncMetadata& metadata) {
+   metadata = {};
+ 
+diff --git a/src/activities/library/LibraryListActivity.h b/src/activities/library/LibraryListActivity.h
+index 7715349..ab512c3 100644
+--- a/src/activities/library/LibraryListActivity.h
++++ b/src/activities/library/LibraryListActivity.h
+@@ -144,6 +144,28 @@ class LibraryListActivity final : public UiTabListActivity {
+   // Direction-space translation of the matched rows. Call on sort toggles.
+   void refreshOverlap();
+ 
++  // --- X4C Genre cache (GRN1 sidecar + CRC32, zero per-open EPUB scans) -----
++  struct GenreRecord {
++    uint64_t pathHash;
++    char genre[24];
++  };
++  static_assert(sizeof(GenreRecord) == 32, "GenreRecord must be 32 bytes");
++  bool loadGenreCache();
++  bool rebuildGenreCache();
++  void loadSortPreference();
++  void saveSortPreference() const;
++  std::string genreForPathHash(uint64_t pathHash) const;
++  std::string genreForOrdinal(uint16_t ordinal);
++  std::string genreForEntry(int entry);
++  void rebuildGenreOrder();
++  bool isGenreTab() const { return activeTabIndex == 3; }
++
++  std::vector<GenreRecord> genreCache;
++  std::vector<uint16_t> genreOrder;
++  std::vector<std::string> genreOrderNames;
++  std::string lastGenreHeading;
++  bool genreCacheLoaded = false;
++
+   library::LibraryIndexFile index;
+   int activeTabIndex = 0;
+   library::SortOrder sortOrder = library::SortOrder::RecentDesc;
