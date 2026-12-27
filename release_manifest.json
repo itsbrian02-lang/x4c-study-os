@@ -1,7 +1,7 @@
 {
-  "version": "v10.15",
-  "generatedAt": "2026-12-27T01:04:43.491653+00:00",
-  "baseCommit": "94323bb",
+  "version": "v10.16",
+  "generatedAt": "2026-12-27T01:09:29.834871+00:00",
+  "baseCommit": "1f24002",
   "sleepSlots": 10,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -16,8 +16,8 @@
     "hunks": 71,
     "safeCloseCalls": 52,
     "rawCloseCalls": 0,
-    "bytes": 355297,
-    "sha256": "1e64b11dbea70472fc5bd2c0c2e3714c2743a6c11b83041d0b6dc80e9b922c5a"
+    "bytes": 358085,
+    "sha256": "b1ad858ee6680990365433c10355199eabe2a8784fc38bbd699dec5a692db8cd"
   },
   "sdScreensaversDark": {
     "slot1.bin": {

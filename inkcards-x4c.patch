@@ -2367,7 +2367,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.h
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
 +// Supports reading legacy v1 (128 bytes) and writing v2 (256 bytes) seamlessly.
 +// v2 binary layout (little-endian, fixed size = 256 bytes):
@@ -2380,7 +2380,7 @@ index 0000000..0000001
 +//   [12..15]   totalPages (u32)
 +//   [16..19]   totalMinutes (u32)
 +//   [20..23]   lastReadDay (u32)
-+//   [24..27]   streakDays (u32)
++//   [24..27]   streakDays low16 | bestStreakDays high16 (backwards-compatible u32)
 +//   [28..31]   todayPages (u32)
 +//   [32..45]   pagesPerDay[7] (7 * u16, [6] = today, [0] = 6 days ago)
 +//   [46..109]  lastBookTitle[64] (NUL-terminated ASCII/UTF-8, fixed buffer)
@@ -2423,6 +2423,7 @@ index 0000000..0000001
 +  uint32_t totalMinutes = 0u;
 +  uint32_t lastReadDay = 0u;
 +  uint32_t streakDays = 0u;
++  uint32_t bestStreakDays = 0u;
 +  uint32_t todayPages = 0u;
 +  uint32_t todayMinutes = 0u;
 +  uint16_t dailyGoalMinutes = kDefaultDailyGoalMinutes;
@@ -2470,7 +2471,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,401 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2700,6 +2701,7 @@ index 0000000..0000001
 +      } else if (prevTodayPages == 0u && streakDays == 0u) {
 +        streakDays = 1u;
 +      }
++      if (streakDays > bestStreakDays) bestStreakDays = streakDays;
 +    }
 +  }
 +
@@ -2768,7 +2770,10 @@ index 0000000..0000001
 +  totalPages = readU32Le(&buf[12]);
 +  totalMinutes = readU32Le(&buf[16]);
 +  lastReadDay = readU32Le(&buf[20]);
-+  streakDays = readU32Le(&buf[24]);
++  const uint32_t rawStreak = readU32Le(&buf[24]);
++  streakDays = rawStreak & 0xFFFFu;
++  bestStreakDays = (rawStreak >> 16) & 0xFFFFu;
++  if (bestStreakDays < streakDays) bestStreakDays = streakDays;
 +  todayPages = readU32Le(&buf[28]);
 +  for (size_t i = 0u; i < 7u; ++i) {
 +    pagesPerDay[i] = readU16Le(&buf[32u + i * 2u]);
@@ -2836,7 +2841,9 @@ index 0000000..0000001
 +  writeU32Le(&buf[12], totalPages);
 +  writeU32Le(&buf[16], totalMinutes);
 +  writeU32Le(&buf[20], lastReadDay);
-+  writeU32Le(&buf[24], streakDays);
++  const uint32_t packedStreak = (std::min<uint32_t>(streakDays, 0xFFFFu)) |
++                                (std::min<uint32_t>(bestStreakDays, 0xFFFFu) << 16);
++  writeU32Le(&buf[24], packedStreak);
 +  writeU32Le(&buf[28], todayPages);
 +  for (size_t i = 0u; i < 7u; ++i) {
 +    writeU16Le(&buf[32u + i * 2u], pagesPerDay[i]);
@@ -2885,13 +2892,16 @@ diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivi
 index a395d1a..445e3aa
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
-@@ -28,6 +28,18 @@ class HomeActivity final : public Activity {
+@@ -28,6 +28,21 @@ class HomeActivity final : public Activity {
    }
    bool hasContinueReading = false;
    int continueReadingProgress = -1;
 +  uint8_t homeThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
 +  uint8_t lastRenderedThemeId = 0xFFu;
 +  uint32_t homeStreakDays = 0u;
++  uint32_t homeBestStreakDays = 0u;
++  uint16_t homeBooksFinished = 0u;
++  uint32_t homeTotalMinutes = 0u;
 +  uint32_t homeLastBookMinutes = 0u;
 +  uint32_t homeTodayPages = 0u;
 +  uint32_t homeTotalPages = 0u;
@@ -8285,7 +8295,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..d460b22 100644
+index 2d8d7d5..afb07de 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -8311,7 +8321,7 @@ index 2d8d7d5..d460b22 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +32,340 @@
+@@ -25,18 +32,352 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8586,10 +8596,22 @@ index 2d8d7d5..d460b22 100644
 +// Streams raw 480px-wide 1bpp strip (60 B/row, MSB-first, 1=white, 0=black) directly from SD
 +// using a 60-byte stack buffer (zero heap/Flash bitmap arrays, safeClose() only).
 +// Fails gracefully (leaves bottom band blank) if SD is unmounted or the file is missing/malformed.
-+void streamHomeLeafBin(const GfxRenderer& r, const char* path, int bandY, int bandH, bool ink, bool drawBit) {
++std::string formatWithCommas(uint32_t v) {
++  std::string raw = std::to_string(v);
++  std::string out;
++  const size_t n = raw.size();
++  for (size_t i = 0; i < n; ++i) {
++    if (i > 0 && ((n - i) % 3u) == 0u) out.push_back(',');
++    out.push_back(raw[i]);
++  }
++  return out;
++}
++
++void streamHomeLeafBin(const GfxRenderer& r, const char* path, int destX, int bandY, int bandH, bool ink,
++                       bool drawBit) {
 +  if (bandH <= 0) return;
-+  constexpr uint32_t kRowBytes = 60u;  // 480 px / 8
-+  constexpr uint32_t kWidth = 480u;
++  constexpr uint32_t kRowBytes = 28u;  // 224 px / 8
++  constexpr uint32_t kWidth = 224u;
 +  HalFile f;
 +  if (!Storage.openFileForRead("HOME", path, f) || !f) {
 +    homeSafeClose(f);
@@ -8609,22 +8631,22 @@ index 2d8d7d5..d460b22 100644
 +    return;
 +  }
 +  uint8_t rowBuf[kRowBytes] = {};
-+  const int maxX = std::min(static_cast<int>(kWidth), r.getScreenWidth());
++  const int maxCols = std::max(0, std::min(static_cast<int>(kWidth), r.getScreenWidth() - destX));
 +  for (int row = 0; row < drawH; ++row) {
 +    if (f.read(rowBuf, kRowBytes) != static_cast<int>(kRowBytes)) break;
 +    const int dy = startY + row;
 +    int runStart = -1;
-+    for (int x = 0; x < maxX; ++x) {
++    for (int x = 0; x < maxCols; ++x) {
 +      const bool bitOn = ((rowBuf[x >> 3] >> (7 - (x & 7))) & 1u) != 0u;
 +      if (bitOn == drawBit) {
 +        if (runStart < 0) runStart = x;
 +      } else if (runStart >= 0) {
-+        r.fillRect(runStart, dy, x - runStart, 1, ink);
++        r.fillRect(destX + runStart, dy, x - runStart, 1, ink);
 +        runStart = -1;
 +      }
 +    }
 +    if (runStart >= 0) {
-+      r.fillRect(runStart, dy, maxX - runStart, 1, ink);
++      r.fillRect(destX + runStart, dy, maxCols - runStart, 1, ink);
 +    }
 +  }
 +  homeSafeClose(f);
@@ -8653,7 +8675,7 @@ index 2d8d7d5..d460b22 100644
    return count;
  }
  
-@@ -299,6 +628,66 @@ void HomeActivity::onEnter() {
+@@ -299,6 +640,72 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8664,6 +8686,9 @@ index 2d8d7d5..d460b22 100644
 +  // Load persisted themeId (defaults to Night Ink = 1 on fresh boot) + streak badge.
 +  homeThemeId = 1u;
 +  homeStreakDays = 0u;
++  homeBestStreakDays = 0u;
++  homeBooksFinished = 0u;
++  homeTotalMinutes = 0u;
 +  homeLastBookMinutes = 0u;
 +  homeTodayPages = 0u;
 +  homeTotalPages = 0u;
@@ -8701,6 +8726,9 @@ index 2d8d7d5..d460b22 100644
 +                            : rs.load(rbk);
 +      if (ok) {
 +        homeStreakDays = rs.streakDays;
++        homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
++        homeBooksFinished = rs.booksFinished;
++        homeTotalMinutes = rs.totalMinutes;
 +        homeLastBookMinutes = rs.lastBookMinutes;
 +        homeTodayPages = rs.todayPages;
 +        homeTotalPages = rs.totalPages;
@@ -8720,7 +8748,7 @@ index 2d8d7d5..d460b22 100644
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,11 +770,85 @@ void HomeActivity::loop() {
+@@ -381,11 +788,85 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -8806,7 +8834,7 @@ index 2d8d7d5..d460b22 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1018,232 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1036,260 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8924,20 +8952,22 @@ index 2d8d7d5..d460b22 100644
 +      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
 +      afterAuthorY = ty + 4 + smallLh;
 +    }
- 
-+    // Single-line bottom baseline (y=266..286, flush with cover bottom y=286):
-+    // Left: bold active book % | Right: TODAY XX/60m [DONE] flush to x=460.
++
++    // Continuous left-aligned bottom baseline starting at x=194: `42%  .  TODAY 64/60m DONE`.
 +    const std::string pctLbl = std::to_string(heroProg) + "%";
 +    const int pctY = heroBaselineBottom - titleLh;
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++    const int pctW = renderer.getTextWidth(UI_12_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
++    const int dotCx = infoX + pctW + 11;
++    const int midBaselineY = pctY + titleLh / 2;
++    renderer.fillRect(dotCx - 1, midBaselineY - 1, 2, 2, p.ink);
 +
 +    const bool goalMet = homeTodayMinutes >= goalMin;
 +    const std::string todayLbl = "TODAY " + std::to_string(homeTodayMinutes) + "/" +
 +                                 std::to_string(goalMin) + "m" + (goalMet ? " DONE" : "");
 +    const auto tStyle = goalMet ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-+    const int tw = renderer.getTextWidth(SMALL_FONT_ID, todayLbl.c_str(), tStyle);
 +    const int todayY = pctY + std::max(0, (titleLh - smallLh) / 2);
-+    renderer.drawText(SMALL_FONT_ID, infoRight - tw, todayY, todayLbl.c_str(), p.ink, tStyle);
++    renderer.drawText(SMALL_FONT_ID, dotCx + 10, todayY, todayLbl.c_str(), p.ink, tStyle);
 +
 +    // Centerpiece 92px circular 60m daily goal ring (r=46, 6px solid arc, 1px dotted track),
 +    // centered horizontally at x=327 and vertically between author line and bottom baseline row.
@@ -8967,7 +8997,7 @@ index 2d8d7d5..d460b22 100644
 +  // 2px full-width section rule at y=324.
 +  const int heroRuleY = isPortrait ? 324 : (barY + barH + 8);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
-+
+ 
 +  // 3. Command Grid (y=326..488 on 800px portrait: 3 rows x 54px = 162px).
 +  struct TileSpec {
 +    const char* label;
@@ -9019,14 +9049,45 @@ index 2d8d7d5..d460b22 100644
 +    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
 +    const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
 +    renderer.drawText(SMALL_FONT_ID, tx + cw - iw - 16, ty + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
-+  }
+   }
 +  // Crisp 1px internal row hairlines + single 1px center column rule.
 +  for (int rIdx = 1; rIdx < rows; ++rIdx) {
 +    renderer.fillRect(0, listTop + rIdx * rowH - 1, pageWidth, 1, p.ink);
-   }
++  }
 +  renderer.fillRect(colW, listTop, 1, listH, p.ink);
 +  // 2px full-width rule at y=488 terminating command grid.
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
++
++  // 4. Split Bottom Band (y=490..758, 268px tall):
++  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=256..480): 224x268 SD-streamed leaf plate.
++  const int bandY = listRuleY + 2;  // 490
++  const int bandH = footY - bandY;  // 268
++  if (isPortrait && bandH >= 160) {
++    const int lx = 20;
++    const int lw = 228;  // x=20..248
++    const int hdrY = bandY + 22;
++    renderer.drawText(SMALL_FONT_ID, lx, hdrY, "ALL-TIME", p.ink, EpdFontFamily::BOLD);
++    const int hdrRuleY = hdrY + smallLh + 8;
++    renderer.fillRect(lx, hdrRuleY, lw, 1, p.ink);
++
++    const std::string timeVal = (homeTotalMinutes == 0u)
++                                    ? std::string("0m")
++                                    : inkcards::ReadingStats::formatDuration(homeTotalMinutes);
++    const std::string booksStr = std::to_string(homeBooksFinished);
++    const std::string pagesStr = formatWithCommas(homeTotalPages);
++    const std::string bestStr = std::to_string(homeBestStreakDays) + "d";
++    const char* rowLabels[4] = {"BOOKS", "PAGES", "TIME", "BEST STREAK"};
++    const char* rowValues[4] = {booksStr.c_str(), pagesStr.c_str(), timeVal.c_str(), bestStr.c_str()};
++    const int rowH2 = 50;
++    const int valLh = renderer.getLineHeight(UI_10_FONT_ID);
++    for (int rIdx = 0; rIdx < 4; ++rIdx) {
++      const int ry = hdrRuleY + rIdx * rowH2;
++      renderer.drawText(SMALL_FONT_ID, lx, ry + (rowH2 - smallLh) / 2, rowLabels[rIdx], p.ink, EpdFontFamily::REGULAR);
++      const int vw = renderer.getTextWidth(UI_10_FONT_ID, rowValues[rIdx], EpdFontFamily::BOLD);
++      renderer.drawText(UI_10_FONT_ID, lx + lw - vw, ry + (rowH2 - valLh) / 2, rowValues[rIdx], p.ink,
++                        EpdFontFamily::BOLD);
++      renderer.fillRect(lx, ry + rowH2 - 1, lw, 1, p.ink);
++    }
  
 -  GUI.drawButtonMenu(
 -      renderer,
@@ -9037,14 +9098,9 @@ index 2d8d7d5..d460b22 100644
 -      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
 -      [&menuItems](int index) { return std::string(menuItems[index]); },
 -      [&menuIcons](int index) { return menuIcons[index]; });
-+  // 4. Botanical Leaf Band (y=490..758, 268px tall): center-blit SD-streamed home_leaf.bin
-+  //    (6px center crop top/bottom on 280px plate keeps tip & stem dead-center with zero clipping).
-+  const int leafBandY = listRuleY + 2;  // 490
-+  const int leafBandH = footY - leafBandY;  // 268
-+  if (isPortrait && leafBandH >= 80) {
 +    const bool isNight = (homeThemeId == 1u);
 +    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-+    streamHomeLeafBin(renderer, leafPath, leafBandY, leafBandH, p.ink, isNight);
++    streamHomeLeafBin(renderer, leafPath, 256, bandY, bandH, p.ink, isNight);
 +  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),

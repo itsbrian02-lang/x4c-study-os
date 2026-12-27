@@ -867,9 +867,9 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
             if not sp_leaf.is_file():
                 print(f"  MISSING {label} home_leaf.bin")
                 errors += 1
-            elif lp_leaf.stat().st_size == 16800 and sp_leaf.stat().st_size == 16800 and \
+            elif lp_leaf.stat().st_size == 7504 and sp_leaf.stat().st_size == 7504 and \
                     hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
-                print(f"SD {label} LEAF: OK (16800 B)")
+                print(f"SD {label} LEAF: OK (7504 B)")
             else:
                 print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
                 errors += 1
