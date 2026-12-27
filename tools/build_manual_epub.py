@@ -15,21 +15,22 @@ import zipfile
 
 
 def inline_md(text: str) -> str:
-    """Convert inline markdown (**bold**, *italic*, `code`, <br>) to XHTML."""
-    placeholders: list[str] = []
+    """Convert inline markdown (**bold**, *italic*, `code`, <br>) to valid XHTML."""
+    escaped = escape(text, quote=False)
+    escaped = escaped.replace("&lt;br&gt;", "<br />").replace("&lt;br/&gt;", "<br />").replace("&lt;br /&gt;", "<br />")
+    # Convert code spans first using a non-NUL placeholder so nested **`code`** never corrupts XML.
+    code_spans: list[str] = []
 
-    def stash(html_frag: str) -> str:
-        idx = len(placeholders)
-        placeholders.append(html_frag)
-        return f"\x00PH{idx}\x00"
+    def stash_code(m: re.Match[str]) -> str:
+        idx = len(code_spans)
+        code_spans.append(f"<code>{m.group(1)}</code>")
+        return f"@@X4CCODE{idx}@@"
 
-    text = text.replace("<br>", stash("<br />")).replace("<br/>", stash("<br />")).replace("<br />", stash("<br />"))
-    text = re.sub(r"`([^`]+)`", lambda m: stash(f"<code>{escape(m.group(1))}</code>"), text)
-    text = re.sub(r"\*\*([^*]+)\*\*", lambda m: stash(f"<strong>{escape(m.group(1))}</strong>"), text)
-    text = re.sub(r"\*([^*]+)\*", lambda m: stash(f"<em>{escape(m.group(1))}</em>"), text)
-    escaped = escape(text)
-    for idx, frag in enumerate(placeholders):
-        escaped = escaped.replace(f"\x00PH{idx}\x00", frag)
+    escaped = re.sub(r"`([^`]+)`", stash_code, escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
+    for idx, frag in enumerate(code_spans):
+        escaped = escaped.replace(f"@@X4CCODE{idx}@@", frag)
     return escaped
 
 
@@ -172,6 +173,7 @@ def build_epub(md_path: Path, out_path: Path) -> None:
     chap_docs: list[tuple[str, str]] = []
 
     for idx, (title, clines) in enumerate(chapters, start=1):
+        plain_title = re.sub(r"`([^`]+)`", r"\1", title)
         fname = f"chap_{idx:02d}.xhtml"
         cid = f"chap{idx:02d}"
         body_html = md_block_to_xhtml(clines)
@@ -179,7 +181,7 @@ def build_epub(md_path: Path, out_path: Path) -> None:
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n'
             '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">\n'
-            f'<head><title>{escape(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
+            f'<head><title>{escape(plain_title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n'
             f'<body>\n{body_html}\n</body>\n</html>\n'
         )
         chap_docs.append((fname, xhtml))
@@ -187,7 +189,7 @@ def build_epub(md_path: Path, out_path: Path) -> None:
         spine_items.append(f'<itemref idref="{cid}"/>')
         nav_points.append(
             f'<navPoint id="navPoint-{idx}" playOrder="{idx}">'
-            f'<navLabel><text>{escape(title)}</text></navLabel>'
+            f'<navLabel><text>{escape(plain_title)}</text></navLabel>'
             f'<content src="{fname}"/></navPoint>'
         )
 
