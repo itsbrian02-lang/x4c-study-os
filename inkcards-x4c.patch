@@ -6195,7 +6195,7 @@ index 4b691b6..41f076f 100644
    // indicator; the rest of the screen renders through the app.
    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..f9cf158 100644
+index 2d8d7d5..2cc6646 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -6493,9 +6493,9 @@ index 2d8d7d5..f9cf158 100644
 +  return drawn;
 +}
 +
-+// Streams raw 480px-wide 1bpp strip (60 B/row, MSB-first, 1=white, 0=black) directly from SD
-+// using a 60-byte stack buffer (zero heap/Flash bitmap arrays, safeClose() only).
-+// Fails gracefully (leaves bottom band blank) if SD is unmounted or the file is missing/malformed.
++// Streams raw 224x284 1bpp strip (28 B/row, MSB-first, 1=white, 0=black) directly from SD
++// using a 28-byte stack buffer (zero heap/Flash bitmap arrays, safeClose() only).
++// Fails gracefully (leaves right band blank) if SD is unmounted or the file is missing/malformed.
 +std::string formatWithCommas(uint32_t v) {
 +  std::string raw = std::to_string(v);
 +  std::string out;
@@ -6510,10 +6510,10 @@ index 2d8d7d5..f9cf158 100644
 +void streamHomeLeafBin(const GfxRenderer& r, const char* path, int destX, int bandY, int bandH, bool ink,
 +                       bool drawBit) {
 +  if (bandH <= 0) return;
-+  constexpr uint32_t kRowBytes = 27u;    // 216 px / 8 (exact byte-aligned)
-+  constexpr uint32_t kWidth = 216u;
-+  constexpr uint32_t kHeight = 268u;
-+  constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;  // 7,236 B
++  constexpr uint32_t kRowBytes = 28u;    // 224 px / 8 (exact byte-aligned)
++  constexpr uint32_t kWidth = 224u;
++  constexpr uint32_t kHeight = 284u;
++  constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;  // 7,952 B
 +  HalFile f;
 +  if (!Storage.openFileForRead("HOME", path, f) || !f) {
 +    homeSafeClose(f);
@@ -6763,7 +6763,7 @@ index 2d8d7d5..f9cf158 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1065,262 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1065,271 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -6847,7 +6847,7 @@ index 2d8d7d5..f9cf158 100644
 +  const int infoW = std::max(80, infoRight - infoX);           // 284 full right-column width
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
- 
++
 +  // RESUME pill at y=60 (solid inverted when hero focused, 1px outline when unfocused).
 +  const char* pillTxt = recentBooks.empty() ? "READING" : "RESUME";
 +  const int pillPadX = 10;
@@ -6863,7 +6863,8 @@ index 2d8d7d5..f9cf158 100644
 +  }
 +
 +  int heroProg = 0;
-+  const int heroBaselineBottom = thumbY + coverH;  // 286
++  const int heroBaselineBottom = thumbY + coverH;  // 248 for 136x192 cover
++  const int barY = isPortrait ? 262 : (heroBaselineBottom + 10);
 +  if (!recentBooks.empty()) {
 +    const auto& bk = recentBooks.front();
 +    heroProg = continueReadingProgress >= 0 ? (continueReadingProgress > 100 ? 100 : continueReadingProgress) : 0;
@@ -6875,24 +6876,15 @@ index 2d8d7d5..f9cf158 100644
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
 +      ty += titleLh;
 +    }
++    int authorBottom = ty;
 +    if (!bk.author.empty() && ty + 2 + smallLh < heroBaselineBottom - (isPortrait ? 94 : 28)) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
 +      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
-+    }
-+
-+    // 92px circular 60m goal ring snug left (x=384, bottom edge flush with cover bottom y=248),
-+    // clamped below the author/title block so short or landscape covers never cause a collision.
-+    const int outerR = 46;  // 92px outer diameter
-+    const int ringCx = infoRight - outerR - 30;  // 384 (x=338..430)
-+    const int minRingTop = ty + (bk.author.empty() ? 6 : (smallLh + 8));
-+    const int ringCy = std::max(heroBaselineBottom - outerR, minRingTop + outerR);  // 202 on 136x192 covers
-+    if (isPortrait) {
-+      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
-+                                SMALL_FONT_ID);
++      authorBottom = ty + 2 + smallLh;
 +    }
 +
 +    // Flush-bottom per-book readout (no "BOOK"): `42%  .  1h 12m` / `6%  .  23m`
-+    // locked on the exact cover bottom baseline (y=248) as one tight bottom pair with the ring.
++    // drawn first so the 92px goal ring centers cleanly to its right.
 +    const std::string pctLbl = std::to_string(heroProg) + "%";
 +    const int pctY = heroBaselineBottom - titleLh;
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
@@ -6904,8 +6896,26 @@ index 2d8d7d5..f9cf158 100644
 +    const std::string bookDur = (matchedBookMins == 0u)
 +                                    ? std::string("0m")
 +                                    : inkcards::ReadingStats::formatDuration(matchedBookMins);
++    const int durX = dotCx + 9;
 +    const int durY = pctY + std::max(0, (titleLh - smallLh) / 2);
-+    renderer.drawText(SMALL_FONT_ID, dotCx + 9, durY, bookDur.c_str(), p.ink, EpdFontFamily::REGULAR);
++    renderer.drawText(SMALL_FONT_ID, durX, durY, bookDur.c_str(), p.ink, EpdFontFamily::REGULAR);
++    const int statRightX = durX + renderer.getTextWidth(SMALL_FONT_ID, bookDur.c_str(), EpdFontFamily::REGULAR);
+ 
++    // 92px circular 60m goal ring dead-center in the open hero space:
++    // horizontally between `% . time` and infoRight (460), vertically between authorBottom and barY (262).
++    const int outerR = 46;  // 92px outer diameter
++    const int minRingCx = statRightX + 8 + outerR;
++    const int maxRingCx = infoRight - outerR;
++    const int rawMidCx = (statRightX + infoRight) / 2;
++    const int ringCx = (minRingCx <= maxRingCx) ? std::max(minRingCx, std::min(maxRingCx, rawMidCx)) : maxRingCx;
++    const int minRingCy = authorBottom + 6 + outerR;
++    const int maxRingCy = barY - 6 - outerR;
++    const int rawMidCy = (authorBottom + barY) / 2;
++    const int ringCy = (minRingCy <= maxRingCy) ? std::max(minRingCy, std::min(maxRingCy, rawMidCy)) : minRingCy;
++    if (isPortrait) {
++      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
++                                SMALL_FONT_ID);
++    }
 +  } else {
 +    const int titleTop = thumbY + pillH + 14;
 +    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Library", p.ink, EpdFontFamily::BOLD);
@@ -6914,7 +6924,6 @@ index 2d8d7d5..f9cf158 100644
 +  }
 +
 +  // Book Progress Bar (y=262..272, x=20..460, 1px border, 1px inner gap, 6px solid fill).
-+  const int barY = isPortrait ? 262 : (heroBaselineBottom + 10);
 +  const int barH = 10;
 +  renderer.drawRect(sidePad, barY, innerW, barH, 1, p.ink);
 +  if (heroProg > 0) {
@@ -6987,7 +6996,7 @@ index 2d8d7d5..f9cf158 100644
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
 +
 +  // 4. Split Bottom Band (y=452..758, 306px tall):
-+  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=260..476): 216x268 SD-streamed leaf plate.
++  //    Left (x=20..248): ALL-TIME Reading Ledger | Right (x=252..476): 224x284 SD-streamed leaf plate.
 +  const int bandY = listRuleY + 2;  // 452
 +  const int bandH = footY - bandY;  // 306
 +  if (isPortrait && bandH >= 160) {
@@ -7029,7 +7038,7 @@ index 2d8d7d5..f9cf158 100644
 -      [&menuIcons](int index) { return menuIcons[index]; });
 +    const bool isNight = (homeThemeId == 1u);
 +    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-+    streamHomeLeafBin(renderer, leafPath, 260, bandY, bandH, p.ink, isNight);
++    streamHomeLeafBin(renderer, leafPath, 252, bandY, bandH, p.ink, isNight);
 +  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),

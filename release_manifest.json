@@ -1,7 +1,7 @@
 {
-  "version": "v10.23",
-  "generatedAt": "2026-12-27T05:20:07.876426+00:00",
-  "baseCommit": "49f5fb2",
+  "version": "v10.24",
+  "generatedAt": "2026-12-27T05:43:09.198254+00:00",
+  "baseCommit": "b123046",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -16,8 +16,8 @@
     "hunks": 98,
     "safeCloseCalls": 67,
     "rawCloseCalls": 0,
-    "bytes": 394905,
-    "sha256": "5da6cecaa67e4c3bbfe7517995168e537dc5289536369190589eecfb2858d083"
+    "bytes": 395371,
+    "sha256": "d8d31cb1eb9cdf590ef0b30c0b5c1917fe51a0fd19eba2438fbce93499c5375a"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -69,8 +69,8 @@
       "sha256": "915effcbd17f8899435a45e8d681bc63e6c6dd3f342fbad8154bf8b51fea7208"
     },
     "home_leaf.bin": {
-      "bytes": 7236,
-      "sha256": "b72f0832812c237eba426481169b4f46380b335b8d8e6380c7f185d05af0a468"
+      "bytes": 7952,
+      "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
     }
   },
   "sdScreensaversLight": {
@@ -123,8 +123,8 @@
       "sha256": "129e5c3f491ae15584121210a73d1a1b2d7f6eef6d1bd2b8ec567b9b88f1bfde"
     },
     "home_leaf.bin": {
-      "bytes": 7236,
-      "sha256": "0832d3eece76aa50c70f7783fd18f3ac1aa98d81c7222b03a2dea044d0e919a9"
+      "bytes": 7952,
+      "sha256": "43382dfe5fab9b34477c38b13eda06aa4e707f681e1c1f3383e6b13ef49f47bd"
     }
   },
   "refsheets": {
