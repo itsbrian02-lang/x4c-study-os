@@ -861,6 +861,18 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
                 print(f"  MISMATCH {label} slot{s}.bin ({sp.stat().st_size} B)")
                 errors += 1
         print(f"SD {label}: {ok}/10 verified")
+        lp_leaf = local_dir / "home_leaf.bin"
+        sp_leaf = sd_dir / "home_leaf.bin"
+        if lp_leaf.is_file():
+            if not sp_leaf.is_file():
+                print(f"  MISSING {label} home_leaf.bin")
+                errors += 1
+            elif lp_leaf.stat().st_size == 16800 and sp_leaf.stat().st_size == 16800 and \
+                    hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
+                print(f"SD {label} LEAF: OK (16800 B)")
+            else:
+                print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
+                errors += 1
     f_manifest = assets_root / "fonts" / "manifest.json"
     if f_manifest.is_file():
         meta = json.loads(f_manifest.read_text(encoding="utf-8"))

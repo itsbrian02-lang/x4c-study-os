@@ -7544,7 +7544,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,739 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -7838,85 +7838,6 @@ index 0000000..0000001
 +    r.drawText(fontId, cx - tw / 2, cy - 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
 +  } else {
 +    r.drawText(fontId, cx - tw / 2, cy - lh / 2, txt.c_str(), p.ink, EpdFontFamily::BOLD);
-+  }
-+}
-+
-+// Bold Swiss-brutalist solid-fill 7-blade cannabis leaf silhouette (zero Flash arrays, zero dither).
-+// Smooth almond/lanceolate blades in solid ink + crisp 2px negative-space midrib spines carved
-+// in bg + slender curved 4px->3px tapered stem (~182px tall x ~245px wide at radius=140).
-+inline void drawBotanicalWatermark(const GfxRenderer& r, int cx, int cy, int radius, bool ink,
-+                                   bool /*subtle*/ = false) {
-+  if (radius < 24) return;
-+  const bool bg = !ink;
-+  const float radF = static_cast<float>(radius);
-+  const float baseX = static_cast<float>(cx);
-+  const float baseY = static_cast<float>(cy) + radF * 0.22f;
-+  constexpr float kPi = 3.14159265f;
-+  constexpr float kDegToRad = 0.0174532925f;
-+
-+  static constexpr float kAnglesDeg[7] = {-118.0f, -79.0f, -40.0f, 0.0f, 40.0f, 79.0f, 118.0f};
-+  static constexpr float kLengths[7] = {0.46f, 0.89f, 0.96f, 1.00f, 0.96f, 0.89f, 0.46f};
-+  static constexpr float kWidths[7] = {0.095f, 0.120f, 0.132f, 0.140f, 0.132f, 0.120f, 0.095f};
-+
-+  // Pass 1: Solid-fill 7 smooth almond/lanceolate blades.
-+  constexpr int kSidePts = 9;
-+  constexpr int kTotalPts = kSidePts * 2 + 2;  // base + left curve + apex + right curve
-+  int xs[kTotalPts];
-+  int ys[kTotalPts];
-+  for (int l = 0; l < 7; ++l) {
-+    const float ang = (kAnglesDeg[l] - 90.0f) * kDegToRad;
-+    const float ca = std::cos(ang);
-+    const float sa = std::sin(ang);
-+    const float nx = -sa;
-+    const float ny = ca;
-+    const float len = radF * kLengths[l];
-+    const float maxW = radF * kWidths[l];
-+    xs[0] = static_cast<int>(std::round(baseX));
-+    ys[0] = static_cast<int>(std::round(baseY));
-+    for (int s = 1; s <= kSidePts; ++s) {
-+      const float t = static_cast<float>(s) / static_cast<float>(kSidePts + 1);
-+      const float hw = maxW * std::pow(std::sin(t * kPi), 0.82f) * (1.0f - 0.30f * t);
-+      const float mx = baseX + ca * (len * t);
-+      const float my = baseY + sa * (len * t);
-+      xs[s] = static_cast<int>(std::round(mx + nx * hw));
-+      ys[s] = static_cast<int>(std::round(my + ny * hw));
-+      xs[kTotalPts - s] = static_cast<int>(std::round(mx - nx * hw));
-+      ys[kTotalPts - s] = static_cast<int>(std::round(my - ny * hw));
-+    }
-+    xs[kSidePts + 1] = static_cast<int>(std::round(baseX + ca * len));
-+    ys[kSidePts + 1] = static_cast<int>(std::round(baseY + sa * len));
-+    r.fillPolygon(xs, ys, kTotalPts, ink);
-+  }
-+
-+  // Pass 2: Slightly curved 4px->3px tapered solid stem descending cleanly from the hub.
-+  const float stemLen = radF * 0.30f;
-+  constexpr int kStemSegs = 10;
-+  int psx = static_cast<int>(std::round(baseX));
-+  int psy = static_cast<int>(std::round(baseY));
-+  for (int i = 1; i <= kStemSegs; ++i) {
-+    const float t = static_cast<float>(i) / static_cast<float>(kStemSegs);
-+    const int isx = static_cast<int>(std::round(baseX + std::sin(t * 2.2f) * (radF * 0.045f)));
-+    const int isy = static_cast<int>(std::round(baseY + stemLen * t));
-+    const int sw = (t < 0.55f) ? 4 : 3;
-+    r.drawLine(psx, psy, isx, isy, sw, ink);
-+    psx = isx;
-+    psy = isy;
-+  }
-+
-+  // Pass 3: Crisp 2px negative-space midrib spines carved down each blade (stopping before tip).
-+  for (int l = 0; l < 7; ++l) {
-+    const float ang = (kAnglesDeg[l] - 90.0f) * kDegToRad;
-+    const float ca = std::cos(ang);
-+    const float sa = std::sin(ang);
-+    const float len = radF * kLengths[l];
-+    const int x0 = static_cast<int>(std::round(baseX + ca * (len * 0.11f)));
-+    const int y0 = static_cast<int>(std::round(baseY + sa * (len * 0.11f)));
-+    const int xMid = static_cast<int>(std::round(baseX + ca * (len * 0.62f)));
-+    const int yMid = static_cast<int>(std::round(baseY + sa * (len * 0.62f)));
-+    const int xTip = static_cast<int>(std::round(baseX + ca * (len * 0.80f)));
-+    const int yTip = static_cast<int>(std::round(baseY + sa * (len * 0.80f)));
-+    r.drawLine(x0, y0, xMid, yMid, 2, bg);
-+    r.drawLine(xMid, yMid, xTip, yTip, 1, bg);
 +  }
 +}
 +
@@ -8364,7 +8285,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..c41c2b8 100644
+index 2d8d7d5..3e02f99 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,14 @@
@@ -8390,7 +8311,7 @@ index 2d8d7d5..c41c2b8 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +32,293 @@
+@@ -25,18 +32,340 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8662,6 +8583,53 @@ index 2d8d7d5..c41c2b8 100644
 +  return drawn;
 +}
 +
++// Streams raw 480px-wide 1bpp strip (60 B/row, MSB-first, 1=white, 0=black) directly from SD
++// using a 60-byte stack buffer (zero heap/Flash bitmap arrays, safeClose() only).
++// Fails gracefully (leaves bottom band blank) if SD is unmounted or the file is missing/malformed.
++void streamHomeLeafBin(const GfxRenderer& r, const char* path, int bandY, int bandH, bool ink, bool drawBit) {
++  if (bandH <= 0) return;
++  constexpr uint32_t kRowBytes = 60u;  // 480 px / 8
++  constexpr uint32_t kWidth = 480u;
++  HalFile f;
++  if (!Storage.openFileForRead("HOME", path, f) || !f) {
++    homeSafeClose(f);
++    return;
++  }
++  const uint32_t sz = f.size();
++  if (sz == 0u || (sz % kRowBytes) != 0u || sz > kRowBytes * 360u) {
++    homeSafeClose(f);
++    return;
++  }
++  const int srcH = static_cast<int>(sz / kRowBytes);
++  const int drawH = std::min(srcH, bandH);
++  const int skipTop = (srcH > bandH) ? ((srcH - bandH) / 2) : 0;
++  const int startY = bandY + (bandH - drawH) / 2;
++  if (skipTop > 0 && !f.seek(static_cast<uint32_t>(skipTop) * kRowBytes)) {
++    homeSafeClose(f);
++    return;
++  }
++  uint8_t rowBuf[kRowBytes] = {};
++  const int maxX = std::min(static_cast<int>(kWidth), r.getScreenWidth());
++  for (int row = 0; row < drawH; ++row) {
++    if (f.read(rowBuf, kRowBytes) != static_cast<int>(kRowBytes)) break;
++    const int dy = startY + row;
++    int runStart = -1;
++    for (int x = 0; x < maxX; ++x) {
++      const bool bitOn = ((rowBuf[x >> 3] >> (7 - (x & 7))) & 1u) != 0u;
++      if (bitOn == drawBit) {
++        if (runStart < 0) runStart = x;
++      } else if (runStart >= 0) {
++        r.fillRect(runStart, dy, x - runStart, 1, ink);
++        runStart = -1;
++      }
++    }
++    if (runStart >= 0) {
++      r.fillRect(runStart, dy, maxX - runStart, 1, ink);
++    }
++  }
++  homeSafeClose(f);
++}
++
 +std::string truncateToWidth(const GfxRenderer& r, int fontId, const std::string& text, int maxW) {
 +  if (maxW <= 12 || r.getTextWidth(fontId, text.c_str()) <= maxW) return text;
 +  std::string out = text;
@@ -8685,7 +8653,7 @@ index 2d8d7d5..c41c2b8 100644
    return count;
  }
  
-@@ -299,6 +581,66 @@ void HomeActivity::onEnter() {
+@@ -299,6 +628,66 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8752,7 +8720,7 @@ index 2d8d7d5..c41c2b8 100644
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,11 +723,85 @@ void HomeActivity::loop() {
+@@ -381,11 +770,85 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -8838,7 +8806,7 @@ index 2d8d7d5..c41c2b8 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +971,240 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1018,228 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8898,9 +8866,9 @@ index 2d8d7d5..c41c2b8 100644
 +  const bool isPortrait = pageHeight > 600;
 +  const int heroTop = headerBottom + 2;
 +  const int thumbX = sidePad;
-+  const int thumbY = heroTop + (isPortrait ? 20 : 12);
-+  const int maxCoverW = isPortrait ? 196 : 112;
-+  const int maxCoverH = isPortrait ? 294 : 168;
++  const int thumbY = heroTop + (isPortrait ? 16 : 10);
++  const int maxCoverW = isPortrait ? 152 : 104;
++  const int maxCoverH = isPortrait ? 226 : 156;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
 +  int coverW = maxCoverW;
 +  int coverH = maxCoverH;
@@ -8943,8 +8911,8 @@ index 2d8d7d5..c41c2b8 100644
 +    const auto& bk = recentBooks.front();
 +    heroProg = continueReadingProgress >= 0 ? (continueReadingProgress > 100 ? 100 : continueReadingProgress) : 0;
 +    const uint32_t goalMin = homeDailyGoalMinutes >= 60u ? homeDailyGoalMinutes : 60u;
-+    const int titleTop = thumbY + pillH + (isPortrait ? 20 : 10);
-+    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, isPortrait ? 3 : 2);
++    const int titleTop = thumbY + pillH + (isPortrait ? 12 : 8);
++    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
 +    int ty = titleTop;
 +    for (const auto& ln : titleLines) {
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
@@ -8961,25 +8929,21 @@ index 2d8d7d5..c41c2b8 100644
 +    const int pctY = thumbY + coverH - titleLh;
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
 +
-+    // Circular 60m daily reading goal ring flush-right (x=460); TODAY / XX/60m aligned flush-left at infoX.
-+    if (isPortrait && (pctY - afterAuthorY) >= 82) {
-+      const int outerR = 37;  // 74px outer diameter, 6px bold solid arc
-+      const int ringCx = infoRight - outerR;
-+      const int ringCy = afterAuthorY + (pctY - afterAuthorY) / 2;
-+      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 6, homeTodayMinutes, goalMin, p,
-+                                UI_10_FONT_ID);
-+      const int mainLh = renderer.getLineHeight(UI_10_FONT_ID);
++    // Centered 60m circular goal ring inside hero right column, with TODAY XX/60m centered beneath.
++    if (isPortrait && (pctY - afterAuthorY) >= 84) {
++      const int outerR = 32;  // 64px outer diameter, 5px bold solid arc
 +      const bool goalMet = homeTodayMinutes >= goalMin;
-+      const int stackH = smallLh + 3 + mainLh + (goalMet ? 22 : 0);
-+      int ly = ringCy - stackH / 2;
-+      renderer.drawText(SMALL_FONT_ID, infoX, ly, "TODAY", p.ink, EpdFontFamily::BOLD);
-+      ly += smallLh + 3;
-+      const std::string ratioStr = std::to_string(homeTodayMinutes) + "/" + std::to_string(goalMin) + "m";
-+      renderer.drawText(UI_10_FONT_ID, infoX, ly, ratioStr.c_str(), p.ink, EpdFontFamily::BOLD);
-+      if (goalMet) {
-+        ly += mainLh + 5;
-+        x4c::drawPillTag(renderer, SMALL_FONT_ID, infoX, ly, "DONE", p.ink, p.bg, 6, 1);
-+      }
++      const std::string todayLbl = "TODAY " + std::to_string(homeTodayMinutes) + "/" +
++                                   std::to_string(goalMin) + "m" + (goalMet ? " DONE" : "");
++      const int stackH = outerR * 2 + 5 + smallLh;
++      const int stackTop = afterAuthorY + std::max(2, (pctY - afterAuthorY - stackH) / 2);
++      const int ringCx = infoX + infoW / 2;
++      const int ringCy = stackTop + outerR;
++      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, outerR, 5, homeTodayMinutes, goalMin, p,
++                                UI_10_FONT_ID);
++      const auto style = goalMet ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++      const int tw = renderer.getTextWidth(SMALL_FONT_ID, todayLbl.c_str(), style);
++      renderer.drawText(SMALL_FONT_ID, ringCx - tw / 2, stackTop + outerR * 2 + 5, todayLbl.c_str(), p.ink, style);
 +    } else {
 +      const std::string todayStr = "TODAY " + std::to_string(homeTodayMinutes) + "/" + std::to_string(goalMin) + "m";
 +      renderer.drawText(SMALL_FONT_ID, infoX, pctY - smallLh - 6, todayStr.c_str(), p.ink,
@@ -8991,9 +8955,9 @@ index 2d8d7d5..c41c2b8 100644
 +    renderer.drawText(SMALL_FONT_ID, infoX, titleTop + titleLh + 8, "No active book yet", p.ink,
 +                      EpdFontFamily::REGULAR);
 +  }
- 
++
 +  // Full-width 10px progress instrument: 1px outer border, 1px inner gap, solid 6px fill bar.
-+  const int barY = thumbY + coverH + (isPortrait ? 22 : 14);
++  const int barY = thumbY + coverH + (isPortrait ? 16 : 12);
 +  const int barH = 10;
 +  renderer.drawRect(0, barY, pageWidth, barH, 1, p.ink);
 +  if (heroProg > 0) {
@@ -9001,7 +8965,7 @@ index 2d8d7d5..c41c2b8 100644
 +    const int fillW = std::max(6, (maxFillW * heroProg) / 100);
 +    renderer.fillRect(2, barY + 2, std::min(maxFillW, fillW), 6, p.ink);
 +  }
-+
+ 
 +  // 3. Proportioned 2-Column Command List (~78-92px rows, quiet right-aligned 01-06 indices).
 +  struct TileSpec {
 +    const char* label;
@@ -9053,11 +9017,11 @@ index 2d8d7d5..c41c2b8 100644
 +    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
 +    const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
 +    renderer.drawText(SMALL_FONT_ID, tx + cw - iw - 16, ty + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
-   }
++  }
 +  // Crisp 1px horizontal row hairlines + single 1px center column rule.
 +  for (int rIdx = 1; rIdx <= rows; ++rIdx) {
 +    renderer.fillRect(0, listTop + rIdx * rowH - 1, pageWidth, 1, p.ink);
-+  }
+   }
 +  renderer.fillRect(colW, listTop, 1, listH, p.ink);
  
 -  GUI.drawButtonMenu(
@@ -9069,22 +9033,14 @@ index 2d8d7d5..c41c2b8 100644
 -      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
 -      [&menuItems](int index) { return std::string(menuItems[index]); },
 -      [&menuIcons](int index) { return menuIcons[index]; });
-+  // 4. Dedicated Botanical Engraving Showcase (full ~210-240px open space, centered at x=240).
-+  //    Bottom joint colophon & smoke ribbon removed; top-right shrinking-joint battery meter kept intact.
++  // 4. SD-Streamed Custom Woodcut Leaf Plate (60-byte stack buffer, zero Flash/heap bitmap bloat).
++  //    Gracefully stays blank if SD card is unmounted or home_leaf.bin is absent.
 +  const int showcaseH = footY - listBottom;
-+  if (showcaseH >= 72) {
-+    const auto prevClip = renderer.getClipRect();
-+    renderer.setClipRect(0, listBottom, pageWidth, showcaseH);
-+    // Total height ~= 1.30 * leafRad (1.00 center blade + 0.30 curved stem); width ~= 1.75 * leafRad.
-+    const int maxRadByH = ((showcaseH - (isPortrait ? 20 : 12)) * 100) / 130;
-+    const int leafRad = std::max(36, std::min(isPortrait ? 140 : 86, maxRadByH));
-+    const int totalArtH = (leafRad * 130) / 100;
-+    const int topY = listBottom + (showcaseH - totalArtH) / 2;
-+    // drawBotanicalWatermark places the convergence node at (cy + 0.22*rad); center tip at (nodeY - rad).
-+    const int nodeY = topY + leafRad;
-+    const int leafCy = nodeY - (leafRad * 22) / 100;
-+    x4c::drawBotanicalWatermark(renderer, pageWidth / 2, leafCy, leafRad, p.ink, false);
-+    renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
++  if (isPortrait && showcaseH >= 80) {
++    const bool isNight = (homeThemeId == 1u);
++    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
++    // Night dark file: white engraving = bit 1. Paper light file: black engraving = bit 0.
++    streamHomeLeafBin(renderer, leafPath, listBottom, showcaseH, p.ink, isNight);
 +  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
