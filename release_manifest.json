@@ -1,8 +1,8 @@
 {
-  "version": "v10.20",
-  "generatedAt": "2026-12-27T02:18:36.092562+00:00",
-  "baseCommit": "d4a8913",
-  "sleepSlots": 10,
+  "version": "v10.21",
+  "generatedAt": "2026-12-27T02:54:49.086768+00:00",
+  "baseCommit": "4be71de",
+  "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
     "commit": "d113a0c",
@@ -16,8 +16,8 @@
     "hunks": 98,
     "safeCloseCalls": 62,
     "rawCloseCalls": 0,
-    "bytes": 387416,
-    "sha256": "beb8323ca9f785faf294b9715c15bbc08eb74f6eb0808ca5941cebc5f2a4bfff"
+    "bytes": 388104,
+    "sha256": "55af72dcae08021469231ef581d1a29038bf43156cc1fb0290d8acb3478fa4c0"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -59,6 +59,14 @@
     "slot10.bin": {
       "bytes": 48000,
       "sha256": "205912ebb2ca26c04be7becc72b04251abfe9397740e7c022ca93f5de116cfdf"
+    },
+    "slot11.bin": {
+      "bytes": 48000,
+      "sha256": "f6f82ab80c67f06fa190c8fd1cbf10459feccef51a5d8762f34ed239712a354a"
+    },
+    "slot12.bin": {
+      "bytes": 48000,
+      "sha256": "915effcbd17f8899435a45e8d681bc63e6c6dd3f342fbad8154bf8b51fea7208"
     }
   },
   "sdScreensaversLight": {
@@ -101,6 +109,14 @@
     "slot10.bin": {
       "bytes": 48000,
       "sha256": "7087ea852ae71f3fa9df5fd1d4057edf53bb9397786b4dbfed45747d7db9b5db"
+    },
+    "slot11.bin": {
+      "bytes": 48000,
+      "sha256": "d60d2a90f9673a2ae177cea0cac2238928c453559fd2189ae30ef46552c05427"
+    },
+    "slot12.bin": {
+      "bytes": 48000,
+      "sha256": "129e5c3f491ae15584121210a73d1a1b2d7f6eef6d1bd2b8ec567b9b88f1bfde"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
@@ -164,6 +180,14 @@
     "contact_light.png": {
       "bytes": 1604200,
       "sha256": "bdd0ce35111032c79f15907e48e0dce3bad430486561d3200cc7a3d0898557a7"
+    },
+    "sleep_11_mario_world.bmp": {
+      "bytes": 1152054,
+      "sha256": "615b45e718b8dd08b361737fcdccf3990f685af783fd43821489b75d6a287605"
+    },
+    "sleep_12_la_galaxy.bmp": {
+      "bytes": 1152054,
+      "sha256": "b02f3c5a84a0ce576eacf902dd0ebfff35502583546a6e7b8219c710541b96c3"
     }
   },
   "decks": {

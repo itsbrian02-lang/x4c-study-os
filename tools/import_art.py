@@ -49,6 +49,8 @@ SLOT_META = {
     8: ("SLEEP_BOOKS_SKULL_JAR", "sleep_08_books_skull_jar.bmp", "Books, Skull & Jar"),
     9: ("SLEEP_CANYON_CAMPFIRE", "sleep_09_canyon_campfire.bmp", "Canyon Campfire"),
     10: ("SLEEP_SUBLIME_SUN", "sleep_10_sublime_sun.bmp", "The Sublime Sun"),
+    11: ("SLEEP_MARIO_WORLD", "sleep_11_mario_world.bmp", "Mario World"),
+    12: ("SLEEP_LA_GALAXY", "sleep_12_la_galaxy.bmp", "LA Galaxy"),
 }
 
 

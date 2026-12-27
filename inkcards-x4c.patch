@@ -3732,10 +3732,10 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/screensaver_art.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,61 @@
 +// Lightweight SD-backed sleep plate metadata (reclaims 480 KB Flash!).
-+// Dark 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/slot{1..10}.bin.
-+// Light 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/light/slot{1..10}.bin.
++// Dark 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/slot{1..12}.bin.
++// Light 48,000-byte 1bpp plates live in dist/sd_assets/screensavers/light/slot{1..12}.bin.
 +#pragma once
 +
 +#include <cstddef>
@@ -3744,7 +3744,7 @@ index 0000000..0000001
 +constexpr int kSleepArtWidth = 800;
 +constexpr int kSleepArtHeight = 480;
 +constexpr size_t kSleepArtBytes = 48000u;
-+constexpr int kSleepArtCount = 10;
++constexpr int kSleepArtCount = 12;
 +
 +static constexpr const char* kSleepArtFiles[kSleepArtCount] = {
 +    "/screensavers/slot1.bin",
@@ -3757,6 +3757,8 @@ index 0000000..0000001
 +    "/screensavers/slot8.bin",
 +    "/screensavers/slot9.bin",
 +    "/screensavers/slot10.bin",
++    "/screensavers/slot11.bin",
++    "/screensavers/slot12.bin",
 +};
 +
 +static constexpr const char* kSleepArtLightFiles[kSleepArtCount] = {
@@ -3770,6 +3772,8 @@ index 0000000..0000001
 +    "/screensavers/light/slot8.bin",
 +    "/screensavers/light/slot9.bin",
 +    "/screensavers/light/slot10.bin",
++    "/screensavers/light/slot11.bin",
++    "/screensavers/light/slot12.bin",
 +};
 +
 +static constexpr const char* kSleepArtNames[kSleepArtCount] = {
@@ -3783,17 +3787,19 @@ index 0000000..0000001
 +    "Books, Skull & Jar",
 +    "Canyon Campfire",
 +    "The Sublime Sun",
++    "Mario World",
++    "LA Galaxy",
 +};
 +
 +static constexpr bool kSleepArtPortrait[kSleepArtCount] = {
-+    true, true, true, true, true, true, true, true, true, true,
++    true, true, true, true, true, true, true, true, true, true, false, true,
 +};
 diff --git a/lib/games_core/HighScoreStore.h b/lib/games_core/HighScoreStore.h
 new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/lib/games_core/HighScoreStore.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,87 @@
 +// Pure C++17 CRC32-guarded persistent Arcade High Scores & OS Settings store.
 +#pragma once
 +
@@ -3812,8 +3818,8 @@ index 0000000..0000001
 +  uint32_t chessSolved = 0u;
 +  uint32_t maxInkStreak = 0u;
 +  uint8_t themeId = 1u;         // 0=Paper Classic, 1=Night Ink (default)
-+  uint16_t sleepMask = 0x03FFu;  // 10-bit enable mask for sleep slots 1..10 (low 8 in [25], inv high 2 in [27] bits 5..6)
-+  uint8_t pinnedSleep = 0xFFu;   // 0xFF = rotate enabled slots, 0..9 = pinned
++  uint16_t sleepMask = 0x0FFFu;  // 12-bit enable mask for sleep slots 1..12 ([25]=0..7, ~[27]b5..6=8..9, ~[24]b3..4=10..11)
++  uint8_t pinnedSleep = 0xFFu;   // 0xFF = rotate enabled slots, 0..11 = pinned
 +  uint8_t sleepPolarityMode = 0u;  // bits 0..1 of [27]: 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
 +  uint8_t refreshCadenceIdx = 0u;  // bits 2..3 of [27]: 0=10, 1=20, 2=30, 3=OFF
 +  bool deckShuffle = false;        // bit 4 of [27]: shuffle InkCards queue
@@ -3839,8 +3845,10 @@ index 0000000..0000001
 +    appendU32Le(&out[12], minesWon);
 +    appendU32Le(&out[16], chessSolved);
 +    appendU32Le(&out[20], maxInkStreak);
-+    out[24] = (themeId == 1u) ? 1u : 0u;
-+    const uint16_t sm = sleepMask == 0u ? 0x03FFu : static_cast<uint16_t>(sleepMask & 0x03FFu);
++    const uint16_t sm = sleepMask == 0u ? 0x0FFFu : static_cast<uint16_t>(sleepMask & 0x0FFFu);
++    // Store inverted bits [10..11] in [24] bits 3..4 so legacy .sav files (bits 3..4 == 00) keep slots 11 & 12 enabled.
++    const uint8_t topDisabled = static_cast<uint8_t>((~(sm >> 10)) & 0x03u);
++    out[24] = static_cast<uint8_t>(((themeId == 1u) ? 1u : 0u) | (topDisabled << 3));
 +    out[25] = static_cast<uint8_t>(sm & 0xFFu);
 +    out[26] = pinnedSleep;
 +    const uint8_t pol = sleepPolarityMode <= 3u ? sleepPolarityMode : 0u;
@@ -3862,12 +3870,15 @@ index 0000000..0000001
 +    minesWon = readU32Le(&data[12]);
 +    chessSolved = readU32Le(&data[16]);
 +    maxInkStreak = readU32Le(&data[20]);
-+    themeId = (data[24] == 1u) ? 1u : 0u;
++    const uint8_t rawTheme = static_cast<uint8_t>(data[24] & 0x07u);
++    themeId = (rawTheme == 1u) ? 1u : 0u;
 +    const uint8_t hiDisabled = static_cast<uint8_t>((data[27] >> 5) & 0x03u);
++    const uint8_t topDisabled = static_cast<uint8_t>((data[24] >> 3) & 0x03u);
 +    const uint16_t hiMask = static_cast<uint16_t>(((~hiDisabled) & 0x03u) << 8);
-+    const uint16_t loadedMask = static_cast<uint16_t>(data[25]) | hiMask;
-+    sleepMask = loadedMask == 0u ? 0x03FFu : loadedMask;
-+    pinnedSleep = (data[26] < 10u || data[26] == 0xFFu) ? data[26] : 0xFFu;
++    const uint16_t topMask = static_cast<uint16_t>(((~topDisabled) & 0x03u) << 10);
++    const uint16_t loadedMask = static_cast<uint16_t>(data[25]) | hiMask | topMask;
++    sleepMask = loadedMask == 0u ? 0x0FFFu : loadedMask;
++    pinnedSleep = (data[26] < 12u || data[26] == 0xFFu) ? data[26] : 0xFFu;
 +    sleepPolarityMode = static_cast<uint8_t>(data[27] & 0x03u);
 +    refreshCadenceIdx = static_cast<uint8_t>((data[27] >> 2) & 0x03u);
 +    deckShuffle = (data[27] & 0x10u) != 0u;
@@ -3940,7 +3951,7 @@ index 7d974c2..6a3747a
  
  namespace {
 +RTC_DATA_ATTR uint8_t s_sleepArtIndex = 0;
-+RTC_DATA_ATTR uint16_t s_sleepArtMask = 0x03FFu;
++RTC_DATA_ATTR uint16_t s_sleepArtMask = 0x0FFFu;
 +RTC_DATA_ATTR uint16_t s_prevSleepBattPct = 0xFFFFu;
 +RTC_DATA_ATTR int16_t s_lastSleepBattDelta = 0;
 +RTC_DATA_ATTR uint8_t s_sleepArtPinned = 0xFFu;
@@ -4001,7 +4012,7 @@ index 7d974c2..6a3747a
 +}
  
 +uint8_t SleepActivity::nextArtIndex() {
-+  const uint16_t mask = (s_sleepArtMask & 0x03FFu) == 0u ? 0x03FFu : static_cast<uint16_t>(s_sleepArtMask & 0x03FFu);
++  const uint16_t mask = (s_sleepArtMask & 0x0FFFu) == 0u ? 0x0FFFu : static_cast<uint16_t>(s_sleepArtMask & 0x0FFFu);
 +  const uint16_t curBit = static_cast<uint16_t>(1u << static_cast<unsigned>(s_sleepArtIndex % kSleepArtCount));
 +  uint16_t remaining = 0u;
 +  if (s_sleepBagInit == 0u) {
@@ -4031,7 +4042,7 @@ index 7d974c2..6a3747a
 +}
 +
 +void SleepActivity::setArtIndex(uint8_t idx) { s_sleepArtIndex = static_cast<uint8_t>(idx % kSleepArtCount); }
-+void SleepActivity::setSleepMask(uint16_t mask) { s_sleepArtMask = (mask & 0x03FFu) == 0u ? 0x03FFu : static_cast<uint16_t>(mask & 0x03FFu); }
++void SleepActivity::setSleepMask(uint16_t mask) { s_sleepArtMask = (mask & 0x0FFFu) == 0u ? 0x0FFFu : static_cast<uint16_t>(mask & 0x0FFFu); }
 +uint16_t SleepActivity::getSleepMask() { return s_sleepArtMask; }
 +void SleepActivity::setPinnedArt(uint8_t idx) { s_sleepArtPinned = idx < kSleepArtCount ? idx : 0xFFu; }
 +uint8_t SleepActivity::getPinnedArt() { return s_sleepArtPinned; }
@@ -4654,7 +4665,7 @@ index 0000000..0000001
 +void GamesActivity::refreshDiagnosticsAssets(bool scanFreeSpace) {
 +  diagSlotsOk = 0;
 +  diagLightSlotsOk = 0;
-+  for (int s = 1; s <= 10; ++s) {
++  for (int s = 1; s <= 12; ++s) {
 +    const std::string dp = "/screensavers/slot" + std::to_string(s) + ".bin";
 +    HalFile df;
 +    if (Storage.openFileForRead("DIAG", dp, df) && df && df.size() == 48000u) ++diagSlotsOk;

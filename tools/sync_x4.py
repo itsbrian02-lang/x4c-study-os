@@ -846,7 +846,7 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
         local_dir = assets_root / sub
         sd_dir = sd_root / sub
         ok = 0
-        for s in range(1, 11):
+        for s in range(1, 13):
             lp = local_dir / f"slot{s}.bin"
             sp = sd_dir / f"slot{s}.bin"
             if not lp.is_file() or not sp.is_file():
@@ -860,7 +860,7 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
             else:
                 print(f"  MISMATCH {label} slot{s}.bin ({sp.stat().st_size} B)")
                 errors += 1
-        print(f"SD {label}: {ok}/10 verified")
+        print(f"SD {label}: {ok}/12 verified")
         lp_leaf = local_dir / "home_leaf.bin"
         sp_leaf = sd_dir / "home_leaf.bin"
         if lp_leaf.is_file():

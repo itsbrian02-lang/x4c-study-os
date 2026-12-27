@@ -176,8 +176,8 @@ void testChessAndHighScores() {
   hs.chessSolved = 6u;
   hs.maxInkStreak = 12u;
   hs.themeId = 0u;  // 0=Paper Classic, 1=Night Ink (Retro Terminal removed in v10.5)
-  hs.sleepMask = 0x023Du;  // slot 9 disabled, slot 10 enabled (10-bit mask)
-  hs.pinnedSleep = 9u;     // valid slot 10 index
+  hs.sleepMask = 0x0A3Du;  // slot 9 disabled, slot 10 enabled, slot 11 disabled, slot 12 enabled (12-bit mask)
+  hs.pinnedSleep = 11u;    // valid slot 12 index
   for (uint8_t mode = 0u; mode <= 3u; ++mode) {
     hs.sleepPolarityMode = mode;
     std::vector<uint8_t> mb;
@@ -185,10 +185,10 @@ void testChessAndHighScores() {
     games::HighScoreData mbBack;
     assert(mbBack.deserialize(mb.data(), mb.size()));
     assert(mbBack.sleepPolarityMode == mode);
-    assert(mbBack.sleepMask == 0x023Du);
-    assert(mbBack.pinnedSleep == 9u);
+    assert(mbBack.sleepMask == 0x0A3Du);
+    assert(mbBack.pinnedSleep == 11u);
   }
-  // Legacy 8-slot .sav (byte[27] bits 5..6 == 00) auto-enables slots 9 & 10.
+  // Legacy 8-slot .sav (byte[27] bits 5..6 == 00, byte[24] bits 3..4 == 00) auto-enables slots 9..12.
   {
     std::vector<uint8_t> leg(games::HighScoreData::kTotalSize, 0u);
     leg[0] = 'G'; leg[1] = 'H'; leg[2] = 'S'; leg[3] = 'C';
@@ -197,7 +197,7 @@ void testChessAndHighScores() {
                        games::crc32Bytes(leg.data(), games::HighScoreData::kPayloadSize));
     games::HighScoreData legBack;
     assert(legBack.deserialize(leg.data(), leg.size()));
-    assert(legBack.sleepMask == 0x03FFu);
+    assert(legBack.sleepMask == 0x0FFFu);
   }
   // Out-of-range sleepPolarityMode (> 3) clamps cleanly to 0 (AUTO).
   hs.sleepPolarityMode = 9u;
@@ -228,12 +228,12 @@ void testChessAndHighScores() {
   hs.sleepPolarityMode = 2u;
   hs.refreshCadenceIdx = 1u;
   hs.deckShuffle = false;
-  hs.sleepMask = 0x023Du;
+  hs.sleepMask = 0x0A3Du;
   std::vector<uint8_t> buf;
   hs.serialize(buf);
   games::HighScoreData back;
   assert(back.deserialize(buf.data(), buf.size()));
-  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 0u && back.sleepMask == 0x023Du &&
+  assert(back.best2048 == 4096u && back.chessSolved == 6u && back.themeId == 0u && back.sleepMask == 0x0A3Du &&
          back.sleepPolarityMode == 2u);
   buf[10] ^= 0x55u;
   assert(!back.deserialize(buf.data(), buf.size()));
@@ -247,41 +247,42 @@ void testChessAndHighScores() {
     bad[off] ^= 0x01u;
     games::HighScoreData fresh;
     assert(!fresh.deserialize(bad.data(), bad.size()));
-    assert(fresh.sleepMask == 0x03FFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu &&
+    assert(fresh.sleepMask == 0x0FFFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu &&
            fresh.themeId == 1u && fresh.sleepPolarityMode == 0u);
   }
   const size_t badSizes[4] = {0u, 4u, 28u, games::HighScoreData::kTotalSize - 1u};
   for (size_t sz : badSizes) {
     games::HighScoreData fresh;
     assert(!fresh.deserialize(sz == 0u ? nullptr : good.data(), sz));
-    assert(fresh.sleepMask == 0x03FFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu);
+    assert(fresh.sleepMask == 0x0FFFu && fresh.refreshCadenceIdx == 0u && fresh.pinnedSleep == 0xFFu);
   }
   std::vector<uint8_t> over = good;
   over.push_back(0xAAu);
   games::HighScoreData freshOver;
   assert(!freshOver.deserialize(over.data(), over.size()));
-  assert(freshOver.sleepMask == 0x03FFu && freshOver.pinnedSleep == 0xFFu);
+  assert(freshOver.sleepMask == 0x0FFFu && freshOver.pinnedSleep == 0xFFu);
 
-  // Valid CRC with invalid pinnedSleep (>9 and != 0xFF), zero sleepMask, and legacy/out-of-range themeId (>= 2).
+  // Valid CRC with invalid pinnedSleep (>11 and != 0xFF), zero sleepMask, and legacy/out-of-range themeId (>= 2).
   {
     std::vector<uint8_t> adv = good;
+    adv[24] = static_cast<uint8_t>((adv[24] & 0x07u) | (0x03u << 3));  // top bits inverted => slots 11 & 12 disabled
     adv[25] = 0x00u;
-    adv[26] = 10u;
+    adv[26] = 12u;
     adv[27] = static_cast<uint8_t>(adv[27] | (0x03u << 5));  // hi bits inverted => slots 9 & 10 disabled -> mask=0
     games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
                        games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
     games::HighScoreData advBack;
     assert(advBack.deserialize(adv.data(), adv.size()));
-    assert(advBack.sleepMask == 0x03FFu && advBack.pinnedSleep == 0xFFu);
+    assert(advBack.sleepMask == 0x0FFFu && advBack.pinnedSleep == 0xFFu);
 
     // Legacy Retro Terminal (2) and out-of-range themeId (3) both clamp safely to Paper Classic (0).
     for (uint8_t legacyTheme : {uint8_t{2u}, uint8_t{3u}}) {
-      adv[24] = legacyTheme;
+      adv[24] = static_cast<uint8_t>(legacyTheme | (0x03u << 3));
       games::appendU32Le(&adv[games::HighScoreData::kPayloadSize],
                          games::crc32Bytes(adv.data(), games::HighScoreData::kPayloadSize));
       games::HighScoreData clampedTheme;
       assert(clampedTheme.deserialize(adv.data(), adv.size()));
-      assert(clampedTheme.themeId == 0u && clampedTheme.sleepMask == 0x03FFu && clampedTheme.pinnedSleep == 0xFFu);
+      assert(clampedTheme.themeId == 0u && clampedTheme.sleepMask == 0x0FFFu && clampedTheme.pinnedSleep == 0xFFu);
     }
   }
 }
