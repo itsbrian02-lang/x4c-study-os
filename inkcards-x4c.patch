@@ -2074,10 +2074,10 @@ index 0000000..8866089
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
 new file mode 100644
-index 0000000..a4c177c
+index 0000000..7c1cca1
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,520 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2114,7 +2114,32 @@ index 0000000..a4c177c
 +  return static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, sum));
 +}
 +
-+size_t yearBucket(uint32_t day) { return static_cast<size_t>((day / 30u) % 12u); }
++struct CivilDate {
++  int year;
++  unsigned month;  // 1..12 (Jan=1 .. Dec=12)
++  unsigned day;    // 1..31
++};
++
++// Howard Hinnant's exact civil-from-days algorithm (pure C++17, handles all leap years).
++CivilDate civilFromEpochDay(uint32_t epochDay) {
++  const int64_t z = static_cast<int64_t>(epochDay) + 719468;
++  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
++  const unsigned doe = static_cast<unsigned>(z - era * 146097);
++  const unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
++  int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
++  const unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
++  const unsigned mp = (5u * doy + 2u) / 153u;
++  const unsigned d = doy - (153u * mp + 2u) / 5u + 1u;
++  const unsigned m = mp + (mp < 10u ? 3u : -9u);
++  y += (m <= 2u);
++  return CivilDate{y, m, d};
++}
++
++// Distinct Gregorian calendar month bucket: Jan=0, Feb=1, ..., Dec=11.
++size_t yearBucket(uint32_t day) {
++  const CivilDate cd = civilFromEpochDay(day);
++  return (cd.month >= 1u && cd.month <= 12u) ? static_cast<size_t>(cd.month - 1u) : 0u;
++}
 +
 +bool truncatedTitleEquals(const char* stored, const char* incoming) {
 +  for (size_t i = 0u; i + 1u < kReadingStatsTitleCap; ++i) {
@@ -2272,16 +2297,20 @@ index 0000000..a4c177c
 +  }
 +  monthlyMinutes = rollingMonthlyMinutes();
 +
-+  // Clear elapsed monthly buckets for yearly rollup
-+  const uint32_t monthsElapsed = (todayDay / 30u) - (lastReadDay / 30u);
-+  if (monthsElapsed >= 12u) {
++  // Calendar-year & calendar-month rollover:
++  // - Crossing Jan 1 (e.g., 2026-12-31 -> 2027-01-01) resets all 12 yearly buckets
++  //   so prior-year stats never impact the new year, while preserving streakDays if delta == 1.
++  // - Within the same year, Jan..Dec are distinct buckets (0..11) and skipped/new months zero cleanly.
++  const CivilDate prevDate = civilFromEpochDay(lastReadDay);
++  const CivilDate curDate = civilFromEpochDay(todayDay);
++  if (curDate.year > prevDate.year) {
 +    for (size_t i = 0u; i < 12u; ++i) {
 +      yearlyPages[i] = 0u;
 +      yearlyMinutes[i] = 0u;
 +    }
-+  } else {
-+    for (uint32_t m = 1u; m <= monthsElapsed; ++m) {
-+      const size_t b = yearBucket(lastReadDay + m * 30u);
++  } else if (curDate.month > prevDate.month) {
++    for (unsigned m = prevDate.month + 1u; m <= curDate.month; ++m) {
++      const size_t b = static_cast<size_t>(m - 1u);
 +      yearlyPages[b] = 0u;
 +      yearlyMinutes[b] = 0u;
 +    }
@@ -4606,7 +4635,7 @@ index 0000000..6e07c37
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..ce7faa6 100644
+index 9e59ed5..a97c5e7 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4734,7 +4763,7 @@ index 9e59ed5..ce7faa6 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.7 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.8 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).

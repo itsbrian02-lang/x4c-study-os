@@ -834,6 +834,23 @@ void testReadingStats() {
     assert(r3.rollingMonthlyMinutes() == 20u);
     assert(r3.averagePagesPerHour30d() == 30u);  // 10 pages * 60 / 20 mins = 30 p/hr
   }
+
+  // Gregorian calendar month & year rollover (2026-12-31 -> 2027-01-01 resets yearly, keeps streak).
+  {
+    inkcards::ReadingStats cal;
+    constexpr uint32_t k2026Dec31 = 20818u;
+    constexpr uint32_t k2027Jan01 = 20819u;
+    constexpr uint32_t k2027Feb01 = 20850u;
+    cal.recordSession(k2026Dec31, 40u, 60u, "Dune", 10u, false);
+    assert(cal.yearlyPages[11] == 40u && cal.yearlyMinutes[11] == 60u && cal.streakDays == 1u);
+    cal.recordSession(k2027Jan01, 15u, 20u, "Dune", 15u, false);
+    assert(cal.streakDays == 2u);  // streak survives year rollover!
+    assert(cal.yearlyPages[11] == 0u && cal.yearlyMinutes[11] == 0u);  // 2026 cleared!
+    assert(cal.yearlyPages[0] == 15u && cal.yearlyMinutes[0] == 20u);   // Jan 2027 bucket
+    cal.recordSession(k2027Feb01, 25u, 30u, "Dune", 20u, false);
+    assert(cal.yearlyPages[0] == 15u && cal.yearlyPages[1] == 25u);  // Jan & Feb distinct
+    assert(cal.yearlyPagesSum() == 40u && cal.yearlyMinutesSum() == 50u);
+  }
 }
 
 void testBookLedger() {
