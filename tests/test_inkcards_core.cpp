@@ -715,9 +715,9 @@ void testReadingStats() {
   assert(pbl.weeklyPages() == 22u && pbl.monthlyPages() == 22u && pbl.yearlyPagesSum() == 22u);
   assert(pbl.weeklyMinutes() == 74u && pbl.todayMinutes == 2u);
   assert(pbl.dailyGoalMinutes == inkcards::kDefaultDailyGoalMinutes);
-  assert(pbl.goalProgressPercent() == 10u);
-  pbl.recordSession(601u, 8u, 18u, "The Road", 6u, false);
-  assert(pbl.todayMinutes == 20u && pbl.goalProgressPercent() == 100u);
+  assert(pbl.goalProgressPercent() == 3u);
+  pbl.recordSession(601u, 8u, 58u, "The Road", 6u, false);
+  assert(pbl.todayMinutes == 60u && pbl.goalProgressPercent() == 100u);
 
   // Window pruning across 35 days clears 7d & 30d windows, resets streak, preserves yearly bucket sum.
   pbl.rolloverToDay(636u);
@@ -738,7 +738,7 @@ void testReadingStats() {
   assert(inkcards::ReadingStats::verifyCrc(lmr));
   inkcards::ReadingStats migrated;
   assert(migrated.load(lmr));
-  assert(migrated.totalPages == 42u && migrated.totalMinutes == 35u && migrated.dailyGoalMinutes == 20u);
+  assert(migrated.totalPages == 42u && migrated.totalMinutes == 35u && migrated.dailyGoalMinutes == 60u);
 
   // booksFinished dedupe: exiting same finished book repeatedly only counts once.
   inkcards::ReadingStats fin;
