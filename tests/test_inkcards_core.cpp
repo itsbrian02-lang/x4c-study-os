@@ -802,17 +802,17 @@ void testReadingStats() {
     const uint32_t crc =
         inkcards::crc32Finalize(inkcards::crc32Update(0xFFFFFFFFu, v2.data(), inkcards::kReadingStatsV2PayloadSize));
     putU32(inkcards::kReadingStatsV2PayloadSize, crc);
-    inkcards::MemoryReader mr(v2);
-    inkcards::ReadingStats migrated;
-    assert(migrated.load(mr));
-    assert(migrated.streakDays == 3u && migrated.bestStreakDays == 7u);
-    assert(migrated.lastKnownEpochDay == 20813u);
-    assert(migrated.minsForDaysAgo(0u) == 25u);
-    assert(migrated.minsForDaysAgo(1u) == 15u);
-    assert(migrated.rollingMonthlyMinutes() == 40u);
+    inkcards::MemoryReader mrV2(v2);
+    inkcards::ReadingStats migratedV2;
+    assert(migratedV2.load(mrV2));
+    assert(migratedV2.streakDays == 3u && migratedV2.bestStreakDays == 7u);
+    assert(migratedV2.lastKnownEpochDay == 20813u);
+    assert(migratedV2.minsForDaysAgo(0u) == 25u);
+    assert(migratedV2.minsForDaysAgo(1u) == 15u);
+    assert(migratedV2.rollingMonthlyMinutes() == 40u);
     // Goal progress clamps denominator to max(60, dailyGoalMinutes)
-    migrated.dailyGoalMinutes = 20u;
-    assert(migrated.goalProgressPercent() == 41u);  // 25*100/60 = 41
+    migratedV2.dailyGoalMinutes = 20u;
+    assert(migratedV2.goalProgressPercent() == 41u);  // 25*100/60 = 41
   }
 
   // minsPerDay30 ring buffer rollover + offline NEW DAY advancement + resolveEffectiveDay().
