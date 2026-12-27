@@ -3098,7 +3098,7 @@ index 809dc64..3b2e378 100644
    // openSection jumps straight into one group (End = the section list).
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
-index 0000000..8dcc8e2
+index 0000000..5ce09c2
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
 @@ -0,0 +1,739 @@
@@ -3277,7 +3277,7 @@ index 0000000..8dcc8e2
 +  }
 +  if (showBattery) {
 +    rx -= 36;
-+    drawBatteryGlyph(r, rx, midY + 3, battPct, p.ink);
++    drawBatteryGlyph(r, rx, midY + 5, battPct, p.ink);
 +  }
 +  r.fillRect(0, kHeaderH - 1, width, 1, p.ink);
 +}
@@ -3797,7 +3797,7 @@ index 0000000..8dcc8e2
 +  }
 +  if (showBattery) {
 +    rx -= 36;
-+    drawBatteryGlyph(r, rx, std::max(2, (barBottom - 13) / 2), battPct, p.ink);
++    drawBatteryGlyph(r, rx, std::max(2, (barBottom - 13) / 2) + 2, battPct, p.ink);
 +  }
 +  r.fillRect(0, barBottom, width, 2, p.ink);
 +}
