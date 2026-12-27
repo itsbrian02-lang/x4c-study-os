@@ -7544,7 +7544,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,797 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -8170,6 +8170,66 @@ index 0000000..0000001
 +  }
 +}
 +
++// Thick, wavy stippled smoke ribbon drifting diagonally upward & rightward from the joint ember
++// across the bottom signature band into the cropped botanical leaf (zero Flash arrays).
++inline void drawDiagonalSmokeRibbon(const GfxRenderer& r, int x0, int y0, int x1, int y1, bool ink) {
++  const float sx = static_cast<float>(x0);
++  const float sy = static_cast<float>(y0);
++  const float ex = static_cast<float>(x1);
++  const float ey = static_cast<float>(y1);
++  const float spanX = ex - sx;
++  const float spanY = ey - sy;
++  constexpr float kTwoPi = 6.2831853f;
++  constexpr int kSteps = 180;
++  auto mixHash = [](uint32_t v) -> uint32_t {
++    v ^= v >> 16;
++    v *= 0x7feb352du;
++    v ^= v >> 15;
++    v *= 0x846ca68bu;
++    v ^= v >> 16;
++    return v;
++  };
++  auto evalPt = [&](float t, float& ox, float& oy) {
++    // Ease upward early then drift cleanly rightward across the band with a bold S-wave.
++    const float curveX = sx + spanX * std::pow(t, 0.85f);
++    const float curveY = sy + spanY * std::sin(t * 1.5707963f);
++    const float env = std::sin(t * 3.14159265f);
++    const float wave = std::sin(t * 1.85f * kTwoPi) * 14.0f * (0.35f + 0.65f * env);
++    ox = curveX + wave * 0.35f;
++    oy = curveY + wave;
++  };
++  for (int i = 0; i <= kSteps; ++i) {
++    const float t = static_cast<float>(i) / static_cast<float>(kSteps);
++    float px = 0.0f, py = 0.0f;
++    evalPt(t, px, py);
++    float tx = 0.0f, ty = 0.0f;
++    evalPt(std::min(1.0f, t + 0.01f), tx, ty);
++    const float dx = tx - px;
++    const float dy = ty - py;
++    const float len = std::sqrt(dx * dx + dy * dy);
++    const float nx = (len > 0.001f) ? (-dy / len) : 0.0f;
++    const float ny = (len > 0.001f) ? (dx / len) : -1.0f;
++    const float hw = 2.4f + 3.2f * std::sin(t * 3.14159265f);
++    const uint32_t h0 = mixHash(static_cast<uint32_t>(i) * 41u + 23u);
++    const bool fading = (t > 0.85f);
++    if (fading ? ((i % 3) == 0) : ((i % 2) == 0 || (h0 & 3u) != 0u)) {
++      const int coreSz = (t > 0.78f) ? 1 : 2;
++      r.fillRect(static_cast<int>(px) - (coreSz / 2), static_cast<int>(py) - (coreSz / 2), coreSz, coreSz, ink);
++    }
++    for (int side = -1; side <= 1; side += 2) {
++      const uint32_t hs = mixHash(static_cast<uint32_t>(i) * 89u + static_cast<uint32_t>(side + 2) * 37u);
++      const float frac = static_cast<float>(side) * (0.48f + 0.52f * static_cast<float>(hs & 7u) / 7.0f);
++      const uint32_t thresh = fading ? 2u : 5u;
++      if (((hs >> 4) & 7u) < thresh) {
++        const int fx = static_cast<int>(px + nx * hw * frac);
++        const int fy = static_cast<int>(py + ny * hw * frac);
++        const int sz = (t < 0.65f && ((hs >> 8) & 3u) == 0u) ? 2 : 1;
++        r.fillRect(fx - (sz / 2), fy - (sz / 2), sz, sz, ink);
++      }
++    }
++  }
++}
++
 +// Scaled-up, high-contrast 1-bit smoking joint colophon silhouette (~1.5x longer, +2px thicker cone).
 +inline void drawJointAccent(const GfxRenderer& r, int cx, int cy, bool ink, bool bg) {
 +  // Wider symmetrical flanking colophon hairline rules and crisp 1px stop ticks.
@@ -8283,7 +8343,7 @@ index 0000000..0000001
 +
 +}  // namespace x4c
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..d410221 100644
+index 2d8d7d5..a12a6c3 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -6,7 +6,11 @@
@@ -8298,7 +8358,7 @@ index 2d8d7d5..d410221 100644
  #include <I18n.h>
  #include <LibraryBuilder.h>
  #include <LibraryIndexFile.h>
-@@ -25,18 +29,265 @@
+@@ -25,18 +29,278 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8505,37 +8565,50 @@ index 2d8d7d5..d410221 100644
 +  }
 +}
 +
-+// Resolve an existing cover BMP path for the current book (checks requested height, then 226px cache).
++// Resolve highest-resolution existing cover BMP path for the current book (prefers homeCoverHeight=400).
 +std::string findExistingCoverPath(const RecentBook& bk, int targetHeight) {
 +  if (bk.coverBmpPath.empty()) return "";
++  const std::string pHi = UITheme::getCoverThumbPath(bk.coverBmpPath, UITheme::getInstance().getMetrics().homeCoverHeight);
++  if (!pHi.empty() && Storage.exists(pHi.c_str())) return pHi;
 +  const std::string p1 = UITheme::getCoverThumbPath(bk.coverBmpPath, targetHeight);
 +  if (!p1.empty() && Storage.exists(p1.c_str())) return p1;
 +  const std::string p2 = UITheme::getCoverThumbPath(bk.coverBmpPath, 226);
 +  if (!p2.empty() && Storage.exists(p2.c_str())) return p2;
-+  const std::string p3 = UITheme::getCoverThumbPath(bk.coverBmpPath, UITheme::getInstance().getMetrics().homeCoverHeight);
-+  if (!p3.empty() && Storage.exists(p3.c_str())) return p3;
 +  return "";
 +}
 +
-+// Draws the real EPUB cover bitmap proportionally clipped to the slot, or returns false if unavailable.
-+bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int y, int w, int h) {
-+  const std::string path = findExistingCoverPath(bk, h);
++// Draws the real EPUB cover bitmap matching GfxRenderer's exact non-upscaling fit scale and outputs
++// the tightly hugged (outW, outH) dimensions so zero white margin/void surrounds the cover on any theme.
++bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int y, int maxW, int maxH,
++                         int& outW, int& outH) {
++  outW = maxW;
++  outH = maxH;
++  const std::string path = findExistingCoverPath(bk, maxH);
 +  if (path.empty()) return false;
 +  HalFile cf;
 +  bool drawn = false;
 +  if (Storage.openFileForRead("HOME", path, cf) && cf) {
 +    Bitmap bmp(cf);
 +    if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
++      const float bw = static_cast<float>(bmp.getWidth());
++      const float bh = static_cast<float>(bmp.getHeight());
++      float fit = std::min(static_cast<float>(maxW) / bw, static_cast<float>(maxH) / bh);
++      if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap/drawBitmap1Bit never upscale
++      const int drawW = std::max(1, static_cast<int>(std::floor(bw * fit)));
++      const int drawH = std::max(1, static_cast<int>(std::floor(bh * fit)));
 +      const auto clip = r.getClipRect();
 +      const int left = std::max(x, clip[0]);
 +      const int top = std::max(y, clip[1]);
-+      r.setClipRect(left, top, std::max(0, std::min(x + w, clip[0] + clip[2]) - left),
-+                    std::max(0, std::min(y + h, clip[1] + clip[3]) - top));
-+      // GfxRenderer::drawBitmap BW mode only sets black ink pixels; always paint a white paper backing first
-+      // so covers never turn into solid black rectangles under Night Ink.
-+      r.fillRect(x, y, w, h, false);
-+      drawn = r.drawBitmap(bmp, x, y, w, h);
++      r.setClipRect(left, top, std::max(0, std::min(x + drawW, clip[0] + clip[2]) - left),
++                    std::max(0, std::min(y + drawH, clip[1] + clip[3]) - top));
++      // Paint white backing ONLY under the exact rendered bitmap rect (0px inner margin, zero white void).
++      r.fillRect(x, y, drawW, drawH, false);
++      drawn = r.drawBitmap(bmp, x, y, drawW, drawH);
 +      r.setClipRect(clip[0], clip[1], clip[2], clip[3]);
++      if (drawn) {
++        outW = drawW;
++        outH = drawH;
++      }
 +    }
 +  }
 +  homeSafeClose(cf);
@@ -8565,7 +8638,7 @@ index 2d8d7d5..d410221 100644
    return count;
  }
  
-@@ -299,6 +550,62 @@ void HomeActivity::onEnter() {
+@@ -299,6 +563,62 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8628,7 +8701,7 @@ index 2d8d7d5..d410221 100644
    const auto base = static_cast<int>(recentBooks.size());
    selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
  
-@@ -381,11 +688,85 @@ void HomeActivity::loop() {
+@@ -381,11 +701,85 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -8714,7 +8787,7 @@ index 2d8d7d5..d410221 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +936,202 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +949,218 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8750,7 +8823,7 @@ index 2d8d7d5..d410221 100644
 -  std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
 -                                        tr(STR_SETTINGS_TITLE)};
 -  std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
-+  // X4C OS v10.9 // Swiss-Brutalist Full-Bleed Home Screen (zero nested boxes, pure 1-bit).
++  // X4C OS v10.10 // Swiss-Brutalist Full-Bleed Home: Tight Cover Fit, 80px+ Grid & Signature Band.
 +  const auto p = x4c::makePalette(homeThemeId);
 +  display.setInverted(false);
 +  renderer.clearScreen(p.bgByte);
@@ -8770,33 +8843,37 @@ index 2d8d7d5..d410221 100644
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad);
 +
-+  // 2. Full-Bleed Editorial Hero (top ~45% of 480x800, zero enclosing card box).
++  // 2. Full-Bleed Editorial Hero (0px white void: frame hugs exact rendered cover bitmap).
 +  const bool isPortrait = pageHeight > 600;
 +  const int heroTop = headerBottom + 2;
 +  const int thumbX = sidePad;
 +  const int thumbY = heroTop + (isPortrait ? 20 : 12);
-+  const int thumbW = isPortrait ? 175 : 112;
-+  const int thumbH = isPortrait ? 265 : 168;
++  const int maxCoverW = isPortrait ? 196 : 112;
++  const int maxCoverH = isPortrait ? 294 : 168;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
++  int coverW = maxCoverW;
++  int coverH = maxCoverH;
 +  const bool coverDrawn = !recentBooks.empty() &&
-+                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, thumbW, thumbH);
++                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, maxCoverW, maxCoverH,
++                                              coverW, coverH);
 +  if (!coverDrawn) {
 +    // Stark editorial spine plate when cover cache is absent.
-+    renderer.fillRect(thumbX, thumbY, thumbW, thumbH, p.bg);
-+    renderer.fillRect(thumbX + 16, thumbY, 2, thumbH, p.ink);
-+    renderer.fillRect(thumbX + 32, thumbY + 34, thumbW - 50, 3, p.ink);
-+    renderer.fillRect(thumbX + 32, thumbY + 48, (thumbW - 50) / 2, 1, p.ink);
-+    renderer.fillRect(thumbX + 32, thumbY + thumbH - 34, thumbW - 50, 1, p.ink);
++    renderer.fillRect(thumbX, thumbY, coverW, coverH, p.bg);
++    renderer.fillRect(thumbX + 18, thumbY, 2, coverH, p.ink);
++    renderer.fillRect(thumbX + 36, thumbY + 38, coverW - 56, 3, p.ink);
++    renderer.fillRect(thumbX + 36, thumbY + 52, (coverW - 56) / 2, 1, p.ink);
++    renderer.fillRect(thumbX + 36, thumbY + coverH - 36, coverW - 56, 1, p.ink);
 +  }
-+  renderer.drawRect(thumbX, thumbY, thumbW, thumbH, 1, p.ink);
++  // Crisp 1px border tightly hugging exact rendered cover dimensions (zero inner margin).
++  renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
 +
-+  const int infoX = thumbX + thumbW + (isPortrait ? 17 : 16);
++  const int infoX = thumbX + coverW + (isPortrait ? 18 : 16);
 +  const int infoRight = pageWidth - sidePad;
 +  const int infoW = std::max(80, infoRight - infoX);
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
 +
-+  // RESUME pill: solid inverted when hero is selected, crisp 1px outline when unfocused.
++  // RESUME pill aligned flush with cover top (solid inverted when focused, 1px outline when unfocused).
 +  const char* pillTxt = recentBooks.empty() ? "READING" : "RESUME";
 +  const int pillPadX = 10;
 +  const int pillPadY = 3;
@@ -8815,21 +8892,21 @@ index 2d8d7d5..d410221 100644
 +    const auto& bk = recentBooks.front();
 +    heroProg = continueReadingProgress >= 0 ? (continueReadingProgress > 100 ? 100 : continueReadingProgress) : 0;
 +    const std::string durStr = inkcards::ReadingStats::formatDuration(homeLastBookMinutes);
-+    const int titleTop = thumbY + pillH + (isPortrait ? 18 : 10);
++    const int titleTop = thumbY + pillH + (isPortrait ? 20 : 10);
 +    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, isPortrait ? 3 : 2);
 +    int ty = titleTop;
 +    for (const auto& ln : titleLines) {
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
 +      ty += titleLh;
 +    }
-+    if (!bk.author.empty() && ty + 8 + smallLh < thumbY + thumbH - (isPortrait ? 64 : 44)) {
++    if (!bk.author.empty() && ty + 8 + smallLh < thumbY + coverH - (isPortrait ? 68 : 44)) {
 +      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
 +      renderer.drawText(SMALL_FONT_ID, infoX, ty + 8, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
 +    }
-+    // Stacked TIME / % metadata anchored cleanly to bottom of the cover baseline.
++    // Stacked TIME / % metadata anchored flush with cover bottom baseline.
 +    const std::string timeStr = std::string("TIME ") + (durStr.empty() ? "0m" : durStr);
 +    const std::string pctLbl = std::to_string(heroProg) + "%";
-+    const int pctY = thumbY + thumbH - titleLh;
++    const int pctY = thumbY + coverH - titleLh;
 +    const int timeY = pctY - smallLh - 6;
 +    renderer.drawText(SMALL_FONT_ID, infoX, timeY, timeStr.c_str(), p.ink, EpdFontFamily::REGULAR);
 +    renderer.drawText(UI_12_FONT_ID, infoX, pctY, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
@@ -8839,17 +8916,18 @@ index 2d8d7d5..d410221 100644
 +    renderer.drawText(SMALL_FONT_ID, infoX, titleTop + titleLh + 8, "No active book yet", p.ink,
 +                      EpdFontFamily::REGULAR);
 +  }
-+
-+  // Full-width 6px solid 1-bit progress bar (edge-to-edge divider between reading and the OS).
-+  const int barY = thumbY + thumbH + (isPortrait ? 23 : 14);
-+  const int barH = 6;
+ 
++  // Full-width 10px progress instrument: 1px outer border, 1px inner gap, solid 6px fill bar.
++  const int barY = thumbY + coverH + (isPortrait ? 22 : 14);
++  const int barH = 10;
 +  renderer.drawRect(0, barY, pageWidth, barH, 1, p.ink);
 +  if (heroProg > 0) {
-+    const int fillW = std::max(3, (pageWidth * heroProg) / 100);
-+    renderer.fillRect(0, barY, fillW, barH, p.ink);
++    const int maxFillW = pageWidth - 4;
++    const int fillW = std::max(6, (maxFillW * heroProg) / 100);
++    renderer.fillRect(2, barY + 2, std::min(maxFillW, fillW), 6, p.ink);
 +  }
- 
-+  // 3. High-Density Two-Column Typographic Command List (zero telemetry, zero 01-06 clutter).
++
++  // 3. Proportioned 2-Column Command List (~78-92px rows, quiet right-aligned 01-06 indices).
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
@@ -8861,19 +8939,24 @@ index 2d8d7d5..d410221 100644
 -    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
 -    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
 +    tiles.insert(tiles.begin() + 2, {hasPlugins ? "PLUGINS" : "OPDS", 6});
-+  }
-+
+   }
+ 
+-  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+-    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+-    menuIcons.insert(menuIcons.begin(), Book);
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
 +  const int listTop = barY + barH;
-+  const int rowH = isPortrait ? 54 : 46;
++  const int sigTargetH = isPortrait ? 116 : 56;
++  const int availForList = std::max(rows * 52, footY - sigTargetH - listTop);
++  const int rowH = isPortrait ? std::min(92, std::max(78, availForList / rows)) : 46;
 +  const int listH = rows * rowH;
 +  const int listBottom = listTop + listH;
 +  const int colW = pageWidth / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
 +
-+  // Draw rows with solid inverted selection + bold 4px left-edge notch.
 +  for (int i = 0; i < static_cast<int>(tiles.size()); ++i) {
 +    const int col = i % cols;
 +    const int row = i / cols;
@@ -8887,31 +8970,22 @@ index 2d8d7d5..d410221 100644
 +      // Bold 4px left-edge notch separated by a crisp 2px slit.
 +      renderer.fillRect(tx + 4, ty, 2, rowH, p.bg);
 +    }
-+    const int icx = tx + (sel ? 38 : 36);
++    const int icx = tx + (sel ? 40 : 38);
 +    const int icy = ty + rowH / 2;
 +    drawHomeVectorIcon(renderer, tiles[i].iconKind, icx, icy, fg);
-+    const int lx = tx + (sel ? 68 : 66);
++    const int lx = tx + (sel ? 70 : 68);
 +    const int ly = ty + (rowH - labelLh) / 2;
 +    renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
-+  }
++    // Quiet right-aligned instrument index numeral (01..07).
++    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
++    const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
++    renderer.drawText(SMALL_FONT_ID, tx + cw - iw - 16, ty + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
+   }
 +  // Crisp 1px horizontal row hairlines + single 1px center column rule.
 +  for (int rIdx = 1; rIdx <= rows; ++rIdx) {
 +    renderer.fillRect(0, listTop + rIdx * rowH - 1, pageWidth, 1, p.ink);
-   }
++  }
 +  renderer.fillRect(colW, listTop, 1, listH, p.ink);
- 
--  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
--    // Insert Continue Reading at the top if enabled in theme
--    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
--    menuIcons.insert(menuIcons.begin(), Book);
-+  // 4. Cropped Zine-Print Botanical Leaf bleeding cleanly off bottom-right margin (zero collisions).
-+  if (footY > listBottom + 24) {
-+    const auto prevClip = renderer.getClipRect();
-+    renderer.setClipRect(0, listBottom, pageWidth, footY - listBottom);
-+    const int leafRad = isPortrait ? 185 : 130;
-+    x4c::drawBotanicalWatermark(renderer, pageWidth - 36, footY - 40, leafRad, p.ink, false);
-+    renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
-   }
  
 -  GUI.drawButtonMenu(
 -      renderer,
@@ -8922,8 +8996,23 @@ index 2d8d7d5..d410221 100644
 -      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
 -      [&menuItems](int index) { return std::string(menuItems[index]); },
 -      [&menuIcons](int index) { return menuIcons[index]; });
-+  // Bigger joint colophon tucked cleanly centered just above the bottom 2px rule.
-+  x4c::drawJointAccent(renderer, pageWidth / 2, footY - 14, p.ink, p.bg);
++  // 4. Intentional Bottom Signature Band (~116-120px):
++  //    Joint colophon (lower-left) -> thick wavy diagonal smoke ribbon -> 1.5x cropped leaf (bottom-right).
++  if (footY > listBottom + 36) {
++    const auto prevClip = renderer.getClipRect();
++    renderer.setClipRect(0, listBottom, pageWidth, footY - listBottom);
++    const int sigH = footY - listBottom;
++    // Larger, bolder cropped botanical leaf (~1.5x v10.9 radius=185 -> 278) bleeding off bottom-right.
++    const int leafRad = isPortrait ? 260 : 160;
++    x4c::drawBotanicalWatermark(renderer, pageWidth - 62, footY + 42, leafRad, p.ink, false);
++    // Joint colophon seated cleanly on the lower-left / center-left of the signature band.
++    const int jointCx = isPortrait ? 132 : 120;
++    const int jointCy = footY - std::max(24, sigH / 3);
++    // Thick, wavy stippled smoke ribbon drifting upward & rightward from the lit ember tip into the leaf.
++    x4c::drawDiagonalSmokeRibbon(renderer, jointCx + 32, jointCy - 5, pageWidth - 134, listBottom + 24, p.ink);
++    x4c::drawJointAccent(renderer, jointCx, jointCy, p.ink, p.bg);
++    renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
++  }
  
 -  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
 -                                            tr(STR_DIR_DOWN));
