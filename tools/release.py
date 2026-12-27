@@ -133,8 +133,11 @@ def main() -> int:
     light_dir = Path("dist/sd_assets/screensavers/light")
     ref_dir = Path("dist/sd_assets/refsheets")
     dark_bins = collect_bin_dir(dark_dir)
-    light_bins = collect_bin_dir(light_dir)
     ref_bins = collect_bin_dir(ref_dir)
+    home_leaf = {
+        "dark": file_receipt(dark_dir / "home_leaf.bin"),
+        "light": file_receipt(light_dir / "home_leaf.bin"),
+    }
 
     sleep_slots = sum(1 for k in dark_bins if re.match(r"^slot\d+\.bin$", k))
     preview_paths = sorted(
@@ -153,7 +156,7 @@ def main() -> int:
         "rollbackFirmware": existing.get("rollbackFirmware", {}),
         "patch": patch_info,
         "sdScreensaversDark": dark_bins,
-        "sdScreensaversLight": light_bins,
+        "sdHomeLeaf": home_leaf,
         "refsheets": ref_bins,
         "fontsManifest": existing.get("fontsManifest", "dist/sd_assets/fonts/manifest.json"),
         "previews": previews,

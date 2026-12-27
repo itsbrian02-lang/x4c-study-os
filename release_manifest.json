@@ -1,7 +1,7 @@
 {
-  "version": "v10.24",
-  "generatedAt": "2026-12-27T05:43:09.198254+00:00",
-  "baseCommit": "b123046",
+  "version": "v11.0",
+  "generatedAt": "2026-12-27T07:53:09.908222+00:00",
+  "baseCommit": "e69328c",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -12,12 +12,12 @@
     "runUrl": "https://github.com/itsbrian02-lang/x4c-study-os/actions/runs/51969184278"
   },
   "patch": {
-    "files": 51,
-    "hunks": 98,
-    "safeCloseCalls": 67,
+    "files": 53,
+    "hunks": 100,
+    "safeCloseCalls": 83,
     "rawCloseCalls": 0,
-    "bytes": 395371,
-    "sha256": "d8d31cb1eb9cdf590ef0b30c0b5c1917fe51a0fd19eba2438fbce93499c5375a"
+    "bytes": 431382,
+    "sha256": "372806c28fa3beba8d17a3b8659423eab759a9c817a782ec62a944ca71e4ee15"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -73,56 +73,12 @@
       "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
     }
   },
-  "sdScreensaversLight": {
-    "slot1.bin": {
-      "bytes": 48000,
-      "sha256": "fadd820ed1d8164bbe8269143d6faa5aea1a1429c2b2ec9d73e66c93d7324425"
+  "sdHomeLeaf": {
+    "dark": {
+      "bytes": 7952,
+      "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
     },
-    "slot2.bin": {
-      "bytes": 48000,
-      "sha256": "764e20794093c97d36b23700624771c13ddefaa30449356b30fc1a284ec5158a"
-    },
-    "slot3.bin": {
-      "bytes": 48000,
-      "sha256": "b1f0e25f797dba70d5379bc6b62c4daac21b5ca47fb6ce1be0527c8afa2593ac"
-    },
-    "slot4.bin": {
-      "bytes": 48000,
-      "sha256": "160de8539b642e5b3477f09a3cb070ba876efac6e2ae3e38bd6cc4eba5033a90"
-    },
-    "slot5.bin": {
-      "bytes": 48000,
-      "sha256": "cab2e65ca13e63585e1ce88a215d9600e413f6574374941d6f61a2dd2472dd8f"
-    },
-    "slot6.bin": {
-      "bytes": 48000,
-      "sha256": "b199e8fceef6b8676d9c440fd5524f9aa71ba1b269e73a1611b4c95c6cef0cb4"
-    },
-    "slot7.bin": {
-      "bytes": 48000,
-      "sha256": "c5a38ae699eabeab4a278ea6ca4d4ce79b8339ee59e8c9a322096c9ced3aed7f"
-    },
-    "slot8.bin": {
-      "bytes": 48000,
-      "sha256": "7238d70a405fa1c24406ed9069e761d318ff70a8da193998d798ad444d7107e8"
-    },
-    "slot9.bin": {
-      "bytes": 48000,
-      "sha256": "d6bddc85dfc9f4475975073e27cd39b3d3d28b59b266f167fedc6d81d50497d2"
-    },
-    "slot10.bin": {
-      "bytes": 48000,
-      "sha256": "7087ea852ae71f3fa9df5fd1d4057edf53bb9397786b4dbfed45747d7db9b5db"
-    },
-    "slot11.bin": {
-      "bytes": 48000,
-      "sha256": "d60d2a90f9673a2ae177cea0cac2238928c453559fd2189ae30ef46552c05427"
-    },
-    "slot12.bin": {
-      "bytes": 48000,
-      "sha256": "129e5c3f491ae15584121210a73d1a1b2d7f6eef6d1bd2b8ec567b9b88f1bfde"
-    },
-    "home_leaf.bin": {
+    "light": {
       "bytes": 7952,
       "sha256": "43382dfe5fab9b34477c38b13eda06aa4e707f681e1c1f3383e6b13ef49f47bd"
     }

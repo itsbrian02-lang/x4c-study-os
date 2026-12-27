@@ -220,14 +220,15 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
 
 
 def parse_reading_stats(rev_path: Path) -> dict | None:
-    """Parse RDST v1 (128 B) or v2 (256 B) binary reading telemetry store (+ CRC32)."""
+    """Parse RDST v1 (128 B), v2 (256 B), or v3 (320 B) binary reading telemetry store (+ CRC32)."""
     data = rev_path.read_bytes()
-    if len(data) not in (128, 256) or data[:4] != b"RDST":
+    if len(data) not in (128, 256, 320) or data[:4] != b"RDST":
         return None
     version = data[4]
-    if (len(data) == 128 and version != 1) or (len(data) == 256 and version != 2):
+    expected_len = {1: 128, 2: 256, 3: 320}.get(version)
+    if expected_len is None or len(data) != expected_len:
         return None
-    payload_len = 124 if version == 1 else 252
+    payload_len = expected_len - 4
     actual_crc = zlib.crc32(data[:payload_len]) & 0xFFFFFFFF
     (stored_crc,) = struct.unpack_from("<I", data, payload_len)
     if actual_crc != stored_crc:
@@ -261,8 +262,10 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     yearly_minutes = total_minutes
     daily_goal_minutes = 60
     today_minutes = 0
+    mins_30d: list[int] = []
+    last_known_epoch_day = last_day if last_day >= 10000 else 0
 
-    if version == 2:
+    if version in (2, 3):
         (daily_goal_minutes,) = struct.unpack_from("<H", data, 118)
         if daily_goal_minutes == 0:
             daily_goal_minutes = 60
@@ -277,6 +280,11 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         monthly_pages = sum(pages_30d)
         yearly_pages = sum(yr_pages_12)
         yearly_minutes = sum(yr_mins_12)
+        if version == 3:
+            mins_30d = list(struct.unpack_from("<30H", data, 252))
+            (saved_epoch,) = struct.unpack_from("<I", data, 312)
+            last_known_epoch_day = saved_epoch or (last_day if last_day >= 10000 else 0)
+            monthly_minutes = sum(mins_30d)
 
     return {
         "file": rev_path.name,
@@ -291,12 +299,14 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "todayMinutes": today_minutes,
         "dailyGoalMinutes": daily_goal_minutes,
         "lastReadDay": last_day,
+        "lastKnownEpochDay": last_known_epoch_day,
         "streakDays": streak_days,
         "bestStreakDays": best_streak_days,
         "weeklyPages": weekly_pages,
         "weeklyMinutes": weekly_minutes,
         "monthlyPages": monthly_pages,
         "monthlyMinutes": monthly_minutes,
+        "minsPerDay30": mins_30d,
         "yearlyPages": yearly_pages,
         "yearlyMinutes": yearly_minutes,
         "pagesPerDay7": pages_7d,
@@ -305,6 +315,46 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "lastBookMinutes": last_book_mins,
         "lastBookSeconds": last_book_secs,
         "lastBookDuration": last_book_dur,
+    }
+
+
+def parse_books_stats(rev_path: Path) -> dict | None:
+    """Parse BKLD v1 per-book reading ledger (12 B hdr + N*64 B recs + 4 B CRC32)."""
+    data = rev_path.read_bytes()
+    if len(data) < 16 or data[:4] != b"BKLD":
+        return None
+    version, _, rec_count, _ = struct.unpack_from("<BBHI", data, 4)
+    if version != 1:
+        return None
+    expected_len = 12 + rec_count * 64 + 4
+    if len(data) != expected_len:
+        return {"file": rev_path.name, "error": "length_mismatch"}
+    payload_end = expected_len - 4
+    actual_crc = zlib.crc32(data[:payload_end]) & 0xFFFFFFFF
+    (stored_crc,) = struct.unpack_from("<I", data, payload_end)
+    if actual_crc != stored_crc:
+        return {"file": rev_path.name, "error": "crc_mismatch"}
+    books = []
+    for i in range(rec_count):
+        off = 12 + i * 64
+        book_hash, total_secs, pages_read, last_day, flags, pct = struct.unpack_from("<IIIIBB", data, off)
+        raw_title = data[off + 20:off + 64].split(b"\x00", 1)[0]
+        books.append({
+            "bookHash": book_hash,
+            "totalSeconds": total_secs,
+            "totalMinutes": total_secs // 60,
+            "pagesRead": pages_read,
+            "lastReadDay": last_day,
+            "finished": bool(flags & 1),
+            "progressPercent": min(100, pct),
+            "title": raw_title.decode("utf-8", errors="replace"),
+        })
+    return {
+        "file": rev_path.name,
+        "version": version,
+        "crcOk": True,
+        "recordCount": rec_count,
+        "books": books,
     }
 
 
@@ -339,8 +389,12 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
     reading_path = state_dir / "reading_stats.rev"
     if reading_path.is_file():
         reading = parse_reading_stats(reading_path)
+    book_ledger = None
+    ledger_path = state_dir / "books_stats.rev"
+    if ledger_path.is_file():
+        book_ledger = parse_books_stats(ledger_path)
     for rev in sorted(state_dir.glob("*.rev")):
-        if rev.name == "reading_stats.rev":
+        if rev.name in ("reading_stats.rev", "books_stats.rev"):
             continue
         info = parse_rev_summary(rev)
         if not info:
@@ -361,6 +415,7 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
         "totalMastered": total_mastered,
         "decks": decks,
         "reading": reading,
+        "bookLedger": book_ledger,
     }
     atomic_write_text(out_path, json.dumps(payload, indent=2) + "\n")
     return payload
@@ -377,6 +432,8 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
         tmp.write_bytes(data)
         if name == "reading_stats.rev":
             info = parse_reading_stats(tmp)
+        elif name == "books_stats.rev":
+            info = parse_books_stats(tmp)
         else:
             info = parse_rev_summary(tmp)
     finally:
@@ -697,6 +754,35 @@ def run_self_test() -> int:
         crc = zlib.crc32(buf) & 0xFFFFFFFF
         return bytes(buf) + struct.pack("<I", crc)
 
+    def make_valid_rdst_v3(streak: int, best_streak: int, goal_min: int, mins_30d: list[int], saved_day: int) -> bytes:
+        buf = bytearray(316)
+        buf[0:4] = b"RDST"
+        buf[4] = 3
+        buf[5] = 65
+        struct.pack_into("<HHH", buf, 6, 4, 2, 0xBEEF)
+        packed_streak = (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16)
+        struct.pack_into("<IIIII", buf, 12, 320, 210, saved_day, packed_streak, 15)
+        title = b"Dune"
+        buf[46:46 + len(title)] = title
+        struct.pack_into("<IIHI", buf, 110, 90, 5400, goal_min, 35)
+        struct.pack_into("<IH", buf, 246, sum(mins_30d), 0xDEAD)
+        struct.pack_into("<30H", buf, 252, *mins_30d)
+        struct.pack_into("<I", buf, 312, saved_day)
+        crc = zlib.crc32(buf) & 0xFFFFFFFF
+        return bytes(buf) + struct.pack("<I", crc)
+
+    def make_valid_bkld_v1(entries: list[tuple[int, int, int, int, int, int, bytes]]) -> bytes:
+        buf = bytearray(12 + len(entries) * 64)
+        buf[0:4] = b"BKLD"
+        struct.pack_into("<BBHI", buf, 4, 1, 0, len(entries), 0)
+        for idx, (bh, secs, pages, day, flags, pct, title) in enumerate(entries):
+            off = 12 + idx * 64
+            struct.pack_into("<IIIIBB", buf, off, bh, secs, pages, day, flags, pct)
+            t = title[:43]
+            buf[off + 20:off + 20 + len(t)] = t
+        crc = zlib.crc32(buf) & 0xFFFFFFFF
+        return bytes(buf) + struct.pack("<I", crc)
+
     # 4. Atomic snapshot + rollback + deterministic schema check + mock HTTP mid-sync failure drill
     with tempfile.TemporaryDirectory() as td:
         sync_dir = Path(td) / "sync"
@@ -743,6 +829,27 @@ def run_self_test() -> int:
         assert rd["streakDays"] == 3 and rd["bestStreakDays"] == 9, f"Bad streak decode: {rd}"
         assert rd["dailyGoalMinutes"] == 60, f"Bad default goal: {rd}"
         assert rd["lastFinishedBookHash"] == 0xDEADBEEF, f"Bad finHash decode: {rd}"
+
+        # Verify RDST v3 (minsPerDay30 + lastKnownEpochDay) and BKLD v1 (books_stats.rev)
+        mins30 = [10 if i % 2 == 0 else 25 for i in range(30)]
+        rdst_v3_path = state_dir / "rdst_v3_test.rev"
+        rdst_v3_path.write_bytes(make_valid_rdst_v3(5, 12, 60, mins30, 20814))
+        rd3 = parse_reading_stats(rdst_v3_path)
+        assert rd3 is not None and rd3["version"] == 3 and rd3["crcOk"] is True
+        assert rd3["monthlyMinutes"] == sum(mins30), f"Bad v3 rolling sum: {rd3}"
+        assert rd3["lastKnownEpochDay"] == 20814 and rd3["minsPerDay30"] == mins30
+        bkld_path = state_dir / "books_stats.rev"
+        bkld_path.write_bytes(make_valid_bkld_v1([
+            (0x12345678, 3660, 120, 20814, 1, 100, b"Dune"),
+        ]))
+        bl = parse_books_stats(bkld_path)
+        assert bl is not None and bl["crcOk"] is True and bl["recordCount"] == 1
+        assert bl["books"][0]["bookHash"] == 0x12345678 and bl["books"][0]["finished"] is True
+        assert bl["books"][0]["totalMinutes"] == 61 and bl["books"][0]["title"] == "Dune"
+        st_dig2 = write_study_status(state_dir, sync_dir / "study_status.json")
+        assert st_dig2["deckStateCount"] == 1 and st_dig2["bookLedger"]["recordCount"] == 1
+        rdst_v3_path.unlink(missing_ok=True)
+        bkld_path.unlink(missing_ok=True)
 
         # 5. Live mock HTTP --all --snapshot mid-sync failure drill (HTTP 500 on highlights.md)
         import http.server
@@ -860,14 +967,21 @@ def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
         if exp != got:
             print(f"  MANIFEST MISMATCH [{k}]: expected={exp} actual={got}")
             errs += 1
-    for req_key in ("sdScreensaversDark", "sdScreensaversLight", "sleepSlots", "rollbackFirmware", "refsheets"):
+    for req_key in ("sdScreensaversDark", "sdHomeLeaf", "sleepSlots", "rollbackFirmware", "refsheets"):
         if req_key not in m:
             print(f"  MANIFEST MISMATCH [missingKey]: {req_key}")
             errs += 1
-    for sk in ("sdScreensaversDark", "sdScreensaversLight"):
-        if isinstance(m.get(sk), dict) and "home_leaf.bin" not in m[sk]:
-            print(f"  MANIFEST MISMATCH [{sk}]: missing home_leaf.bin")
-            errs += 1
+    if isinstance(m.get("sdScreensaversDark"), dict) and "home_leaf.bin" not in m["sdScreensaversDark"]:
+        print("  MANIFEST MISMATCH [sdScreensaversDark]: missing home_leaf.bin")
+        errs += 1
+    if isinstance(m.get("sdHomeLeaf"), dict):
+        for pol in ("dark", "light"):
+            if pol not in m["sdHomeLeaf"]:
+                print(f"  MANIFEST MISMATCH [sdHomeLeaf]: missing {pol}")
+                errs += 1
+    if "sdScreensaversLight" in m:
+        print("  MANIFEST MISMATCH [deprecatedKey]: sdScreensaversLight must be removed in v11.0")
+        errs += 1
     if errs == 0:
         print(f"MANIFEST OK: {len(files)} files, {len(hunks)} hunks, {len(safe_closes)} safeClose(), 0 raw .close(), 0 large arrays")
     return 1 if errs > 0 else 0
@@ -879,37 +993,55 @@ def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
     if not sd_root.exists():
         print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
         return 1 if errors > 0 else 0
+    local_dark = assets_root / "screensavers"
+    sd_dark = sd_root / "screensavers"
+    ok = 0
+    for s in range(1, 13):
+        lp = local_dark / f"slot{s}.bin"
+        sp = sd_dark / f"slot{s}.bin"
+        if not lp.is_file() or not sp.is_file():
+            print(f"  MISSING CANONICAL slot{s}.bin")
+            errors += 1
+            continue
+        lh = hashlib.sha256(lp.read_bytes()).hexdigest()
+        sh = hashlib.sha256(sp.read_bytes()).hexdigest()
+        if lp.stat().st_size == 48000 and sp.stat().st_size == 48000 and lh == sh:
+            ok += 1
+        else:
+            print(f"  MISMATCH CANONICAL slot{s}.bin ({sp.stat().st_size} B)")
+            errors += 1
+    print(f"SD CANONICAL SLOTS: {ok}/12 verified")
+    stale_light = sorted((sd_root / "screensavers" / "light").glob("slot*.bin")) if (sd_root / "screensavers" / "light").is_dir() else []
+    if stale_light:
+        print(f"  STALE LIGHT SLOTS ON SD: {[p.name for p in stale_light]}")
+        errors += len(stale_light)
+    else:
+        print("SD LIGHT SLOTS: 0 stale (clean)")
     for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
-        local_dir = assets_root / sub
-        sd_dir = sd_root / sub
-        ok = 0
-        for s in range(1, 13):
-            lp = local_dir / f"slot{s}.bin"
-            sp = sd_dir / f"slot{s}.bin"
-            if not lp.is_file() or not sp.is_file():
-                print(f"  MISSING {label} slot{s}.bin")
-                errors += 1
-                continue
-            lh = hashlib.sha256(lp.read_bytes()).hexdigest()
-            sh = hashlib.sha256(sp.read_bytes()).hexdigest()
-            if lp.stat().st_size == 48000 and sp.stat().st_size == 48000 and lh == sh:
-                ok += 1
+        lp_leaf = assets_root / sub / "home_leaf.bin"
+        sp_leaf = sd_root / sub / "home_leaf.bin"
+        if not lp_leaf.is_file() or not sp_leaf.is_file():
+            print(f"  MISSING {label} home_leaf.bin")
+            errors += 1
+        elif lp_leaf.stat().st_size == 7952 and sp_leaf.stat().st_size == 7952 and \
+                hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
+            print(f"SD {label} LEAF: OK (7952 B)")
+        else:
+            print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
+            errors += 1
+    ref_local = assets_root / "refsheets"
+    if ref_local.is_dir():
+        ref_ok = 0
+        ref_files = sorted(ref_local.glob("*.bin"))
+        for lp in ref_files:
+            sp = sd_root / "refsheets" / lp.name
+            if sp.is_file() and sp.stat().st_size == lp.stat().st_size and \
+                    hashlib.sha256(sp.read_bytes()).hexdigest() == hashlib.sha256(lp.read_bytes()).hexdigest():
+                ref_ok += 1
             else:
-                print(f"  MISMATCH {label} slot{s}.bin ({sp.stat().st_size} B)")
+                print(f"  MISMATCH REFSHEET {lp.name}")
                 errors += 1
-        print(f"SD {label}: {ok}/12 verified")
-        lp_leaf = local_dir / "home_leaf.bin"
-        sp_leaf = sd_dir / "home_leaf.bin"
-        if lp_leaf.is_file():
-            if not sp_leaf.is_file():
-                print(f"  MISSING {label} home_leaf.bin")
-                errors += 1
-            elif lp_leaf.stat().st_size == 7952 and sp_leaf.stat().st_size == 7952 and \
-                    hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
-                print(f"SD {label} LEAF: OK (7952 B)")
-            else:
-                print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
-                errors += 1
+        print(f"SD REFSHEETS: {ref_ok}/{len(ref_files)} verified")
     f_manifest = assets_root / "fonts" / "manifest.json"
     if f_manifest.is_file():
         meta = json.loads(f_manifest.read_text(encoding="utf-8"))

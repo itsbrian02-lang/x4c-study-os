@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "BookLedger.h"
 #include "ByteStream.h"
 #include "ReviewState.h"
 
@@ -221,6 +222,73 @@ int main() {
     assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
     assert(usedBackup);
     assertMatches(baseline, recovered);
+  }
+
+  // 5. BookLedger (books_stats.rev) atomic .tmp -> CRC32 -> .bak -> replaceFile() recovery.
+  {
+    const std::string kLedgerPath = "/inkcards/state/books_stats.rev";
+    auto commitLedger = [](MockFs& mfs, const std::string& path, const inkcards::BookLedger& bl) {
+      inkcards::MemoryWriter w;
+      if (!bl.save(w)) return false;
+      const std::string tmp = path + ".tmp";
+      const std::string bak = path + ".bak";
+      if (!mfs.writeFile(tmp, w.bytes())) {
+        mfs.remove(tmp);
+        return false;
+      }
+      inkcards::MemoryReader vr(mfs.files[tmp]);
+      if (!inkcards::BookLedger::verifyCrc(vr)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (mfs.exists(path) && !mfs.replaceFile(path, bak, true, false)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (!mfs.replaceFile(tmp, path, false, true)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      return true;
+    };
+    auto loadLedger = [](MockFs& mfs, const std::string& path, inkcards::BookLedger& out, bool& usedBackup) {
+      usedBackup = false;
+      const std::string bak = path + ".bak";
+      auto primIt = mfs.files.find(path);
+      auto bakIt = mfs.files.find(bak);
+      if (primIt != mfs.files.end()) {
+        inkcards::MemoryReader pr(primIt->second);
+        inkcards::MemoryReader br(bakIt != mfs.files.end() ? bakIt->second : std::vector<uint8_t>{});
+        return inkcards::BookLedger::loadWithBackup(pr, bakIt != mfs.files.end() ? &br : nullptr, out, usedBackup);
+      }
+      if (bakIt != mfs.files.end()) {
+        inkcards::MemoryReader br(bakIt->second);
+        if (out.load(br)) {
+          usedBackup = true;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    MockFs fs;
+    inkcards::BookLedger bl1;
+    const uint32_t bh = inkcards::BookLedger::computeBookHash("/Books/Dune.epub", "Dune");
+    (void)bl1.recordSession(bh, "Dune", 12u, 900u, 20813u, 25u, false);
+    assert(commitLedger(fs, kLedgerPath, bl1));
+
+    inkcards::BookLedger bl2 = bl1;
+    (void)bl2.recordSession(bh, "Dune", 20u, 1500u, 20814u, 100u, true);
+    fs.faults.failPromoteTmp = true;
+    assert(!commitLedger(fs, kLedgerPath, bl2));
+    assert(!fs.exists(kLedgerPath + ".tmp"));
+
+    inkcards::BookLedger recovered;
+    bool usedBk = false;
+    assert(loadLedger(fs, kLedgerPath, recovered, usedBk));
+    assert(usedBk && recovered.recordCount() == 1u);
+    const auto* rec = recovered.find(bh);
+    assert(rec != nullptr && rec->totalSeconds == 900u && !rec->isFinished());
   }
 
   std::cout << "ALL STORAGE FAULT-INJECTION TESTS PASSED\n";

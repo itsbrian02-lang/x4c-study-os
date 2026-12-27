@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "BookLedger.h"
 #include "ByteStream.h"
 #include "DeckReader.h"
 #include "Fnv.h"
@@ -766,6 +767,109 @@ void testReadingStats() {
   assert(lt.booksStarted == 1u && lt.lastBookMinutes == 2u && lt.lastBookSeconds == 120u);
   lt.recordSessionSeconds(800u, 8u, 180u, longTitle.c_str(), 20u, false);
   assert(lt.booksStarted == 1u && lt.lastBookMinutes == 5u && lt.lastBookSeconds == 300u);
+
+  // RDST v2 -> v3 migration preserves streak, goal, and seeds minsPerDay30 from 7-day history.
+  {
+    std::vector<uint8_t> v2(inkcards::kReadingStatsV2TotalSize, 0u);
+    v2[0] = 'R';
+    v2[1] = 'D';
+    v2[2] = 'S';
+    v2[3] = 'T';
+    v2[4] = inkcards::kReadingStatsVersionV2;
+    v2[5] = 55u;
+    v2[6] = 2u;  // booksStarted
+    v2[8] = 1u;  // booksFinished
+    // totalPages = 40, totalMinutes = 100, lastReadDay = 20813, streak=3, best=7, todayPages=10
+    auto putU16 = [&](size_t off, uint16_t val) {
+      v2[off] = static_cast<uint8_t>(val & 0xFFu);
+      v2[off + 1u] = static_cast<uint8_t>((val >> 8) & 0xFFu);
+    };
+    auto putU32 = [&](size_t off, uint32_t val) {
+      v2[off] = static_cast<uint8_t>(val & 0xFFu);
+      v2[off + 1u] = static_cast<uint8_t>((val >> 8) & 0xFFu);
+      v2[off + 2u] = static_cast<uint8_t>((val >> 16) & 0xFFu);
+      v2[off + 3u] = static_cast<uint8_t>((val >> 24) & 0xFFu);
+    };
+    putU32(12u, 40u);
+    putU32(16u, 100u);
+    putU32(20u, 20813u);
+    putU32(24u, 3u | (7u << 16));
+    putU32(28u, 10u);
+    putU16(118u, 60u);   // dailyGoalMinutes
+    putU32(120u, 25u);   // todayMinutes
+    putU16(124u + 5u * 2u, 15u);  // yesterday
+    putU16(124u + 6u * 2u, 25u);  // today
+    const uint32_t crc =
+        inkcards::crc32Finalize(inkcards::crc32Update(0xFFFFFFFFu, v2.data(), inkcards::kReadingStatsV2PayloadSize));
+    putU32(inkcards::kReadingStatsV2PayloadSize, crc);
+    inkcards::MemoryReader mr(v2);
+    inkcards::ReadingStats migrated;
+    assert(migrated.load(mr));
+    assert(migrated.streakDays == 3u && migrated.bestStreakDays == 7u);
+    assert(migrated.lastKnownEpochDay == 20813u);
+    assert(migrated.minsForDaysAgo(0u) == 25u);
+    assert(migrated.minsForDaysAgo(1u) == 15u);
+    assert(migrated.rollingMonthlyMinutes() == 40u);
+    // Goal progress clamps denominator to max(60, dailyGoalMinutes)
+    migrated.dailyGoalMinutes = 20u;
+    assert(migrated.goalProgressPercent() == 41u);  // 25*100/60 = 41
+  }
+
+  // minsPerDay30 ring buffer rollover + offline NEW DAY advancement + resolveEffectiveDay().
+  {
+    inkcards::ReadingStats r3;
+    r3.recordSession(20800u, 20u, 30u, "Dune", 10u, false);
+    assert(r3.lastKnownEpochDay == 20800u && r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 30u);
+    // Manual NEW DAY (+1) preserves streak and resets daily ring without wiping 30d history.
+    const uint32_t nextDay = r3.advanceManualDay();
+    assert(nextDay == 20801u && r3.lastReadDay == 20801u && r3.lastKnownEpochDay == 20801u);
+    assert(r3.todayMinutes == 0u && r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 30u);
+    assert(r3.minsForDaysAgo(1u) == 30u && r3.minsForDaysAgo(0u) == 0u);
+    assert(r3.resolveEffectiveDay(0u) == 20801u);
+    assert(r3.resolveEffectiveDay(20810u) == 20810u);
+    // Advance +29 days (day 20830): day 20800 wraps out of the 30-day ring buffer.
+    r3.recordSession(20829u, 10u, 20u, "Dune", 25u, false);
+    assert(r3.rollingMonthlyMinutes() == 50u);
+    r3.rolloverToDay(20830u);
+    assert(r3.rollingMonthlyMinutes() == 20u);
+    assert(r3.averagePagesPerHour30d() == 30u);  // 10 pages * 60 / 20 mins = 30 p/hr
+  }
+}
+
+void testBookLedger() {
+  inkcards::BookLedger ledger;
+  const uint32_t h1 = inkcards::BookLedger::computeBookHash("/Books/Dune.epub", "Dune");
+  const uint32_t h2 = inkcards::BookLedger::computeBookHash("/Books/Hobbit.epub", "The Hobbit");
+  assert(h1 != 0u && h2 != 0u && h1 != h2);
+  assert(h1 == inkcards::BookLedger::computeBookHash("  /books/Dune.epub  ", "Ignored"));
+
+  assert(!ledger.recordSession(h1, "Dune", 10u, 600u, 20810u, 25u, false));
+  assert(!ledger.recordSession(h1, "Dune", 15u, 1200u, 20811u, 60u, false));
+  // First finish returns true; second finish MUST return false (no double counting).
+  assert(ledger.recordSession(h1, "Dune", 20u, 900u, 20812u, 100u, true));
+  assert(!ledger.recordSession(h1, "Dune", 2u, 120u, 20813u, 100u, true));
+  assert(!ledger.recordSession(h2, "The Hobbit", 8u, 360u, 20814u, 15u, false));
+
+  const auto* r1 = ledger.find(h1);
+  assert(r1 != nullptr && r1->totalSeconds == 2820u && r1->totalMinutes() == 47u);
+  assert(r1->pagesRead == 47u && r1->isFinished() && r1->progressPercent == 100u);
+  const auto top = ledger.topBooks(2u);
+  assert(top.size() == 2u && top[0].bookHash == h1 && top[1].bookHash == h2);
+
+  // CRC32 save/load round-trip and bit-flip rejection.
+  inkcards::MemoryWriter mw;
+  assert(ledger.save(mw));
+  assert(mw.bytes().size() == inkcards::BookLedger::expectedSerializedSize(2u));
+  inkcards::MemoryReader mr(mw.bytes());
+  inkcards::BookLedger loaded;
+  assert(loaded.load(mr));
+  assert(loaded.recordCount() == 2u && loaded.find(h2) != nullptr && loaded.find(h2)->totalMinutes() == 6u);
+
+  auto corrupt = mw.bytes();
+  corrupt[corrupt.size() / 2u] ^= 0x01u;
+  inkcards::MemoryReader cmr(corrupt);
+  inkcards::BookLedger bad;
+  assert(!bad.load(cmr));
 }
 
 void testSeededDeckShuffle() {
@@ -830,6 +934,7 @@ int main(int argc, char** argv) {
   testSessionAndBackwardClock();
   testStudyEngineAndExam();
   testReadingStats();
+  testBookLedger();
   testSeededDeckShuffle();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
