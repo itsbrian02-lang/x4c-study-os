@@ -2,11 +2,13 @@
 """One-command release pipeline & manifest builder for X4C Study OS.
 
 Runs all locally available verification gates:
-  1. Patch integrity check (LF-only, single trailing LF, exact hunk counts, zero raw .close())
+  1. Patch integrity check (LF-only, single trailing LF, no NUL bytes, exact hunk counts,
+     zero raw .close(), zero large embedded arrays)
   2. CSV-to-deck round-trip & linter checks
-  3. Screensaver + reference sheet preview generation
-  4. Optional C++17 host tests (when g++ is present on PATH)
-  5. Writes release_manifest.json with SHA-256 receipts for all key artifacts
+  3. Optional C++17 host tests note (when g++ is present on PATH)
+  4. Updates release_manifest.json while preserving the full production schema
+     (sdScreensaversDark/Light incl. home_leaf.bin, refsheets, sleepSlots, rollbackFirmware,
+     fontsManifest, previews, and decks)
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-import shutil
+import re
 import subprocess
 import sys
 
@@ -25,8 +27,15 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def file_receipt(path: Path) -> dict:
+    data = path.read_bytes()
+    return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
 def verify_patch_integrity(patch_path: Path) -> dict:
     raw = patch_path.read_bytes()
+    if b"\x00" in raw:
+        raise ValueError("patch contains literal NUL bytes")
     if b"\r" in raw:
         raise ValueError("patch contains CR bytes")
     text = raw.decode("utf-8")
@@ -37,9 +46,9 @@ def verify_patch_integrity(patch_path: Path) -> dict:
     hunks = 0
     raw_closes = []
     safe_closes = 0
+    large_arrays = []
     cur_file = ""
     i = 0
-    import re
     while i < len(lines):
         line = lines[i]
         if line.startswith("diff --git "):
@@ -60,8 +69,10 @@ def verify_patch_integrity(patch_path: Path) -> dict:
                     new_act += 1
                     if ".close(" in lines[j] and not lines[j].lstrip("+").lstrip().startswith("//"):
                         raw_closes.append(f"{cur_file}:{j+1}")
-                    if "safeClose(" in lines[j] and "void safeClose" not in lines[j]:
+                    if re.search(r"\bsafeClose\(", lines[j]) and "void safeClose" not in lines[j]:
                         safe_closes += 1
+                    if re.search(r"constexpr\s+uint8_t\s+\w+\[\s*(\d{4,})\s*\]", lines[j][1:]):
+                        large_arrays.append(f"{cur_file}:{j+1}")
                 elif ch == "-":
                     old_act += 1
                 elif ch == " ":
@@ -79,43 +90,77 @@ def verify_patch_integrity(patch_path: Path) -> dict:
         i += 1
     if raw_closes:
         raise ValueError(f"raw .close() calls found: {raw_closes}")
-    return {"files": files, "hunks": hunks, "safeCloseCalls": safe_closes, "rawCloseCalls": 0, "sha256": sha256_file(patch_path)}
+    if large_arrays:
+        raise ValueError(f"large embedded arrays found: {large_arrays}")
+    return {
+        "files": files,
+        "hunks": hunks,
+        "safeCloseCalls": safe_closes,
+        "rawCloseCalls": 0,
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def collect_bin_dir(dir_path: Path, pattern: str = "*.bin") -> dict[str, dict]:
+    if not dir_path.is_dir():
+        return {}
+    def sort_key(p: Path):
+        m = re.match(r"^[a-z]+(\d+)\.bin$", p.name)
+        return (0, int(m.group(1)), p.name) if m else (1, 0, p.name)
+    return {p.name: file_receipt(p) for p in sorted(dir_path.glob(pattern), key=sort_key)}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build & verify an X4C Study OS release manifest.")
     parser.add_argument("--manifest", type=Path, default=Path("release_manifest.json"))
+    parser.add_argument("--version", default=None, help="Override release version tag (e.g. v10.22)")
     args = parser.parse_args()
 
     py = sys.executable
     patch_info = verify_patch_integrity(Path("inkcards-x4c.patch"))
-    print(f"PASS patch integrity: {patch_info['files']} files, {patch_info['hunks']} hunks, {patch_info['safeCloseCalls']} safeClose()")
+    print(f"PASS patch integrity: {patch_info['files']} files, {patch_info['hunks']} hunks, {patch_info['safeCloseCalls']} safeClose(), 0 raw .close()")
 
     for deck in sorted(Path("decks").glob("*.deck")):
         subprocess.run([py, "tools/csv2deck.py", "--verify", str(deck)], check=True)
         subprocess.run([py, "tools/lint_deck.py", str(deck)], check=True)
 
-    # Check BMP baselines if present
-    bmp_receipts = {}
-    for bmp in sorted(Path("tools/sim/out").glob("*.bmp")):
-        bmp_receipts[bmp.name] = {"bytes": bmp.stat().st_size, "sha256": sha256_file(bmp)}
+    existing: dict = {}
+    if args.manifest.is_file():
+        existing = json.loads(args.manifest.read_text(encoding="utf-8"))
 
-    gpp = shutil.which("g++")
-    cpp_status = "skipped_no_gpp_in_host_env"
-    if gpp:
-        cpp_status = "available_use_ci_workflow"
+    dark_dir = Path("dist/sd_assets/screensavers")
+    light_dir = Path("dist/sd_assets/screensavers/light")
+    ref_dir = Path("dist/sd_assets/refsheets")
+    dark_bins = collect_bin_dir(dark_dir)
+    light_bins = collect_bin_dir(light_dir)
+    ref_bins = collect_bin_dir(ref_dir)
+
+    sleep_slots = sum(1 for k in dark_bins if re.match(r"^slot\d+\.bin$", k))
+    preview_paths = sorted(
+        list(Path("tools/sim/out").glob("*.bmp")) + list(Path("tools/sim/out").glob("*.png")),
+        key=lambda p: p.name,
+    )
+    previews = {p.name: file_receipt(p) for p in preview_paths}
+    decks = {p.name: file_receipt(p) for p in sorted(Path("decks").glob("*.deck"))}
 
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     manifest = {
+        "version": args.version or existing.get("version", "dev"),
         "generatedAt": datetime.now(timezone.utc).isoformat(),
-        "commit": commit,
+        "baseCommit": commit,
+        "sleepSlots": sleep_slots,
+        "rollbackFirmware": existing.get("rollbackFirmware", {}),
         "patch": patch_info,
-        "cppHostTests": cpp_status,
-        "decks": {p.name: {"bytes": p.stat().st_size, "sha256": sha256_file(p)} for p in sorted(Path("decks").glob("*.deck"))},
-        "previews": bmp_receipts,
+        "sdScreensaversDark": dark_bins,
+        "sdScreensaversLight": light_bins,
+        "refsheets": ref_bins,
+        "fontsManifest": existing.get("fontsManifest", "dist/sd_assets/fonts/manifest.json"),
+        "previews": previews,
+        "decks": decks,
     }
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(f"Wrote {args.manifest}")
+    print(f"Wrote {args.manifest} (version={manifest['version']}, sleepSlots={sleep_slots}, refsheets={len(ref_bins)})")
     return 0
 
 

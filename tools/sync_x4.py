@@ -233,8 +233,13 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     if actual_crc != stored_crc:
         return {"file": rev_path.name, "error": "crc_mismatch"}
     last_pct = data[5]
-    books_started, books_finished = struct.unpack_from("<HH", data, 6)
-    total_pages, total_minutes, last_day, streak_days, today_pages = struct.unpack_from("<IIIII", data, 12)
+    books_started, books_finished, fin_hash_lo = struct.unpack_from("<HHH", data, 6)
+    total_pages, total_minutes, last_day, raw_streak, today_pages = struct.unpack_from("<IIIII", data, 12)
+    streak_days = raw_streak & 0xFFFF
+    best_streak_days = (raw_streak >> 16) & 0xFFFF
+    if best_streak_days < streak_days:
+        best_streak_days = streak_days
+    last_finished_book_hash = 0
     pages_7d = list(struct.unpack_from("<7H", data, 32))
     raw_title = data[46:110].split(b"\x00", 1)[0]
     title = raw_title.decode("utf-8", errors="replace")
@@ -254,19 +259,20 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     monthly_minutes = total_minutes
     yearly_pages = total_pages
     yearly_minutes = total_minutes
-    daily_goal_minutes = 20
+    daily_goal_minutes = 60
     today_minutes = 0
 
     if version == 2:
         (daily_goal_minutes,) = struct.unpack_from("<H", data, 118)
         if daily_goal_minutes == 0:
-            daily_goal_minutes = 20
+            daily_goal_minutes = 60
         (today_minutes,) = struct.unpack_from("<I", data, 120)
         mins_7d = list(struct.unpack_from("<7H", data, 124))
         pages_30d = list(struct.unpack_from("<30H", data, 138))
         yr_pages_12 = list(struct.unpack_from("<12H", data, 198))
         yr_mins_12 = list(struct.unpack_from("<12H", data, 222))
-        (monthly_minutes,) = struct.unpack_from("<I", data, 246)
+        monthly_minutes, fin_hash_hi = struct.unpack_from("<IH", data, 246)
+        last_finished_book_hash = fin_hash_lo | (fin_hash_hi << 16)
         weekly_minutes = sum(mins_7d)
         monthly_pages = sum(pages_30d)
         yearly_pages = sum(yr_pages_12)
@@ -278,6 +284,7 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "crcOk": True,
         "booksStarted": books_started,
         "booksFinished": books_finished,
+        "lastFinishedBookHash": last_finished_book_hash,
         "totalPages": total_pages,
         "totalMinutes": total_minutes,
         "todayPages": today_pages,
@@ -285,6 +292,7 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
         "dailyGoalMinutes": daily_goal_minutes,
         "lastReadDay": last_day,
         "streakDays": streak_days,
+        "bestStreakDays": best_streak_days,
         "weeklyPages": weekly_pages,
         "weeklyMinutes": weekly_minutes,
         "monthlyPages": monthly_pages,
@@ -674,14 +682,30 @@ def run_self_test() -> int:
         crc = zlib.crc32(hdr) & 0xFFFFFFFF
         return hdr + struct.pack("<I", crc)
 
+    def make_valid_rdst_v2(streak: int, best_streak: int, goal_min: int, fin_hash: int) -> bytes:
+        buf = bytearray(252)
+        buf[0:4] = b"RDST"
+        buf[4] = 2
+        buf[5] = 42
+        struct.pack_into("<HHH", buf, 6, 3, 1, fin_hash & 0xFFFF)
+        packed_streak = (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16)
+        struct.pack_into("<IIIII", buf, 12, 120, 95, 20813, packed_streak, 12)
+        title = b"Test Book"
+        buf[46:46 + len(title)] = title
+        struct.pack_into("<IIHI", buf, 110, 45, 2730, goal_min, 20)
+        struct.pack_into("<IH", buf, 246, 95, (fin_hash >> 16) & 0xFFFF)
+        crc = zlib.crc32(buf) & 0xFFFFFFFF
+        return bytes(buf) + struct.pack("<I", crc)
+
     # 4. Atomic snapshot + rollback + deterministic schema check + mock HTTP mid-sync failure drill
     with tempfile.TemporaryDirectory() as td:
         sync_dir = Path(td) / "sync"
         state_dir = sync_dir / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
         orig_rev = make_valid_inkr_v2(100, 3)
+        valid_rdst = make_valid_rdst_v2(3, 9, 0, 0xDEADBEEF)
         (state_dir / "deck1.rev").write_bytes(orig_rev)
-        (state_dir / "reading_stats.rev").write_bytes(b"RDST" + b"\x02" + b"\x00" * 251)
+        (state_dir / "reading_stats.rev").write_bytes(valid_rdst)
         (sync_dir / "highlights.md").write_text("- Keep me\n", encoding="utf-8", newline="\n")
         (sync_dir / "reading_progress.json").write_text('{"bookCount":0}\n', encoding="utf-8", newline="\n")
 
@@ -714,6 +738,11 @@ def run_self_test() -> int:
         assert in_dig["schema"] == "x4c.digest.v1" and in_dig["count"] == 0
         st_dig = write_study_status(state_dir, sync_dir / "study_status.json")
         assert st_dig["schema"] == "x4c.study_status.v1" and "reading" in st_dig
+        rd = st_dig["reading"]
+        assert rd is not None and rd["crcOk"] is True
+        assert rd["streakDays"] == 3 and rd["bestStreakDays"] == 9, f"Bad streak decode: {rd}"
+        assert rd["dailyGoalMinutes"] == 60, f"Bad default goal: {rd}"
+        assert rd["lastFinishedBookHash"] == 0xDEADBEEF, f"Bad finHash decode: {rd}"
 
         # 5. Live mock HTTP --all --snapshot mid-sync failure drill (HTTP 500 on highlights.md)
         import http.server
@@ -830,6 +859,14 @@ def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
     for k, exp, got in checks:
         if exp != got:
             print(f"  MANIFEST MISMATCH [{k}]: expected={exp} actual={got}")
+            errs += 1
+    for req_key in ("sdScreensaversDark", "sdScreensaversLight", "sleepSlots", "rollbackFirmware", "refsheets"):
+        if req_key not in m:
+            print(f"  MANIFEST MISMATCH [missingKey]: {req_key}")
+            errs += 1
+    for sk in ("sdScreensaversDark", "sdScreensaversLight"):
+        if isinstance(m.get(sk), dict) and "home_leaf.bin" not in m[sk]:
+            print(f"  MANIFEST MISMATCH [{sk}]: missing home_leaf.bin")
             errs += 1
     if errs == 0:
         print(f"MANIFEST OK: {len(files)} files, {len(hunks)} hunks, {len(safe_closes)} safeClose(), 0 raw .close(), 0 large arrays")

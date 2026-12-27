@@ -1,7 +1,7 @@
 {
-  "version": "v10.21",
-  "generatedAt": "2026-12-27T02:54:49.086768+00:00",
-  "baseCommit": "4be71de",
+  "version": "v10.22",
+  "generatedAt": "2026-12-27T03:23:13.347306+00:00",
+  "baseCommit": "ec2a347",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -14,10 +14,10 @@
   "patch": {
     "files": 51,
     "hunks": 98,
-    "safeCloseCalls": 62,
+    "safeCloseCalls": 67,
     "rawCloseCalls": 0,
-    "bytes": 388104,
-    "sha256": "55af72dcae08021469231ef581d1a29038bf43156cc1fb0290d8acb3478fa4c0"
+    "bytes": 394901,
+    "sha256": "e2a58d80b10d83cf153c4ac4c95189efbd70240a1b69c2e96952da0eb4d542e4"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -67,6 +67,10 @@
     "slot12.bin": {
       "bytes": 48000,
       "sha256": "915effcbd17f8899435a45e8d681bc63e6c6dd3f342fbad8154bf8b51fea7208"
+    },
+    "home_leaf.bin": {
+      "bytes": 7236,
+      "sha256": "7d529acc628233e0601520845077352b07eef61108dac365ae9335d22d09933c"
     }
   },
   "sdScreensaversLight": {
@@ -117,10 +121,32 @@
     "slot12.bin": {
       "bytes": 48000,
       "sha256": "129e5c3f491ae15584121210a73d1a1b2d7f6eef6d1bd2b8ec567b9b88f1bfde"
+    },
+    "home_leaf.bin": {
+      "bytes": 7236,
+      "sha256": "3af69a493cfb6a1392636cd1471b4074d6a7a65d4a59896252083acf8057461c"
+    }
+  },
+  "refsheets": {
+    "ref1.bin": {
+      "bytes": 48000,
+      "sha256": "4f28111a81530217d88d6ceb05334006c6a68a9ab78fa34e87a704f767033e5e"
+    },
+    "ref2.bin": {
+      "bytes": 48000,
+      "sha256": "ffb78097dc0f199684e61770a0a5d9eaf3f883d112c3090aef9a0673dd9ce1f5"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
   "previews": {
+    "contact_dark.png": {
+      "bytes": 1604965,
+      "sha256": "d16710c7d7029cf09d8176377629d6b3db510189ad16d595789f64a82460afb9"
+    },
+    "contact_light.png": {
+      "bytes": 1604200,
+      "sha256": "bdd0ce35111032c79f15907e48e0dce3bad430486561d3200cc7a3d0898557a7"
+    },
     "contact_macro.bmp": {
       "bytes": 1152054,
       "sha256": "19d27cd5291d6fda645eeea970a3b8a595b59baae92e384ad916aea729a609b6"
@@ -172,14 +198,6 @@
     "sleep_10_sublime_sun.bmp": {
       "bytes": 1152054,
       "sha256": "0e3930531f8f839ab9cb8d7f122f020e956ba1d6c2ee2f8c33a054ff5c3e391d"
-    },
-    "contact_dark.png": {
-      "bytes": 1604965,
-      "sha256": "d16710c7d7029cf09d8176377629d6b3db510189ad16d595789f64a82460afb9"
-    },
-    "contact_light.png": {
-      "bytes": 1604200,
-      "sha256": "bdd0ce35111032c79f15907e48e0dce3bad430486561d3200cc7a3d0898557a7"
     },
     "sleep_11_mario_world.bmp": {
       "bytes": 1152054,
