@@ -12094,10 +12094,10 @@ index 3cb3f3c..1fca1c1 100644
  
 diff --git a/src/activities/settings/SetDateTimeActivity.cpp b/src/activities/settings/SetDateTimeActivity.cpp
 new file mode 100644
-index 0000000..5e3c2f6
+index 0000000..6e9489d
 --- /dev/null
 +++ b/src/activities/settings/SetDateTimeActivity.cpp
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,441 @@
 +#include "SetDateTimeActivity.h"
 +
 +#include <ByteStream.h>
@@ -12133,13 +12133,14 @@ index 0000000..5e3c2f6
 +
 +class DtByteReader final : public inkcards::ByteReader {
 + public:
-+  HalFile file;
++  mutable HalFile file;
 +  size_t read(void* dst, size_t n) override {
 +    if (!file) return 0u;
 +    const int got = file.read(dst, n);
 +    return got > 0 ? static_cast<size_t>(got) : 0u;
 +  }
-+  bool seek(uint32_t offset) override { return file && file.seek(offset); }
++  bool seek(uint32_t pos) override { return file && file.seek(pos); }
++  uint32_t position() const override { return file ? static_cast<uint32_t>(file.position()) : 0u; }
 +  uint32_t size() const override { return file ? static_cast<uint32_t>(file.size()) : 0u; }
 +};
 +
@@ -12383,7 +12384,7 @@ index 0000000..5e3c2f6
 +    SETTINGS.saveToFile();
 +  }
 +  if (bootPrompt_) {
-+    app.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
++    activityManager.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
 +  } else {
 +    finish();
 +  }
@@ -12391,7 +12392,7 @@ index 0000000..5e3c2f6
 +
 +void SetDateTimeActivity::skipAndExit() {
 +  if (bootPrompt_) {
-+    app.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
++    activityManager.goHome(bootHomeItem_, bootCleanRefresh_, bootForceDefaultHome_);
 +  } else {
 +    finish();
 +  }
