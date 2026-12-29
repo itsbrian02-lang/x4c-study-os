@@ -215,16 +215,21 @@ def build_epub(md_path: Path, out_path: Path) -> None:
         '</ncx>\n'
     )
 
+    fixed_dt = (2026, 1, 1, 0, 0, 0)
+
+    def add_entry(zf: zipfile.ZipFile, name: str, data: bytes, compress_type: int) -> None:
+        zinfo = zipfile.ZipInfo(name, date_time=fixed_dt)
+        zinfo.compress_type = compress_type
+        zf.writestr(zinfo, data)
+
     with zipfile.ZipFile(out_path, "w") as zf:
-        zinfo = zipfile.ZipInfo("mimetype")
-        zinfo.compress_type = zipfile.ZIP_STORED
-        zf.writestr(zinfo, b"application/epub+zip")
-        zf.writestr("META-INF/container.xml", container_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr("OEBPS/style.css", css.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr("OEBPS/content.opf", opf.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr("OEBPS/toc.ncx", ncx.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+        add_entry(zf, "mimetype", b"application/epub+zip", zipfile.ZIP_STORED)
+        add_entry(zf, "META-INF/container.xml", container_xml.encode("utf-8"), zipfile.ZIP_DEFLATED)
+        add_entry(zf, "OEBPS/style.css", css.encode("utf-8"), zipfile.ZIP_DEFLATED)
+        add_entry(zf, "OEBPS/content.opf", opf.encode("utf-8"), zipfile.ZIP_DEFLATED)
+        add_entry(zf, "OEBPS/toc.ncx", ncx.encode("utf-8"), zipfile.ZIP_DEFLATED)
         for fname, xhtml in chap_docs:
-            zf.writestr(f"OEBPS/{fname}", xhtml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            add_entry(zf, f"OEBPS/{fname}", xhtml.encode("utf-8"), zipfile.ZIP_DEFLATED)
 
 
 def main() -> int:

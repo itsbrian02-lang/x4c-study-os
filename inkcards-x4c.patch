@@ -1100,7 +1100,7 @@ index 0000000..b6c58ad
 +
 +}  // namespace games
 diff --git a/lib/hal/HalClock.cpp b/lib/hal/HalClock.cpp
-index 6903b27..7a91199 100644
+index 6903b27..29e2e4e 100644
 --- a/lib/hal/HalClock.cpp
 +++ b/lib/hal/HalClock.cpp
 @@ -3,6 +3,7 @@
@@ -1134,7 +1134,7 @@ index 6903b27..7a91199 100644
  }
  
  bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
-@@ -139,3 +150,40 @@ bool HalClock::syncFromNTP() {
+@@ -139,3 +150,44 @@ bool HalClock::syncFromNTP() {
    setTimezone(savedTz);
    return false;
  }
@@ -1152,7 +1152,10 @@ index 6903b27..7a91199 100644
 +  if (utc <= 0) return false;
 +
 +  struct timeval tv = {utc, 0};
-+  settimeofday(&tv, nullptr);
++  if (settimeofday(&tv, nullptr) != 0) {
++    LOG_ERR("CLK", "settimeofday failed");
++    return false;
++  }
 +
 +  struct tm utcTm = {};
 +  gmtime_r(&utc, &utcTm);
@@ -1165,8 +1168,9 @@ index 6903b27..7a91199 100644
 +  dt.second = static_cast<uint8_t>(utcTm.tm_sec);
 +  dt.weekday = static_cast<uint8_t>(utcTm.tm_wday);
 +
-+  if (_available) {
-+    (void)_sdkRtc.set(dt);
++  if (_available && !_sdkRtc.set(dt)) {
++    LOG_ERR("CLK", "RTC set failed");
++    return false;
 +  }
 +  _cachedUtc = utc;
 +  _hasCachedTime = true;
@@ -4753,7 +4757,7 @@ index 0000000..8ac3816
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..66133f3 100644
+index 9e59ed5..7316eee 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4881,7 +4885,7 @@ index 9e59ed5..66133f3 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.3 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.4 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5161,7 +5165,7 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..b8ae057
+index 0000000..09cd97f
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
 @@ -0,0 +1,1825 @@
@@ -6689,7 +6693,7 @@ index 0000000..b8ae057
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.3",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.4",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 54;
@@ -8358,10 +8362,10 @@ index a395d1a..121445b 100644
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
-index 0000000..144c9e9
+index 0000000..44b2477
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1793 @@
+@@ -0,0 +1,1797 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -9221,7 +9225,7 @@ index 0000000..144c9e9
 +  inkcards::SessionConfig cfg;
 +  cfg.newCardsPerDay = config.dailyNewCap;
 +  cfg.flaggedOnly = flaggedOnly;
-+  cfg.includeAll = !flaggedOnly;
++  cfg.includeAll = false;
 +  cfg.shuffleSeed = deckShuffle ? (effectiveDay() ^ 0xA5A55A5Au) : 0u;
 +  session = std::make_unique<inkcards::Session>(*deck, store, cfg);
 +  if (!session->build(effectiveDay())) return fail("Could not start session");
@@ -9391,6 +9395,8 @@ index 0000000..144c9e9
 +        return fail("Could not undo last grade");
 +      }
 +      hasUndo = false;
++      sessionReviewed = lastSessionReviewed;
++      sessionGoodCount = lastSessionGoodCount;
 +      refreshModeStats();
 +      return loadStudyCard();
 +    }
@@ -9482,6 +9488,8 @@ index 0000000..144c9e9
 +        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
 +        session->restore(snap);
 +      }
++      lastSessionReviewed = sessionReviewed;
++      lastSessionGoodCount = sessionGoodCount;
 +      ++sessionReviewed;
 +      if (slot >= 2) ++sessionGoodCount;
 +      lastSnap = snap;
@@ -10157,10 +10165,10 @@ index 0000000..144c9e9
 +}
 diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
 new file mode 100644
-index 0000000..e86f5b4
+index 0000000..87c35f6
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,165 @@
 +#pragma once
 +#include <BookLedger.h>
 +#include <DeckReader.h>
@@ -10279,6 +10287,8 @@ index 0000000..e86f5b4
 +  int score = 0;
 +  uint32_t sessionReviewed = 0;
 +  uint32_t sessionGoodCount = 0;
++  uint32_t lastSessionReviewed = 0;
++  uint32_t lastSessionGoodCount = 0;
 +  uint32_t modeDueCount = 0;
 +  uint32_t modeNewCount = 0;
 +  uint32_t modeFlaggedCount = 0;
@@ -12710,10 +12720,10 @@ index 3cb3f3c..1fca1c1 100644
  
 diff --git a/src/activities/settings/SetDateTimeActivity.cpp b/src/activities/settings/SetDateTimeActivity.cpp
 new file mode 100644
-index 0000000..6e9489d
+index 0000000..ff8d224
 --- /dev/null
 +++ b/src/activities/settings/SetDateTimeActivity.cpp
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,450 @@
 +#include "SetDateTimeActivity.h"
 +
 +#include <ByteStream.h>
@@ -12992,7 +13002,12 @@ index 0000000..6e9489d
 +}
 +
 +void SetDateTimeActivity::applyAndExit() {
-+  (void)halClock.setLocalDateTime(year_, month_, day_, hour_, minute_);
++  if (!halClock.setLocalDateTime(year_, month_, day_, hour_, minute_)) {
++    errorMsg_ = "Failed to set clock - try again";
++    requestUpdate();
++    return;
++  }
++  errorMsg_ = nullptr;
 +  const uint32_t chosenDay = epochDayFromCivil(year_, month_, day_);
 +  persistLastKnownEpochDay(chosenDay);
 +  if (powerManager.getBatteryPercentage() >= 10u) {
@@ -13149,6 +13164,10 @@ index 0000000..6e9489d
 +    renderer.drawText(UI_10_FONT_ID, ax + (actW - lw) / 2, y + (actH - lh) / 2, actLabels[i], sel ? p.bg : p.ink,
 +                      EpdFontFamily::BOLD);
 +  }
++  if (errorMsg_ != nullptr) {
++    const int ew = renderer.getTextWidth(SMALL_FONT_ID, errorMsg_, EpdFontFamily::BOLD);
++    renderer.drawText(SMALL_FONT_ID, pad + (innerW - ew) / 2, y + actH + 18, errorMsg_, p.ink, EpdFontFamily::BOLD);
++  }
 +
 +  const char* const hints[4] = {focus_ > FIELD_YEAR ? "Prev" : "Skip", focus_ < FIELD_CONFIRM ? "Next" : "Select",
 +                                "Dec", "Inc"};
@@ -13157,10 +13176,10 @@ index 0000000..6e9489d
 +}
 diff --git a/src/activities/settings/SetDateTimeActivity.h b/src/activities/settings/SetDateTimeActivity.h
 new file mode 100644
-index 0000000..38aad56
+index 0000000..74a485e
 --- /dev/null
 +++ b/src/activities/settings/SetDateTimeActivity.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -13205,6 +13224,7 @@ index 0000000..38aad56
 +  int day_ = 27;
 +  int hour_ = 12;
 +  int minute_ = 0;
++  const char* errorMsg_ = nullptr;
 +
 +  void seedInitialDateTime();
 +  void adjustField(int delta);

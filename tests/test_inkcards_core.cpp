@@ -1021,6 +1021,38 @@ void testSeededDeckShuffle() {
   }
 }
 
+void testNormalStudyRespectsDueAndNewCap() {
+  auto bytes = makeDeckBytes("CapTest", 5, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}, {"Q4", "A4"}, {"Q5", "A5"}});
+  inkcards::MemoryReader mr(bytes);
+  inkcards::DeckReader dr(mr);
+  assert(dr.open());
+
+  inkcards::ReviewStore st;
+  inkcards::SessionConfig cfg;
+  cfg.newCardsPerDay = 2u;
+  cfg.flaggedOnly = false;
+  cfg.includeAll = false;
+
+  inkcards::Session sess(dr, st, cfg);
+  assert(sess.build(1000u));
+  // Only 2 new cards queued (respecting dailyNewCap = 2), not all 5 cards.
+  assert(sess.stats().newCards == 2u);
+  assert(sess.stats().dueReviews == 0u);
+  assert(sess.stats().remaining == 2u);
+
+  // Grade both cards Good so they are scheduled in the future (not due today).
+  assert(sess.hasCurrent());
+  sess.grade(inkcards::GRADE_GOOD, 1000u);
+  assert(sess.hasCurrent());
+  sess.grade(inkcards::GRADE_GOOD, 1000u);
+  assert(!sess.hasCurrent());
+
+  // Rebuilding on the same day with includeAll = false yields 0 due and 0 new.
+  inkcards::Session sess2(dr, st, cfg);
+  assert(sess2.build(1000u));
+  assert(sess2.stats().remaining == 0u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1037,6 +1069,7 @@ int main(int argc, char** argv) {
   testReadingStats();
   testBookLedger();
   testSeededDeckShuffle();
+  testNormalStudyRespectsDueAndNewCap();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
