@@ -612,18 +612,19 @@ void testReadingStats() {
   rs.recordSession(500u, 12u, 18u, "Dune", 15u, false);
   assert(rs.booksStarted == 1u && rs.booksFinished == 0u);
   assert(rs.totalPages == 12u && rs.todayPages == 12u && rs.totalMinutes == 18u);
-  assert(rs.streakDays == 1u && rs.pagesPerDay[6] == 12u && rs.lastBookPercent == 15u);
+  // Day 500: (500 + 4) % 7 = 0 (Sunday bucket).
+  assert(rs.streakDays == 1u && rs.pagesPerDay[0] == 12u && rs.lastBookPercent == 15u);
 
-  // Next consecutive day increments streak & shifts 7-day histogram left by 1.
+  // Next consecutive day (501 = Monday, bucket 1) increments streak inside same calendar week.
   rs.recordSession(501u, 20u, 25u, "Dune", 25u, false);
-  assert(rs.streakDays == 2u && rs.pagesPerDay[5] == 12u && rs.pagesPerDay[6] == 20u);
+  assert(rs.streakDays == 2u && rs.pagesPerDay[0] == 12u && rs.pagesPerDay[1] == 20u);
   assert(rs.totalPages == 32u && rs.todayPages == 20u && rs.booksStarted == 1u);
 
-  // Skip 2 days -> streak resets to 1, histogram shifts by 3.
+  // Skip 2 days (504 = Thursday, bucket 4) -> streak resets to 1, Tuesday/Wednesday remain 0.
   rs.recordSession(504u, 7u, 10u, "Dune", 100u, true);
   assert(rs.streakDays == 1u && rs.booksFinished == 1u);
-  assert(rs.pagesPerDay[2] == 12u && rs.pagesPerDay[3] == 20u && rs.pagesPerDay[4] == 0u &&
-         rs.pagesPerDay[5] == 0u && rs.pagesPerDay[6] == 7u);
+  assert(rs.pagesPerDay[0] == 12u && rs.pagesPerDay[1] == 20u && rs.pagesPerDay[2] == 0u &&
+         rs.pagesPerDay[3] == 0u && rs.pagesPerDay[4] == 7u);
 
   // Serialization round-trip + exact 256-byte CRC32 check.
   inkcards::MemoryWriter mw;
@@ -635,7 +636,7 @@ void testReadingStats() {
   assert(loaded.load(mr));
   assert(loaded.totalPages == rs.totalPages && loaded.streakDays == rs.streakDays &&
          loaded.booksFinished == 1u && loaded.lastBookPercent == 100u &&
-         loaded.pagesPerDay[2] == 12u && loaded.pagesPerDay[6] == 7u);
+         loaded.pagesPerDay[0] == 12u && loaded.pagesPerDay[4] == 7u);
 
   // Corrupt primary falls back cleanly to .rev.bak (header, payload, CRC trailer flips, and truncations).
   const size_t flipPos[3] = {4u, 20u, mw.bytes().size() - 1u};
