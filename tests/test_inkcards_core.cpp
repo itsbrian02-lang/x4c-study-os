@@ -869,50 +869,52 @@ void testBookLedger() {
   assert(h1 == inkcards::BookLedger::computeBookHash("  /books/Dune.epub  ", "Ignored"));
 
   // v12.0: 1-5 star ratings round-trip + CRC32 + clamping.
-  assert(ledger.setRating(h1, "Dune", 5u, 20820u));
-  assert(ledger.rating(h1) == 5u);
-  assert(ledger.setRating(h2, "The Hobbit", 99u, 20820u));
-  assert(ledger.rating(h2) == 5u);  // clamped to 5
-  assert(ledger.setRating(h2, "The Hobbit", 0u, 20820u));
-  assert(ledger.rating(h2) == 0u);  // cleared
+  {
+    assert(ledger.setRating(h1, "Dune", 5u, 20820u));
+    assert(ledger.rating(h1) == 5u);
+    assert(ledger.setRating(h2, "The Hobbit", 99u, 20820u));
+    assert(ledger.rating(h2) == 5u);  // clamped to 5
+    assert(ledger.setRating(h2, "The Hobbit", 0u, 20820u));
+    assert(ledger.rating(h2) == 0u);  // cleared
 
-  inkcards::MemoryWriter mw;
-  assert(ledger.save(mw));
-  inkcards::MemoryReader mr(mw.bytes());
-  inkcards::BookLedger reloaded;
-  assert(reloaded.load(mr));
-  assert(reloaded.rating(h1) == 5u && reloaded.rating(h2) == 0u);
+    inkcards::MemoryWriter mw;
+    assert(ledger.save(mw));
+    inkcards::MemoryReader mr(mw.bytes());
+    inkcards::BookLedger reloaded;
+    assert(reloaded.load(mr));
+    assert(reloaded.rating(h1) == 5u && reloaded.rating(h2) == 0u);
 
-  // v12.0: Omnibus multi-book counting (4-book omnibus, idempotent across re-crossings).
-  const uint32_t hOmni = inkcards::BookLedger::computeBookHash("/Books/Hitchhiker.epub", "Hitchhiker Omnibus");
-  uint32_t booksFin = 0u;
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20820u, 25u, 4u);
-  assert(booksFin == 1u);  // Book 1 completed at 25%
-  // Re-crossing Book 1 boundary must NOT double-count.
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20821u, 20u, 4u);
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20821u, 25u, 4u);
-  assert(booksFin == 1u);
-  // Finishing Books 2, 3, 4 brings total to 4.
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20822u, 50u, 4u);
-  assert(booksFin == 2u);
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20823u, 75u, 4u);
-  assert(booksFin == 3u);
-  booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20824u, 100u, 4u);
-  assert(booksFin == 4u);
-  assert(reloaded.find(hOmni)->isFinished());
-  assert(reloaded.find(hOmni)->completedSubBookCount() == 4u);
-  // Normal single-book EPUB unaffected (subCount < 2 returns 0).
-  assert(reloaded.syncOmnibusProgress(h1, "Dune", 20824u, 100u, 1u) == 0u);
+    // v12.0: Omnibus multi-book counting (4-book omnibus, idempotent across re-crossings).
+    const uint32_t hOmni = inkcards::BookLedger::computeBookHash("/Books/Hitchhiker.epub", "Hitchhiker Omnibus");
+    uint32_t booksFin = 0u;
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20820u, 25u, 4u);
+    assert(booksFin == 1u);  // Book 1 completed at 25%
+    // Re-crossing Book 1 boundary must NOT double-count.
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20821u, 20u, 4u);
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20821u, 25u, 4u);
+    assert(booksFin == 1u);
+    // Finishing Books 2, 3, 4 brings total to 4.
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20822u, 50u, 4u);
+    assert(booksFin == 2u);
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20823u, 75u, 4u);
+    assert(booksFin == 3u);
+    booksFin += reloaded.syncOmnibusProgress(hOmni, "Hitchhiker Omnibus", 20824u, 100u, 4u);
+    assert(booksFin == 4u);
+    assert(reloaded.find(hOmni)->isFinished());
+    assert(reloaded.find(hOmni)->completedSubBookCount() == 4u);
+    // Normal single-book EPUB unaffected (subCount < 2 returns 0).
+    assert(reloaded.syncOmnibusProgress(h1, "Dune", 20824u, 100u, 1u) == 0u);
 
-  // Corrupted BKLD v2 CRC32 must fall back to backup cleanly.
-  std::vector<uint8_t> badBuf = mw.bytes();
-  badBuf[badBuf.size() / 2u] ^= 0x40u;
-  inkcards::MemoryReader badR(badBuf);
-  inkcards::MemoryReader goodR(mw.bytes());
-  inkcards::BookLedger recovered;
-  bool usedBackup = false;
-  assert(inkcards::BookLedger::loadWithBackup(badR, &goodR, recovered, usedBackup));
-  assert(usedBackup && recovered.rating(h1) == 5u);
+    // Corrupted BKLD v2 CRC32 must fall back to backup cleanly.
+    std::vector<uint8_t> badBuf = mw.bytes();
+    badBuf[badBuf.size() / 2u] ^= 0x40u;
+    inkcards::MemoryReader badR(badBuf);
+    inkcards::MemoryReader goodR(mw.bytes());
+    inkcards::BookLedger recovered;
+    bool usedBackup = false;
+    assert(inkcards::BookLedger::loadWithBackup(badR, &goodR, recovered, usedBackup));
+    assert(usedBackup && recovered.rating(h1) == 5u);
+  }
 
   assert(!ledger.recordSession(h1, "Dune", 10u, 600u, 20810u, 25u, false));
   assert(!ledger.recordSession(h1, "Dune", 15u, 1200u, 20811u, 60u, false));
