@@ -709,6 +709,144 @@ def restore_from_snapshot(snap_dir: Path, sync_dir: Path, state_dir: Path | None
     return restored, removed
 
 
+def _norm_title(s: str) -> str:
+    return " ".join("".join(ch.lower() if ch.isalnum() or ch.isspace() else " " for ch in s).split())
+
+
+def parse_book_ledger_bytes(data: bytes) -> list[dict]:
+    """Parse CRC32-guarded BKLD v1/v2 bytes into book ledger dicts."""
+    import zlib
+    if len(data) < 16 or data[:4] != b"BKLD":
+        raise ValueError("Invalid BKLD magic or truncated header")
+    ver = data[4]
+    if ver not in (1, 2):
+        raise ValueError(f"Unsupported BKLD version: {ver}")
+    count = struct.unpack_from("<H", data, 6)[0]
+    expected = 12 + count * 64 + 4
+    if len(data) != expected:
+        raise ValueError(f"BKLD length mismatch: got {len(data)}, expected {expected}")
+    stored_crc = struct.unpack_from("<I", data, len(data) - 4)[0]
+    actual_crc = zlib.crc32(data[:-4]) & 0xFFFFFFFF
+    if actual_crc != stored_crc:
+        raise ValueError("BKLD CRC32 mismatch")
+    out: list[dict] = []
+    for i in range(count):
+        off = 12 + i * 64
+        rec = data[off : off + 64]
+        book_hash, total_sec, pages_read, last_day = struct.unpack_from("<IIII", rec, 0)
+        flags = rec[16]
+        pct = min(100, rec[17])
+        if ver == 1:
+            rating = 0
+            omni_cnt = 0
+            omni_mask = 0
+            raw_title = rec[20:64]
+        else:
+            rating = min(5, rec[18])
+            omni_cnt = rec[19]
+            omni_mask = struct.unpack_from("<H", rec, 20)[0]
+            raw_title = rec[22:64]
+        title = raw_title.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+        out.append({
+            "bookHash": book_hash,
+            "title": title,
+            "totalSeconds": total_sec,
+            "pagesRead": pages_read,
+            "lastReadDay": last_day,
+            "finished": bool(flags & 1),
+            "progressPercent": pct,
+            "rating": rating,
+            "omnibusSubCount": omni_cnt,
+            "omnibusDoneMask": omni_mask,
+        })
+    return out
+
+
+def sync_ratings_to_calibre(
+    records: list[dict],
+    calibre_library: Path | None = None,
+    calibredb_bin: str = "calibredb",
+    runner=None,
+    pending_path: Path = Path("sync/pending_ratings.json"),
+) -> dict:
+    """Push 1-5 star ratings from X4 to Calibre (normalized to Calibre's 0-10 scale).
+
+    Fail-safe: if calibredb is missing or the Calibre DB is locked by GUI, logs a warning
+    and writes pending ratings to pending_path without raising or aborting sync.
+    """
+    import subprocess
+    run = runner or subprocess.run
+    rated = [r for r in records if int(r.get("rating", 0)) in (1, 2, 3, 4, 5) and r.get("title")]
+    if not rated:
+        return {"updated": 0, "pending": 0, "status": "no_ratings"}
+
+    base_cmd = [calibredb_bin]
+    if calibre_library is not None:
+        base_cmd += ["--with-library", str(calibre_library)]
+
+    def queue_pending(items: list[dict], reason: str) -> dict:
+        pending_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"reason": reason, "pending": items}
+        pending_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
+        print(f"WARN: Calibre rating sync deferred ({reason}); queued {len(items)} rating(s) -> {pending_path}",
+              file=sys.stderr)
+        return {"updated": 0, "pending": len(items), "status": reason}
+
+    try:
+        listed = run(
+            base_cmd + ["list", "--fields", "id,title,authors", "--for-machine"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except FileNotFoundError:
+        return queue_pending(rated, "calibredb_not_found")
+
+    err_txt = (listed.stderr or "").lower()
+    if listed.returncode != 0:
+        if "another calibre" in err_txt or "locked" in err_txt:
+            return queue_pending(rated, "calibre_db_locked")
+        return queue_pending(rated, f"calibredb_list_failed_{listed.returncode}")
+
+    try:
+        lib_books = json.loads(listed.stdout or "[]")
+    except json.JSONDecodeError:
+        return queue_pending(rated, "calibredb_bad_json")
+
+    by_title = {_norm_title(b.get("title", "")): b for b in lib_books if b.get("title")}
+    updated = 0
+    pending: list[dict] = []
+    for rec in rated:
+        match = by_title.get(_norm_title(rec["title"]))
+        if not match:
+            pending.append(rec)
+            continue
+        cal_rating = int(rec["rating"]) * 2  # X4 1..5 stars -> Calibre 2..10 scale
+        res = run(
+            base_cmd + ["set_metadata", str(match["id"]), "--field", f"rating:{cal_rating}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        res_err = (res.stderr or "").lower()
+        if res.returncode != 0:
+            if "another calibre" in res_err or "locked" in res_err:
+                pending.extend(rated[rated.index(rec) :])
+                return queue_pending(pending, "calibre_db_locked")
+            pending.append(rec)
+            continue
+        updated += 1
+        print(f"CALIBRE RATING: '{rec['title']}' -> {rec['rating']}* (rating:{cal_rating})")
+
+    if pending:
+        pending_path.parent.mkdir(parents=True, exist_ok=True)
+        pending_path.write_text(json.dumps({"reason": "unmatched_or_failed", "pending": pending}, indent=2) + "\n",
+                                encoding="utf-8", newline="\n")
+    elif pending_path.is_file():
+        pending_path.unlink()
+    return {"updated": updated, "pending": len(pending), "status": "ok"}
+
+
 def run_self_test() -> int:
     """Run offline self-test for dedupe, 32 KB highlights guard, deterministic schemas, and atomic rollback."""
     import tempfile
@@ -926,7 +1064,46 @@ def run_self_test() -> int:
             srv.shutdown()
             srv.server_close()
 
-    print("SELF-TEST OK: dedupe, 32 KB guard, path safety, <10% batt guards, CRC pull gate, mock-HTTP rollback & schemas verified")
+    # 7. Calibre rating sync self-test (BKLD v2 parse + success + locked-DB + missing calibredb)
+    with tempfile.TemporaryDirectory() as td2:
+        hdr = b"BKLD" + bytes([2, 0]) + struct.pack("<H", 1) + struct.pack("<I", 0)
+        title_b = b"Dune".ljust(42, b"\x00")
+        body = struct.pack("<IIIIBBBBH", 0x12345678, 3600, 120, 20820, 3, 100, 5, 0, 0) + title_b
+        assert len(body) == 64
+        crc = zlib.crc32(hdr + body) & 0xFFFFFFFF
+        bkld_bytes = hdr + body + struct.pack("<I", crc)
+        parsed = parse_book_ledger_bytes(bkld_bytes)
+        assert len(parsed) == 1 and parsed[0]["rating"] == 5 and parsed[0]["title"] == "Dune"
+
+        class MockProc:
+            def __init__(self, rc: int, stdout: str = "", stderr: str = ""):
+                self.returncode, self.stdout, self.stderr = rc, stdout, stderr
+
+        calls: list[list[str]] = []
+        def ok_runner(cmd, **kw):
+            calls.append(list(cmd))
+            if "list" in cmd:
+                return MockProc(0, json.dumps([{"id": 42, "title": "Dune", "authors": "Frank Herbert"}]))
+            return MockProc(0, "", "")
+
+        p_file = Path(td2) / "pending_ratings.json"
+        r_ok = sync_ratings_to_calibre(parsed, runner=ok_runner, pending_path=p_file)
+        assert r_ok["updated"] == 1 and r_ok["pending"] == 0 and any("rating:10" in " ".join(c) for c in calls)
+
+        def lock_runner(cmd, **kw):
+            return MockProc(1, "", "Another calibre program such as calibre-server.exe is running")
+
+        r_lock = sync_ratings_to_calibre(parsed, runner=lock_runner, pending_path=p_file)
+        assert r_lock["updated"] == 0 and r_lock["pending"] == 1 and r_lock["status"] == "calibre_db_locked"
+        assert p_file.is_file()
+
+        def missing_runner(cmd, **kw):
+            raise FileNotFoundError("calibredb not found")
+
+        r_miss = sync_ratings_to_calibre(parsed, runner=missing_runner, pending_path=p_file)
+        assert r_miss["updated"] == 0 and r_miss["pending"] == 1 and r_miss["status"] == "calibredb_not_found"
+
+    print("SELF-TEST OK: dedupe, 32 KB guard, path safety, <10% batt guards, CRC pull gate, mock-HTTP rollback, Calibre rating sync & schemas verified")
     return 0
 
 
@@ -1087,6 +1264,8 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="Run --pull-inbox, --pull-highlights, and --pull-state together")
     parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets against dist/sd_assets/ via SHA-256")
     parser.add_argument("--sync", action="store_true", help="Sync built-in SD assets (e.g. user_manual.epub) to --sd-root")
+    parser.add_argument("--sync-ratings", action="store_true", help="Push 1-5* book ratings from books_stats.rev to Calibre")
+    parser.add_argument("--calibre-library", type=Path, default=None, help="Optional Calibre library path for --sync-ratings")
     parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify/--sync (default: D:/)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test for dedupe, 32 KB guard, rollback & schemas")
@@ -1097,6 +1276,17 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test()
+
+    if args.sync_ratings and not args.ip:
+        ledger_path = args.state_dir / "books_stats.rev"
+        if not ledger_path.is_file():
+            ledger_path = args.sd_root / "inkcards" / "state" / "books_stats.rev"
+        if not ledger_path.is_file():
+            print(f"WARN: books_stats.rev not found at {ledger_path}; skipping rating sync.", file=sys.stderr)
+            return 0
+        recs = parse_book_ledger_bytes(ledger_path.read_bytes())
+        sync_ratings_to_calibre(recs, calibre_library=args.calibre_library)
+        return 0
 
     if args.sync:
         if not args.sd_root.exists():

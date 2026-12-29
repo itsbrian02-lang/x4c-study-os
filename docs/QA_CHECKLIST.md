@@ -1,9 +1,14 @@
-# X4C Study OS v11.9 — Hardware QA & Soak Checklist
+# X4C Study OS v12.0 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v11.9 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.0 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **Reader top-right timer clearance:** Confirm zero pixel overlap between the top-right reading time pill and the first line of body text at every font size, line spacing, and in `Night Ink` mode.
+- [ ] **Home live clock sync:** Confirm `Home` status bar clock matches **System → Clock** to the exact minute immediately on wake, resume from child activity, and minute rollover.
+- [ ] **Home `2×4` layout & Reading Hub:** Confirm balanced 2×4 grid with one-click `READ HUB` and `STATS 30D` tiles, zero dead space, and clean inverted selection in both Light and Night Ink modes.
+- [ ] **Omnibus multi-book counting:** Test a 4-book omnibus with `/inkcards/omnibus/<hash>.breaks` (`4`): crossing 25% increments `booksFinished` once; paging back/forward never double-counts; crossing 50/75/100% credits Books 2, 3, and 4.
+- [ ] **1–5 star ratings & Calibre sync:** Rate a book `1–5★` from `Library` / `READ` options menu; confirm persistence across reboot and verify `python tools/sync_x4.py --sync-ratings` pushes `rating:2..10` (or queues `sync/pending_ratings.json` cleanly when Calibre DB is locked / missing).
 - [ ] Hold `Back` during boot (Safe Mode check) lands cleanly on minimal recovery menu bypassing custom themes/screensavers.
 - [ ] **Post-reboot `SET DATE & TIME`:** Hard boot/flash with invalid RTC (`tm_year < 120`) prompts once (pre-filled from `lastKnownEpochDay` at `12:00`); deep-sleep wake skips straight to `Home`.
 - [ ] **Persistent clock & battery %:** `HH:MM` persists across `Home`, `InkCards`, `Games`, `Set Date & Time`, and standard UI headers (`Library`, `Browse`, `Settings`/`System`). `Hide Battery Percentage` cleanly hides `%` on `Home` and `ReadHub` as well as standard screens.
