@@ -1,7 +1,7 @@
 {
   "version": "v12.0",
-  "generatedAt": "2026-12-29T21:26:29.782746+00:00",
-  "baseCommit": "1216afd",
+  "generatedAt": "2026-12-29T21:29:20.047460+00:00",
+  "baseCommit": "dfb8872",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
