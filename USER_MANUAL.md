@@ -1,6 +1,6 @@
-# Xteink X4 Classic — Owner's Guide (X4C OS v12.2)
+# Xteink X4 Classic — Owner's Guide (X4C OS v12.3)
 
-Welcome to your **Xteink X4 Classic** running **X4C OS v12.2**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
+Welcome to your **Xteink X4 Classic** running **X4C OS v12.3**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
 
 > **Read On-Device:** This entire guide is built into your X4 Classic under **06 GAMES → Almanac & Diag → User Manual** (it stays hidden from your Library and never alters your Recent Books or reading stats).
 
@@ -10,7 +10,7 @@ Welcome to your **Xteink X4 Classic** running **X4C OS v12.2**. Designed for dis
 
 ### Powering On & Boot Screen
 * **Turn On / Wake:** Press and hold the **Power** button until the screen flashes.
-* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.2** title, and your **battery meter** at the bottom center.
+* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.3** title, and your **battery meter** at the bottom center.
 * **Post-Reboot `SET DATE & TIME` Continuity Screen:** After a hard reboot, firmware flash, or full battery drain (when the ESP32-S3 RTC loses continuity), the device prompts once with **`SET DATE & TIME`**, pre-filled from your last known study day (defaulting to `12:00`). Use **Up/Down** (or **Left/Right**) to adjust `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, **Select** to advance/confirm, or **SKIP** to continue offline. Normal deep-sleep wakes skip straight to **Home**. You can also adjust the clock anytime in **Settings → Clock → Set Date & Time**.
 * **Safe Mode (Recovery):** If you ever need to bypass custom themes, hold the **Back** button while powering on.
 
@@ -139,7 +139,7 @@ Use the Left/Right or Up/Down buttons to highlight the top tab bar and switch be
 * **Setting the Clock (Wi-Fi Sync or Manual):** Go to **04 SETTINGS → System → Clock → Sync Time** to sync via Wi-Fi, or **Set Date & Time** to set the clock manually. Once set, the clock persists across every screen's status bar.
 * **Calendar Weeks, Months & Years:** Weekly stats follow a true **Sunday–Saturday** calendar week (resetting every Sunday at midnight), yearly buckets map to distinct **Gregorian calendar months (Jan–Dec)**, and crossing **Jan 1** resets yearly totals so prior-year stats never bleed into the new year—all while **preserving your daily reading streak** across Sunday, month-end, leap-day (Feb 29), and New Year's rollovers.
 * **Offline Day Anchoring & `NEW DAY`:** Your X4 Classic remembers your last known date across reboots even without Wi-Fi. If you are traveling or staying completely offline, use **Home → Hold Select → NEW DAY (+1)** to roll over to a new day cleanly—resetting your daily `60m` ring while preserving your streak.
-* **STATS 30D Screen:** Open **Home → 06 READ HUB → Reading Stats (W/M/Y)** (or press **Side Down** from InkCards Decks) to view your 30-day reading activity bar chart, average pages/hour, and top books in the **Book Ledger**. Press **Side Down** (or **Tab**) to switch between **30-DAY READ** stats and **CARDS** study stats.
+* **STATS 30D Screen (3 Views):** Open **Home → 06 READ HUB → Reading Stats (W/M/Y)** (or press **Side Down** from InkCards Decks) to view the full telemetry dashboard. Press **Select** (or **Side Down**) to cycle **30D** (rolling 30-day chart, Active Days, Goal Hits), **WEEK** (Sun–Sat calendar week chart), and **YEAR** (Jan–Dec calendar months chart). Every view displays your reading time, pages, avg `p/hr`, current & **Best Streak**, **Books Started / Finished**, **Omnibus Parts**, average **star rating**, and **Book Ledger** with `★` ratings and `DONE` badges. Press **Up / Down** to toggle between Reading stats and **Cards** study stats.
 
 ---
 

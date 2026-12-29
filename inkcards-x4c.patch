@@ -4753,7 +4753,7 @@ index 0000000..8ac3816
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..783c4bb 100644
+index 9e59ed5..66133f3 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4881,7 +4881,7 @@ index 9e59ed5..783c4bb 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.2 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.3 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5161,7 +5161,7 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..610cc92
+index 0000000..b8ae057
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
 @@ -0,0 +1,1825 @@
@@ -6689,7 +6689,7 @@ index 0000000..610cc92
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.2",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.3",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 54;
@@ -8358,10 +8358,10 @@ index a395d1a..121445b 100644
    void onRecentBookSelected(const std::string& path);
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
-index 0000000..e35acbb
+index 0000000..144c9e9
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1682 @@
+@@ -0,0 +1,1793 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -9637,88 +9637,199 @@ index 0000000..e35acbb
 +      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
 +      const int pulseH = 66;
 +      if (statsShowReading) {
++        const uint32_t effGoal = readingStats.dailyGoalMinutes >= 60u ? readingStats.dailyGoalMinutes : 60u;
++        const uint32_t pph = readingStats.averagePagesPerHour30d();
++        const uint32_t bestStreak =
++            readingStats.bestStreakDays > readingStats.streakDays ? readingStats.bestStreakDays : readingStats.streakDays;
 +        const uint32_t roll30Mins = readingStats.rollingMonthlyMinutes();
 +        const uint32_t roll30Pages = readingStats.monthlyPages();
-+        const uint32_t pph = readingStats.averagePagesPerHour30d();
-+        const uint32_t effGoal = readingStats.dailyGoalMinutes >= 60u ? readingStats.dailyGoalMinutes : 60u;
-+        x4c::drawStatusBar(renderer, screenW, "STATS", "// 30-DAY", "READ", "TAB 2/2", false, 0u, p,
++        const uint32_t wkMins = readingStats.weeklyMinutes();
++        const uint32_t wkPages = readingStats.weeklyPages();
++        const uint32_t yrMins = readingStats.yearlyMinutesSum();
++        const uint32_t yrPages = readingStats.yearlyPagesSum();
++
++        // Compute rated / omnibus / active-day aggregates straight from loaded RAM state
++        uint32_t ratedCount = 0u;
++        uint32_t ratingSum = 0u;
++        uint32_t omnibusDoneTotal = 0u;
++        for (const auto& br : bookLedger.records()) {
++          if (br.rating >= 1u && br.rating <= 5u) {
++            ++ratedCount;
++            ratingSum += br.rating;
++          }
++          if (br.omnibusSubCount >= 2u) {
++            omnibusDoneTotal += br.completedSubBookCount();
++          }
++        }
++        uint32_t activeDays30 = 0u;
++        uint32_t goalDays30 = 0u;
++        for (uint32_t d = 0u; d < 30u; ++d) {
++          const uint32_t mv = readingStats.minsForDaysAgo(d);
++          if (mv > 0u) ++activeDays30;
++          if (mv >= effGoal) ++goalDays30;
++        }
++
++        const char* modeHdr = (statsWindowMode == 1u) ? "// WEEK" : (statsWindowMode == 2u ? "// YEAR" : "// 30-DAY");
++        const char* tabLbl = (statsWindowMode == 1u) ? "WEEK 1/3" : (statsWindowMode == 2u ? "YEAR 3/3" : "30D 2/3");
++        const char* nextBtn = (statsWindowMode == 0u) ? "Week" : (statsWindowMode == 1u ? "Year" : "30D");
++        x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, "READ", tabLbl, false, 0u, p,
 +                           UI_10_FONT_ID, SMALL_FONT_ID);
 +
-+        // Top KPI Summary Card: rolling 30d time, avg pages/hr, streak & today's goal ring/bar
++        // Top KPI Summary Card (tailored to active window)
 +        x4c::drawCardFrame(renderer, pad, y, innerW, 112, p, false);
-+        const std::string m30Dur = roll30Mins == 0u ? std::string("0m") : inkcards::ReadingStats::formatDuration(roll30Mins);
-+        const std::string kpi = m30Dur + "  |  " + std::to_string(pph) + " p/hr  |  " +
++        const uint32_t kpiMins = (statsWindowMode == 1u) ? wkMins : (statsWindowMode == 2u ? yrMins : roll30Mins);
++        const uint32_t kpiPages = (statsWindowMode == 1u) ? wkPages : (statsWindowMode == 2u ? yrPages : roll30Pages);
++        const std::string kpiDur = kpiMins == 0u ? std::string("0m") : inkcards::ReadingStats::formatDuration(kpiMins);
++        const std::string kpi = kpiDur + "  |  " + std::to_string(pph) + " p/hr  |  " +
 +                                std::to_string(readingStats.streakDays) + "d";
-+        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 16, kpi.c_str(), p.ink, EpdFontFamily::BOLD);
-+        const std::string sub = "30D: " + std::to_string(roll30Pages) + "p   ALL: " +
-+                                std::to_string(readingStats.totalPages) + "p   DONE: " +
++        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 14, kpi.c_str(), p.ink, EpdFontFamily::BOLD);
++        const char* winTag = (statsWindowMode == 1u) ? "WK: " : (statsWindowMode == 2u ? "YR: " : "30D: ");
++        const std::string sub = std::string(winTag) + std::to_string(kpiPages) + "p   BEST: " +
++                                std::to_string(bestStreak) + "d   DONE: " +
 +                                std::to_string(readingStats.booksFinished);
-+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 52, sub.c_str(), p.ink);
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 50, sub.c_str(), p.ink);
 +        const std::string gLbl = "GOAL " + std::to_string(readingStats.todayMinutes) + "/" + std::to_string(effGoal) +
 +                                 "m (" + std::to_string(readingStats.goalProgressPercent()) + "%)";
 +        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 74, gLbl.c_str(), p.ink, EpdFontFamily::BOLD);
 +        x4c::drawSegmentedBar(renderer, pad + 168, y + 76, innerW - 182, 12, readingStats.todayMinutes, effGoal, 12,
 +                              p.ink);
-+        y += 128;
++        y += 126;
 +
-+        // 30-day 1-bit activity bar chart (minsPerDay30 oldest->today vs 60m goal line)
-+        x4c::drawCardFrame(renderer, pad, y, innerW, 168, p, false);
-+        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "30-DAY ACTIVITY (MIN)", p.ink, p.bg, 6, 2);
-+        uint32_t peakM = effGoal;
-+        for (uint32_t d = 0u; d < 30u; ++d) {
-+          const uint32_t v = readingStats.minsForDaysAgo(d);
-+          if (v > peakM) peakM = v;
-+        }
++        // Window-specific Bar Chart Card
++        x4c::drawCardFrame(renderer, pad, y, innerW, 166, p, false);
 +        const int cX = pad + 14;
 +        const int cW = innerW - 28;
-+        const int cY = y + 40;
++        const int cY = y + 38;
 +        const int cH = 98;
-+        const int goalY = cY + cH - static_cast<int>((static_cast<uint64_t>(cH) * effGoal) / peakM);
-+        // Dotted 60m goal line
-+        for (int gx = cX; gx < cX + cW; gx += 6) renderer.fillRect(gx, goalY, 3, 1, p.ink);
-+        const int slotW = std::max(4, cW / 30);
-+        const int barW = std::max(3, slotW - 3);
-+        for (int i = 0; i < 30; ++i) {
-+          const uint32_t daysAgo = static_cast<uint32_t>(29 - i);
-+          const uint32_t mv = readingStats.minsForDaysAgo(daysAgo);
-+          const int bx = cX + i * slotW;
-+          const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
-+          if (bh > 0) {
-+            renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
-+          } else {
-+            renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
++        if (statsWindowMode == 1u) {
++          // WEEK (Sun-Sat calendar week)
++          static const char* kDow[7] = {"S", "M", "T", "W", "T", "F", "S"};
++          x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "SUN-SAT WEEK (MIN)", p.ink, p.bg, 6, 2);
++          uint32_t peakM = effGoal;
++          for (int i = 0; i < 7; ++i) {
++            if (readingStats.minsPerDay[i] > peakM) peakM = readingStats.minsPerDay[i];
 +          }
++          const int goalY = cY + cH - static_cast<int>((static_cast<uint64_t>(cH) * effGoal) / peakM);
++          for (int gx = cX; gx < cX + cW; gx += 6) renderer.fillRect(gx, goalY, 3, 1, p.ink);
++          const int slotW = cW / 7;
++          const int barW = std::max(14, slotW - 12);
++          for (int i = 0; i < 7; ++i) {
++            const uint32_t mv = readingStats.minsPerDay[i];
++            const int bx = cX + i * slotW + (slotW - barW) / 2;
++            const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
++            if (bh > 0) renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
++            else renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
++            const int lw = renderer.getTextWidth(SMALL_FONT_ID, kDow[i]);
++            renderer.drawText(SMALL_FONT_ID, bx + (barW - lw) / 2, cY + cH + 6, kDow[i], p.ink, EpdFontFamily::BOLD);
++          }
++        } else if (statsWindowMode == 2u) {
++          // YEAR (Jan-Dec calendar months)
++          static const char* kMon[12] = {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"};
++          x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "JAN-DEC YEAR (MIN)", p.ink, p.bg, 6, 2);
++          uint32_t peakM = 60u;
++          for (int i = 0; i < 12; ++i) {
++            if (readingStats.yearlyMinutes[i] > peakM) peakM = readingStats.yearlyMinutes[i];
++          }
++          const int slotW = cW / 12;
++          const int barW = std::max(8, slotW - 6);
++          for (int i = 0; i < 12; ++i) {
++            const uint32_t mv = readingStats.yearlyMinutes[i];
++            const int bx = cX + i * slotW + (slotW - barW) / 2;
++            const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
++            if (bh > 0) renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
++            else renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
++            const int lw = renderer.getTextWidth(SMALL_FONT_ID, kMon[i]);
++            renderer.drawText(SMALL_FONT_ID, bx + (barW - lw) / 2, cY + cH + 6, kMon[i], p.ink, EpdFontFamily::BOLD);
++          }
++        } else {
++          // 30-DAY rolling activity bar chart
++          x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "30-DAY ACTIVITY (MIN)", p.ink, p.bg, 6, 2);
++          uint32_t peakM = effGoal;
++          for (uint32_t d = 0u; d < 30u; ++d) {
++            const uint32_t v = readingStats.minsForDaysAgo(d);
++            if (v > peakM) peakM = v;
++          }
++          const int goalY = cY + cH - static_cast<int>((static_cast<uint64_t>(cH) * effGoal) / peakM);
++          for (int gx = cX; gx < cX + cW; gx += 6) renderer.fillRect(gx, goalY, 3, 1, p.ink);
++          const int slotW = std::max(4, cW / 30);
++          const int barW = std::max(3, slotW - 3);
++          for (int i = 0; i < 30; ++i) {
++            const uint32_t daysAgo = static_cast<uint32_t>(29 - i);
++            const uint32_t mv = readingStats.minsForDaysAgo(daysAgo);
++            const int bx = cX + i * slotW;
++            const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
++            if (bh > 0) renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
++            else renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
++          }
++          renderer.drawText(SMALL_FONT_ID, cX, cY + cH + 6, "-29d", p.ink);
++          const std::string gTag = std::to_string(effGoal) + "m goal";
++          const int gtw = renderer.getTextWidth(SMALL_FONT_ID, gTag.c_str());
++          renderer.drawText(SMALL_FONT_ID, cX + (cW - gtw) / 2, cY + cH + 6, gTag.c_str(), p.ink);
++          const int tdw = renderer.getTextWidth(SMALL_FONT_ID, "TODAY");
++          renderer.drawText(SMALL_FONT_ID, cX + cW - tdw, cY + cH + 6, "TODAY", p.ink, EpdFontFamily::BOLD);
 +        }
-+        renderer.drawText(SMALL_FONT_ID, cX, cY + cH + 6, "-29d", p.ink);
-+        const std::string gTag = std::to_string(effGoal) + "m goal";
-+        const int gtw = renderer.getTextWidth(SMALL_FONT_ID, gTag.c_str());
-+        renderer.drawText(SMALL_FONT_ID, cX + (cW - gtw) / 2, cY + cH + 6, gTag.c_str(), p.ink);
-+        const int tdw = renderer.getTextWidth(SMALL_FONT_ID, "TODAY");
-+        renderer.drawText(SMALL_FONT_ID, cX + cW - tdw, cY + cH + 6, "TODAY", p.ink, EpdFontFamily::BOLD);
-+        y += 184;
++        y += 180;
 +
-+        // Top / recently finished books from books_stats.rev (BKLD v1)
++        // Compact 2x2 Breakdown Card with extended telemetry
++        x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, false);
++        const int halfW = (innerW - 28) / 2;
++        const int col2X = pad + 14 + halfW + 8;
++        const std::string allDur =
++            readingStats.totalMinutes == 0u ? std::string("0m")
++                                            : inkcards::ReadingStats::formatDuration(readingStats.totalMinutes);
++        std::string avgRatingStr = "--";
++        if (ratedCount > 0u) {
++          const uint32_t tenths = (ratingSum * 10u) / ratedCount;
++          avgRatingStr = std::to_string(tenths / 10u) + "." + std::to_string(tenths % 10u) + "* (" +
++                         std::to_string(ratedCount) + ")";
++        }
++        const std::string s1 = "ALL-TIME: " + allDur;
++        const std::string s2 = "PAGES: " + std::to_string(readingStats.totalPages);
++        const std::string s3 = (statsWindowMode == 0u)
++                                   ? ("ACTIVE: " + std::to_string(activeDays30) + "/30d")
++                                   : ("STARTED: " + std::to_string(readingStats.booksStarted));
++        const std::string s4 = (statsWindowMode == 0u)
++                                   ? ("GOAL HIT: " + std::to_string(goalDays30) + "/30d")
++                                   : ("AVG RATE: " + avgRatingStr);
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 14, s1.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, col2X, y + 14, s2.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 40, s3.c_str(), p.ink);
++        renderer.drawText(SMALL_FONT_ID, col2X, y + 40, s4.c_str(), p.ink);
++        const std::string s5 = "OMNIBUS PARTS: " + std::to_string(omnibusDoneTotal) +
++                               "   BEST: " + std::to_string(bestStreak) + "d" +
++                               "   RATE: " + avgRatingStr;
++        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, s5.c_str(), p.ink);
++        y += 106;
++
++        // Top / recently finished books from books_stats.rev (BKLD v2) with star rating
 +        renderer.drawText(SMALL_FONT_ID, pad, y, "BOOK LEDGER", p.ink, EpdFontFamily::BOLD);
 +        y += renderer.getLineHeight(SMALL_FONT_ID) + 6;
 +        renderer.fillRect(pad, y, innerW, 1, p.ink);
 +        y += 6;
-+        const auto top = bookLedger.topBooks(4u);
++        const auto top = bookLedger.topBooks(3u);
 +        if (top.empty()) {
 +          renderer.drawText(SMALL_FONT_ID, pad, y + 6, "Read a book session to populate ledger.", p.ink);
 +        } else {
 +          for (size_t i = 0u; i < top.size(); ++i) {
-+            if (y + 44 > maxBottomY) break;
++            if (y + 42 > maxBottomY) break;
 +            const auto& br = top[i];
 +            const std::string dur = br.totalMinutes() == 0u ? std::string("<1m")
 +                                                            : inkcards::ReadingStats::formatDuration(br.totalMinutes());
-+            const std::string badge = (br.isFinished() ? "DONE " : "") + dur;
-+            x4c::drawIndexRow(renderer, pad, y, innerW, 42, static_cast<int>(i + 1),
++            std::string badge;
++            if (br.rating >= 1u && br.rating <= 5u) badge += std::to_string(br.rating) + "* ";
++            if (br.omnibusSubCount >= 2u) {
++              badge += std::to_string(br.completedSubBookCount()) + "/" + std::to_string(br.omnibusSubCount) + " ";
++            } else if (br.isFinished()) {
++              badge += "DONE ";
++            }
++            badge += dur;
++            x4c::drawIndexRow(renderer, pad, y, innerW, 40, static_cast<int>(i + 1),
 +                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), i == 0u, p, UI_10_FONT_ID,
 +                              SMALL_FONT_ID);
-+            y += 44;
++            y += 42;
 +          }
 +        }
-+        set("Back", "Cards", "Cards", "Cards");
++        set("Back", nextBtn, "Cards", "Cards");
 +        break;
 +      }
 +      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
