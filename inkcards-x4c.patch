@@ -1196,7 +1196,7 @@ new file mode 100644
 index 0000000..dcd74ec
 --- /dev/null
 +++ b/lib/inkcards_core/BookLedger.cpp
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,366 @@
 +#include "BookLedger.h"
 +
 +#include <algorithm>
@@ -1351,8 +1351,13 @@ index 0000000..dcd74ec
 +  const size_t i = lowerBound(bookHash);
 +  if (i >= records_.size() || records_[i].bookHash != bookHash) return false;
 +  BookLedgerRecord& r = records_[i];
-+  if (!r.isFinished()) return false;
-+  r.flags = static_cast<uint8_t>(r.flags & static_cast<uint8_t>(~kBookFlagFinished));
++  const bool wasFinished = r.isFinished();
++  const bool hadMask = r.omnibusSubCount >= 2u && r.omnibusDoneMask != 0u;
++  if (!wasFinished && !hadMask) return false;
++  r.flags = static_cast<uint8_t>(r.flags & static_cast<uint8_t>(~(kBookFlagFinished | kBookFlagCountedFinished)));
++  if (r.omnibusSubCount >= 2u) {
++    r.omnibusDoneMask = 0u;
++  }
 +  return true;
 +}
 +
@@ -1415,6 +1420,18 @@ index 0000000..dcd74ec
 +    if (r.isFinished()) ++cnt;
 +  }
 +  return cnt;
++}
++
++size_t BookLedger::totalFinishedCredits() const {
++  size_t total = 0u;
++  for (const auto& r : records_) {
++    if (r.omnibusSubCount >= 2u) {
++      total += static_cast<size_t>(r.completedSubBookCount());
++    } else if (r.isFinished()) {
++      ++total;
++    }
++  }
++  return total;
 +}
 +
 +std::vector<BookLedgerRecord> BookLedger::topBooks(size_t maxCount) const {
@@ -1551,7 +1568,7 @@ new file mode 100644
 index 0000000..51381a7
 --- /dev/null
 +++ b/lib/inkcards_core/BookLedger.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,123 @@
 +// Pure C++17 CRC32-guarded per-book reading ledger (zero Arduino/HAL/SD/ESP deps).
 +// Supports reading legacy v1 (BKLD v1) and writing v2 (BKLD v2) seamlessly.
 +// Binary layout ("BKLD" v2, little-endian):
@@ -1663,6 +1680,7 @@ index 0000000..51381a7
 +
 +  bool isFinished(uint32_t bookHash) const;
 +  size_t finishedCount() const;
++  size_t totalFinishedCredits() const;
 +
 +  // Returns up to `maxCount` books ordered by finished first, then lastReadDay desc, then totalSeconds desc.
 +  std::vector<BookLedgerRecord> topBooks(size_t maxCount) const;
@@ -4885,7 +4903,7 @@ index 9e59ed5..7316eee 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.4 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.5 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -6693,7 +6711,7 @@ index 0000000..09cd97f
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.4",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.5",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 54;
@@ -11327,7 +11345,7 @@ index 03a1e90..425a1c3 100644
    drawPositionReadout();
    drawHoldHelp();
  
-@@ -1071,3 +1622,464 @@ void LibraryListActivity::drawFooter() {
+@@ -1071,3 +1622,468 @@ void LibraryListActivity::drawFooter() {
                                              canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
  }
@@ -11664,8 +11682,7 @@ index 03a1e90..425a1c3 100644
 +    safeClose(lw.file);
 +  }
 +
-+  // 2. If a book transitioned false -> true, atomically increment ReadingStats::booksFinished once.
-+  if (!bumpedFinished || finishedHash == 0u) return;
++  // 2. Reconcile ReadingStats::booksFinished against BookLedger::totalFinishedCredits().
 +  inkcards::ReadingStats rs;
 +  LibByteReader rpr;
 +  LibByteReader rbk;
@@ -11683,9 +11700,14 @@ index 03a1e90..425a1c3 100644
 +  }
 +  safeClose(rpr.file);
 +  safeClose(rbk.file);
-+  if (rs.lastFinishedBookHash == finishedHash) return;
-+  if (rs.booksFinished < 0xFFFFu) ++rs.booksFinished;
-+  rs.lastFinishedBookHash = finishedHash;
++  const size_t credits = bookLedger.totalFinishedCredits();
++  const uint16_t reconciledFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
++  const bool needHashUpdate = bumpedFinished && finishedHash != 0u && rs.lastFinishedBookHash != finishedHash;
++  if (rs.booksFinished == reconciledFinished && !needHashUpdate) return;
++  rs.booksFinished = reconciledFinished;
++  if (needHashUpdate) {
++    rs.lastFinishedBookHash = finishedHash;
++  }
 +
 +  LibByteWriter rw;
 +  if (Storage.openFileForWrite("LIB", READING_STATS_TMP, rw.file) && rw.file) {
@@ -11954,7 +11976,7 @@ index 3ca7e52..a6de762 100644
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +61,493 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +61,494 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -12321,13 +12343,14 @@ index 3ca7e52..a6de762 100644
 +      (bookHash != 0u && omniSubCount < 2u) &&
 +      ledger.recordSession(bookHash, title, pages, seconds, effDay, pct, finished);
 +
-+  // Dedupe booksFinished strictly via BookLedger when bookHash is valid.
++  // Reconcile booksFinished directly against BookLedger when bookHash is valid.
 +  st.recordSessionSeconds(effDay, pages, seconds, title, pct, bookHash == 0u ? finished : false);
-+  const uint32_t finishDelta = static_cast<uint32_t>(newlySubFinished) + (newlyFinished ? 1u : 0u);
-+  if (finishDelta > 0u) {
-+    const uint32_t nextFin = static_cast<uint32_t>(st.booksFinished) + finishDelta;
-+    st.booksFinished = static_cast<uint16_t>(nextFin > 0xFFFFu ? 0xFFFFu : nextFin);
-+    st.lastFinishedBookHash = bookHash;
++  if (bookHash != 0u) {
++    const size_t credits = ledger.totalFinishedCredits();
++    st.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
++    if (newlySubFinished > 0u || newlyFinished) {
++      st.lastFinishedBookHash = bookHash;
++    }
 +  }
 +  if (outStats != nullptr) *outStats = st;
 +  if (outValid != nullptr) *outValid = true;
@@ -12448,7 +12471,7 @@ index 3ca7e52..a6de762 100644
    readerSession.noteTurn(forward, succeeded);
  }
  
-@@ -85,6 +580,15 @@ void ReaderActivity::onEnter() {
+@@ -85,6 +581,15 @@ void ReaderActivity::onEnter() {
      if (!handleLoadFailure()) finish();
      return;
    }
@@ -12464,7 +12487,7 @@ index 3ca7e52..a6de762 100644
  
    requestUpdate();
  }
-@@ -92,6 +596,7 @@ void ReaderActivity::onEnter() {
+@@ -92,6 +597,7 @@ void ReaderActivity::onEnter() {
  void ReaderActivity::rememberBookOnceRendered() {
    if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
    bookRemembered = true;
@@ -12472,7 +12495,7 @@ index 3ca7e52..a6de762 100644
    APP_STATE.openEpubPath = bookPath;
    APP_STATE.saveToFile();
    RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
-@@ -112,9 +617,30 @@ void ReaderActivity::onExit() {
+@@ -112,9 +618,30 @@ void ReaderActivity::onExit() {
  
    LOG_INF("MEM", "reader exit: free=%u max_block=%u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
  

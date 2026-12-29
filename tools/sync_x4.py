@@ -320,41 +320,24 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
 
 
 def parse_books_stats(rev_path: Path) -> dict | None:
-    """Parse BKLD v1 per-book reading ledger (12 B hdr + N*64 B recs + 4 B CRC32)."""
+    """Parse BKLD v1/v2 per-book reading ledger via parse_book_ledger_bytes()."""
     data = rev_path.read_bytes()
     if len(data) < 16 or data[:4] != b"BKLD":
         return None
-    version, _, rec_count, _ = struct.unpack_from("<BBHI", data, 4)
-    if version != 1:
+    version = data[4]
+    if version not in (1, 2):
         return None
-    expected_len = 12 + rec_count * 64 + 4
-    if len(data) != expected_len:
-        return {"file": rev_path.name, "error": "length_mismatch"}
-    payload_end = expected_len - 4
-    actual_crc = zlib.crc32(data[:payload_end]) & 0xFFFFFFFF
-    (stored_crc,) = struct.unpack_from("<I", data, payload_end)
-    if actual_crc != stored_crc:
-        return {"file": rev_path.name, "error": "crc_mismatch"}
-    books = []
-    for i in range(rec_count):
-        off = 12 + i * 64
-        book_hash, total_secs, pages_read, last_day, flags, pct = struct.unpack_from("<IIIIBB", data, off)
-        raw_title = data[off + 20:off + 64].split(b"\x00", 1)[0]
-        books.append({
-            "bookHash": book_hash,
-            "totalSeconds": total_secs,
-            "totalMinutes": total_secs // 60,
-            "pagesRead": pages_read,
-            "lastReadDay": last_day,
-            "finished": bool(flags & 1),
-            "progressPercent": min(100, pct),
-            "title": raw_title.decode("utf-8", errors="replace"),
-        })
+    try:
+        books = parse_book_ledger_bytes(data)
+    except ValueError as exc:
+        msg = str(exc).lower()
+        err = "crc_mismatch" if "crc" in msg else ("length_mismatch" if "length" in msg else "invalid_format")
+        return {"file": rev_path.name, "error": err}
     return {
         "file": rev_path.name,
         "version": version,
         "crcOk": True,
-        "recordCount": rec_count,
+        "recordCount": len(books),
         "books": books,
     }
 
@@ -393,7 +376,20 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
     book_ledger = None
     ledger_path = state_dir / "books_stats.rev"
     if ledger_path.is_file():
-        book_ledger = parse_books_stats(ledger_path)
+        raw_ledger = ledger_path.read_bytes()
+        try:
+            books = parse_book_ledger_bytes(raw_ledger)
+            book_ledger = {
+                "file": ledger_path.name,
+                "version": raw_ledger[4],
+                "crcOk": True,
+                "recordCount": len(books),
+                "books": books,
+            }
+        except ValueError as exc:
+            msg = str(exc).lower()
+            err = "crc_mismatch" if "crc" in msg else ("length_mismatch" if "length" in msg else "invalid_format")
+            book_ledger = {"file": ledger_path.name, "error": err}
     for rev in sorted(state_dir.glob("*.rev")):
         if rev.name in ("reading_stats.rev", "books_stats.rev"):
             continue
@@ -423,9 +419,20 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
 
 
 def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[bool, str]:
-    """Verify downloaded .rev matches reported size (if >=0) and valid INKR/RDST header+CRC32."""
+    """Verify downloaded .rev matches reported size (if >=0) and valid INKR/RDST/BKLD header+CRC32."""
     if expected_size >= 0 and len(data) != expected_size:
         return False, f"size_mismatch ({len(data)} != {expected_size})"
+    if name == "books_stats.rev":
+        try:
+            parse_book_ledger_bytes(data)
+        except ValueError as exc:
+            msg = str(exc).lower()
+            if "crc" in msg:
+                return False, "crc_mismatch"
+            if "length" in msg:
+                return False, "length_mismatch"
+            return False, "invalid_format"
+        return True, "ok"
     import tempfile
     with tempfile.NamedTemporaryFile(suffix=".rev", delete=False) as tf:
         tmp = Path(tf.name)
@@ -433,8 +440,6 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
         tmp.write_bytes(data)
         if name == "reading_stats.rev":
             info = parse_reading_stats(tmp)
-        elif name == "books_stats.rev":
-            info = parse_books_stats(tmp)
         else:
             info = parse_rev_summary(tmp)
     finally:
@@ -446,7 +451,41 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
     return True, "ok"
 
 
-def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bool) -> int:
+def _rev_freshness_key(name: str, data: bytes) -> tuple[int, int, int] | None:
+    """Return comparable (day, primary_count, secondary_count) tuple for newer-wins guard."""
+    if name == "books_stats.rev":
+        try:
+            recs = parse_book_ledger_bytes(data)
+        except ValueError:
+            return None
+        if not recs:
+            return (0, 0, 0)
+        return (
+            max(int(r.get("lastReadDay", 0)) for r in recs),
+            sum(int(r.get("pagesRead", 0)) for r in recs),
+            sum(int(r.get("totalSeconds", 0)) for r in recs),
+        )
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".rev", delete=False) as tf:
+        tmp = Path(tf.name)
+    try:
+        tmp.write_bytes(data)
+        info = parse_reading_stats(tmp) if name == "reading_stats.rev" else parse_rev_summary(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if not info or "error" in info:
+        return None
+    if name == "reading_stats.rev":
+        day = int(info.get("lastKnownEpochDay", 0)) or int(info.get("lastReadDay", 0))
+        return (day, int(info.get("totalPages", 0)), int(info.get("totalMinutes", 0)))
+    return (
+        int(info.get("lastReviewDay", 0)),
+        int(info.get("totalReps", 0)) + int(info.get("totalLapses", 0)),
+        int(info.get("cardsTracked", 0)),
+    )
+
+
+def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bool, force: bool = False) -> int:
     remote = list_remote_files(base_url, "/inkcards/state")
     if not remote:
         print("No remote /inkcards/state files found.")
@@ -484,6 +523,19 @@ def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bo
                 tmp_dest.unlink(missing_ok=True)
                 print(f"SKIP   /inkcards/state/{name} ({got:,} B, identical)")
                 continue
+            local_key = _rev_freshness_key(name, old_bytes)
+            remote_key = _rev_freshness_key(name, new_bytes)
+            if local_key is not None and remote_key is not None and local_key > remote_key:
+                if not force:
+                    tmp_dest.unlink(missing_ok=True)
+                    raise RuntimeError(
+                        f"Refusing stale pull for /inkcards/state/{name}: local state {local_key} "
+                        f"is newer than remote {remote_key}; pass --force to overwrite"
+                    )
+                print(
+                    f"WARN   --force overwriting newer local /inkcards/state/{name} "
+                    f"({local_key} > {remote_key})"
+                )
             atomic_write_bytes(dest.with_suffix(".rev.bak"), old_bytes)
         tmp_dest.replace(dest)
         print(f"PULL   /inkcards/state/{name} ({got:,} B)")
@@ -751,6 +803,7 @@ def parse_book_ledger_bytes(data: bytes) -> list[dict]:
             "bookHash": book_hash,
             "title": title,
             "totalSeconds": total_sec,
+            "totalMinutes": total_sec // 60,
             "pagesRead": pages_read,
             "lastReadDay": last_day,
             "finished": bool(flags & 1),
@@ -1075,6 +1128,71 @@ def run_self_test() -> int:
         parsed = parse_book_ledger_bytes(bkld_bytes)
         assert len(parsed) == 1 and parsed[0]["rating"] == 5 and parsed[0]["title"] == "Dune"
 
+        # Verify BKLD v2 validation & write_study_status integration
+        ok_v2, reason_v2 = _validate_rev_bytes("books_stats.rev", bkld_bytes, len(bkld_bytes))
+        assert ok_v2 and reason_v2 == "ok", f"BKLD v2 validation failed: {reason_v2}"
+        v2_state = Path(td2) / "state"
+        v2_state.mkdir(parents=True, exist_ok=True)
+        (v2_state / "books_stats.rev").write_bytes(bkld_bytes)
+        v2_status = write_study_status(v2_state, Path(td2) / "study_status.json")
+        assert v2_status["bookLedger"]["version"] == 2 and v2_status["bookLedger"]["crcOk"] is True
+        assert v2_status["bookLedger"]["books"][0]["rating"] == 5
+
+        # Verify stale-pull guard refuses overwriting newer local BKLD v2 unless --force is passed
+        import http.server
+        import subprocess
+        import threading
+        older_body = struct.pack("<IIIIBBBBH", 0x12345678, 1800, 60, 20810, 1, 50, 4, 0, 0) + title_b
+        older_crc = zlib.crc32(hdr + older_body) & 0xFFFFFFFF
+        older_bkld = hdr + older_body + struct.pack("<I", older_crc)
+
+        class StalePullHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+
+            def do_GET(self):
+                parsed_url = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed_url.query)
+                p = qs.get("path", [""])[0]
+                if parsed_url.path == "/api/files" and p == "/inkcards/state":
+                    body_j = json.dumps([{"name": "books_stats.rev", "isDirectory": False, "size": len(older_bkld)}]).encode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body_j)
+                elif parsed_url.path == "/download" and p == "/inkcards/state/books_stats.rev":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(older_bkld)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        sp_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StalePullHandler)
+        sp_port = sp_srv.server_address[1]
+        sp_thread = threading.Thread(target=sp_srv.serve_forever, daemon=True)
+        sp_thread.start()
+        try:
+            sp_cwd = Path(td2) / "stale_cwd"
+            sp_state = sp_cwd / "sync" / "state"
+            sp_state.mkdir(parents=True, exist_ok=True)
+            (sp_state / "books_stats.rev").write_bytes(bkld_bytes)
+            r_refuse = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(sp_port), "--pull-state"],
+                cwd=sp_cwd, capture_output=True, text=True, timeout=15,
+            )
+            assert r_refuse.returncode != 0 and "Refusing stale pull" in r_refuse.stderr, f"Stale pull not refused: {r_refuse.stderr}"
+            assert (sp_state / "books_stats.rev").read_bytes() == bkld_bytes
+            r_force = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(sp_port), "--pull-state", "--force"],
+                cwd=sp_cwd, capture_output=True, text=True, timeout=15,
+            )
+            assert r_force.returncode == 0, f"--force stale pull failed: {r_force.stderr}"
+            assert (sp_state / "books_stats.rev").read_bytes() == older_bkld
+            assert (sp_state / "books_stats.rev.bak").read_bytes() == bkld_bytes
+        finally:
+            sp_srv.shutdown()
+            sp_srv.server_close()
+
         class MockProc:
             def __init__(self, rc: int, stdout: str = "", stderr: str = ""):
                 self.returncode, self.stdout, self.stderr = rc, stdout, stderr
@@ -1272,6 +1390,7 @@ def main() -> int:
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
+    parser.add_argument("--force", action="store_true", help="Allow --pull-state to overwrite newer local state with older remote state")
     args = parser.parse_args()
 
     if args.self_test:
@@ -1363,7 +1482,7 @@ def main() -> int:
 
         try:
             if args.pull_state:
-                rev_updated = pull_rev_state(base_url, args.state_dir, sync_root / "study_status.json", args.dry_run)
+                rev_updated = pull_rev_state(base_url, args.state_dir, sync_root / "study_status.json", args.dry_run, force=args.force)
 
             if args.pull_reading:
                 pull_reading_progress(base_url, sync_root / "reading_progress.json", args.dry_run)

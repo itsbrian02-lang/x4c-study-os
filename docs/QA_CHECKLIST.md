@@ -1,9 +1,11 @@
-# X4C Study OS v12.4 — Hardware QA & Soak Checklist
+# X4C Study OS v12.5 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.4 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.5 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **v12.5 Omnibus-Aware Unread Reconciliation:** Mark a book finished → mark unread → confirm `booksFinished` decrements immediately → re-finish → increments once; confirm an omnibus at 25% (`1/5` sub-books done, `finished == false`) preserves `totalFinishedCredits() == 1` and marking it unread clears `omnibusDoneMask`.
+- [ ] **v12.5 `BKLD v2` Sync & Stale-Pull Guard:** Confirm `tools/sync_x4.py --pull-state` validates `BKLD v2` `books_stats.rev`, populates `study_status.json`, and refuses to overwrite newer local state with older remote SD state unless `--force` is passed.
 - [ ] **v12.4 Normal Study SRS & Undo:** Confirm normal **Study** respects due dates and `Daily New Card Cap` (does not queue all cards), and **Undo** restores session reviewed/good accuracy counters.
 - [ ] **v12.4 Set Date & Time Validation:** Confirm `SetDateTimeActivity` only persists `lastKnownEpochDay` / `clockHasBeenSynced` when clock set succeeds, and shows an error message while staying open on failure.
 - [ ] **v12.3 3-Tab Reading Stats:** Open **Read Hub → Reading Stats (W/M/Y)** and cycle **30D → Week → Year** (`Select` or `Side Down`), verifying Best Streak, Active Days, Goal Hits, Books Started/Finished, Omnibus Parts, and Star Ratings.

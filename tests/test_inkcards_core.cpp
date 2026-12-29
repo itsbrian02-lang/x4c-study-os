@@ -958,19 +958,42 @@ void testBookLedger() {
   assert(ledger.markUnread(h3));
   assert(!ledger.isFinished(h3) && ledger.finishedCount() == 1u);
   assert(!ledger.markUnread(h3));
-  // Sticky kBookFlagCountedFinished: A(read) -> B(read) -> A(unread) -> A(read) never double-counts.
+  // v12.5: markFinished() -> markUnread() clears both finished & countedFinished so
+  // ReadingStats::booksFinished decrements on unread and increments once on re-finish.
   const uint32_t hA = inkcards::BookLedger::computeBookHash("/Books/BookA.epub", "Book A");
   const uint32_t hB = inkcards::BookLedger::computeBookHash("/Books/BookB.epub", "Book B");
-  uint32_t countedFinished = 0u;
-  if (ledger.markFinished(hA, "Book A", 20818u)) ++countedFinished;
-  if (ledger.markFinished(hB, "Book B", 20819u)) ++countedFinished;
-  assert(countedFinished == 2u && ledger.isFinished(hA) && ledger.isFinished(hB));
-  assert(ledger.markUnread(hA) && !ledger.isFinished(hA));
-  if (ledger.markFinished(hA, "Book A", 20820u)) ++countedFinished;
-  assert(ledger.isFinished(hA));
-  assert(countedFinished == 2u);  // A must NOT be counted a second time!
-  // Also recordSession(..., finished=true) on previously counted A must return false.
-  assert(!ledger.recordSession(hA, "Book A", 1u, 60u, 20821u, 100u, true));
+  inkcards::BookLedger reconLedger;
+  inkcards::ReadingStats reconStats;
+  if (reconLedger.markFinished(hA, "Book A", 20818u)) reconStats.booksFinished = static_cast<uint16_t>(reconLedger.totalFinishedCredits());
+  if (reconLedger.markFinished(hB, "Book B", 20819u)) reconStats.booksFinished = static_cast<uint16_t>(reconLedger.totalFinishedCredits());
+  assert(reconStats.booksFinished == 2u && reconLedger.isFinished(hA) && reconLedger.isFinished(hB));
+  // Repeated markFinished / recordSession while already finished MUST NOT double-count.
+  assert(!reconLedger.markFinished(hA, "Book A", 20819u));
+  assert(!reconLedger.recordSession(hA, "Book A", 1u, 60u, 20819u, 100u, true));
+  assert(reconLedger.totalFinishedCredits() == 2u);
+  // Unreading decrements reconciled booksFinished immediately.
+  assert(reconLedger.markUnread(hA) && !reconLedger.isFinished(hA));
+  reconStats.booksFinished = static_cast<uint16_t>(reconLedger.totalFinishedCredits());
+  assert(reconStats.booksFinished == 1u);
+  // Re-finishing increments once (returns true because kBookFlagCountedFinished was cleared).
+  assert(reconLedger.markFinished(hA, "Book A", 20820u));
+  assert(reconLedger.isFinished(hA));
+  reconStats.booksFinished = static_cast<uint16_t>(reconLedger.totalFinishedCredits());
+  assert(reconStats.booksFinished == 2u);
+  assert(!reconLedger.markFinished(hA, "Book A", 20821u));
+  assert(reconLedger.totalFinishedCredits() == 2u);
+
+  // v12.5: Omnibus at 25% (1/5 sub-books done, finished == false) preserves totalFinishedCredits() == 1.
+  inkcards::BookLedger omniLedger;
+  const uint32_t hOmni5 = inkcards::BookLedger::computeBookHash("/Books/FiveBookOmni.epub", "Five Book Omni");
+  assert(omniLedger.syncOmnibusProgress(hOmni5, "Five Book Omni", 20820u, 25u, 5u) == 1u);
+  assert(omniLedger.find(hOmni5) != nullptr && !omniLedger.find(hOmni5)->isFinished());
+  assert(omniLedger.find(hOmni5)->completedSubBookCount() == 1u);
+  assert(omniLedger.totalFinishedCredits() == 1u);
+  // Marking partial omnibus unread clears omnibusDoneMask and drops credits to 0.
+  assert(omniLedger.markUnread(hOmni5));
+  assert(omniLedger.totalFinishedCredits() == 0u);
+  assert(!omniLedger.markUnread(hOmni5));
 }
 
 void testSeededDeckShuffle() {
