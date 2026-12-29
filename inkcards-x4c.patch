@@ -110,7 +110,7 @@ index f88c11d..ba3a4ec 100644
    std::string asin;
    std::string series;
 diff --git a/lib/LibraryIndex/LibraryBuilder.cpp b/lib/LibraryIndex/LibraryBuilder.cpp
-index 79134ac..72aedc3 100644
+index 79134ac..720a14a 100644
 --- a/lib/LibraryIndex/LibraryBuilder.cpp
 +++ b/lib/LibraryIndex/LibraryBuilder.cpp
 @@ -206,7 +206,8 @@ std::string_view normalizeLibraryRootAliases(std::string_view path) {
@@ -119,7 +119,7 @@ index 79134ac..72aedc3 100644
    // Library-only exclusions: these paths must remain accessible in file managers.
 -  constexpr std::string_view skippedDirectories[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay"};
 +  constexpr std::string_view skippedDirectories[] = {"fonts", "dictionaries", "plugins", "sleep", "sleep-overlay",
-+                                                     "inkcards"};
++                                                     "inkcards", "morningedition"};
    constexpr std::string_view skippedFiles[] = {"my clippings.txt", "crash_report.txt"};
    const std::string_view relativePath = isNormalizedPath ? path : normalizeLibraryRootAliases(path);
    const size_t slash = relativePath.find('/');
@@ -4753,7 +4753,7 @@ index 0000000..8ac3816
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..709110a 100644
+index 9e59ed5..f8a1fdd 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4881,7 +4881,7 @@ index 9e59ed5..709110a 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.0 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.1 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5161,10 +5161,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..ed4600e
+index 0000000..834eb8d
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1711 @@
+@@ -0,0 +1,1819 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5309,9 +5309,71 @@ index 0000000..ed4600e
 +
 +}  // namespace
 +
-+namespace { bool s_openReadHubNext = false; bool s_openReadShelfNext = false; int s_lastShelfSel = 0; }
++namespace { bool s_openReadHubNext = false; bool s_openReadShelfNext = false; bool s_openMorningEditionNext = false; int s_lastShelfSel = 0; }
 +void GamesActivity::openReadHubNext() { s_openReadHubNext = true; }
 +void GamesActivity::openReadShelfNext() { s_openReadShelfNext = true; }
++void GamesActivity::openMorningEditionNext() { s_openMorningEditionNext = true; }
++
++namespace {
++bool isDigitChar(char c) { return c >= '0' && c <= '9'; }
++
++// Strict match for Morning_Edition_YYYY-MM-DD.epub (zero regex heap bloat).
++bool parseMorningEditionDate(const std::string& name, std::string& outIso, std::string& outLabel) {
++  constexpr size_t kLen = 31u;  // len("Morning_Edition_YYYY-MM-DD.epub")
++  if (name.size() != kLen) return false;
++  if (name.compare(0u, 16u, "Morning_Edition_") != 0) return false;
++  if (name.compare(26u, 5u, ".epub") != 0 && name.compare(26u, 5u, ".EPUB") != 0) return false;
++  if (name[20] != '-' || name[23] != '-') return false;
++  for (size_t idx : {16u, 17u, 18u, 19u, 21u, 22u, 24u, 25u}) {
++    if (!isDigitChar(name[idx])) return false;
++  }
++  outIso = name.substr(16u, 10u);
++  const int yr = atoi(outIso.substr(0u, 4u).c_str());
++  const int mo = atoi(outIso.substr(5u, 2u).c_str());
++  const int dy = atoi(outIso.substr(8u, 2u).c_str());
++  static const char* const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
++                                          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
++  if (mo < 1 || mo > 12 || dy < 1 || dy > 31) {
++    outLabel = "Morning Edition · " + outIso;
++    return true;
++  }
++  char buf[48];
++  snprintf(buf, sizeof(buf), "%s %d, %04d", kMonths[mo - 1], dy, yr);
++  outLabel = buf;
++  return true;
++}
++}  // namespace
++
++void GamesActivity::loadMorningEditions() {
++  morningEditions.clear();
++  auto scan = [this](const char* dirPath, bool archived) {
++    HalFile dir = Storage.open(dirPath);
++    if (!dir || !dir.isDirectory()) {
++      safeClose(dir);
++      return;
++    }
++    for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
++      char buf[128] = {};
++      entry.getName(buf, sizeof(buf));
++      const bool isDir = entry.isDirectory();
++      safeClose(entry);
++      if (isDir || buf[0] == '.' || buf[0] == '\0') continue;
++      std::string iso;
++      std::string lbl;
++      if (!parseMorningEditionDate(buf, iso, lbl)) continue;
++      morningEditions.push_back(MorningEditionItem{iso, lbl, std::string(dirPath) + "/" + buf, archived});
++    }
++    safeClose(dir);
++  };
++  scan("/MorningEdition", false);
++  scan("/MorningEdition/archive", true);
++  std::sort(morningEditions.begin(), morningEditions.end(),
++            [](const MorningEditionItem& a, const MorningEditionItem& b) {
++              if (a.dateIso != b.dateIso) return a.dateIso > b.dateIso;
++              return !a.archived && b.archived;
++            });
++  if (morningSel >= static_cast<int>(morningEditions.size())) morningSel = 0;
++}
 +
 +void GamesActivity::onEnter() {
 +  Activity::onEnter();
@@ -5334,6 +5396,12 @@ index 0000000..ed4600e
 +    s_openReadShelfNext = false;
 +    loadReadShelf();
 +    return show(Screen::ReadShelf);
++  }
++  if (s_openMorningEditionNext) {
++    s_openMorningEditionNext = false;
++    morningSel = 0;
++    loadMorningEditions();
++    return show(Screen::MorningEdition);
 +  }
 +  if (s_openReadHubNext) {
 +    s_openReadHubNext = false;
@@ -5872,13 +5940,17 @@ index 0000000..ed4600e
 +    case 5:
 +      if (!diagAssetsLoaded) refreshDiagnosticsAssets(false);
 +      return show(Screen::Diagnostics);
-+    default:
++    case 6:
 +      if (!Storage.exists("/inkcards/docs/user_manual.epub")) {
 +        captureStatus = "Manual not found on SD";
 +        return requestUpdate();
 +      }
 +      activityManager.goToReader("/inkcards/docs/user_manual.epub");
 +      return;
++    default:
++      morningSel = 0;
++      loadMorningEditions();
++      return show(Screen::MorningEdition);
 +  }
 +}
 +
@@ -6011,7 +6083,21 @@ index 0000000..ed4600e
 +      }
 +      if (slot == 1) return openAlmanacSelected();
 +      captureStatus.clear();
-+      almanacSel = (almanacSel + (slot == 2 ? 6 : 1)) % 7;
++      almanacSel = (almanacSel + (slot == 2 ? 7 : 1)) % 8;
++      return requestUpdate();
++    case Screen::MorningEdition:
++      if (slot == 0) return show(Screen::AlmanacHub);
++      if (slot == 1) {
++        if (!morningEditions.empty() && morningSel >= 0 &&
++            morningSel < static_cast<int>(morningEditions.size())) {
++          activityManager.goToReader(morningEditions[static_cast<size_t>(morningSel)].fullPath);
++        }
++        return;
++      }
++      if (!morningEditions.empty()) {
++        const int n = static_cast<int>(morningEditions.size());
++        morningSel = (morningSel + (slot == 2 ? n - 1 : 1)) % n;
++      }
 +      return requestUpdate();
 +    case Screen::ReadHub:
 +      if (slot == 0) return onGoHome();
@@ -6367,23 +6453,45 @@ index 0000000..ed4600e
 +      break;
 +    }
 +    case Screen::AlmanacHub: {
-+      static const char* items[7] = {
++      static const char* items[8] = {
 +          "Reference Sheets", "Field Notes (/notes)", "Daily Checklist",
 +          "Pocket Writer",    "Quick Capture Inbox",  "Diagnostics & Theme",
-+          "User Manual",
++          "User Manual",      "Morning Edition",
 +      };
 +      x4c::drawStatusBar(renderer, screenW, "ALMANAC", "// SYSTEM", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
 +                         SMALL_FONT_ID);
-+      const int rowH = 48;
-+      for (int i = 0; i < 7; ++i) {
++      const int rowH = 44;
++      for (int i = 0; i < 8; ++i) {
 +        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, items[i], nullptr, i == almanacSel, p, UI_10_FONT_ID,
 +                          SMALL_FONT_ID);
 +        y += rowH;
 +      }
 +      if (!captureStatus.empty()) {
-+        renderer.drawText(SMALL_FONT_ID, pad, y + 14, captureStatus.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, pad, y + 12, captureStatus.c_str(), p.ink, EpdFontFamily::BOLD);
 +      }
 +      set("Back", "Open", "Up", "Down");
++      break;
++    }
++    case Screen::MorningEdition: {
++      x4c::drawStatusBar(renderer, screenW, "PRESS", "// MORNING ED.", nullptr, nullptr, true,
++                         powerManager.getBatteryPercentage(), p, UI_10_FONT_ID, SMALL_FONT_ID);
++      if (morningEditions.empty()) {
++        renderer.drawText(UI_10_FONT_ID, pad, y + 24, "No editions found on SD.", p.ink, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, pad, y + 54, "Drop Morning_Edition_YYYY-MM-DD.epub into /MorningEdition/",
++                          p.ink, EpdFontFamily::REGULAR);
++        set("Back", "", "", "");
++      } else {
++        const int rowH = 50;
++        const int start = morningSel >= 8 ? morningSel - 7 : 0;
++        for (int i = start; i < static_cast<int>(morningEditions.size()) && i < start + 8; ++i) {
++          const auto& ed = morningEditions[static_cast<size_t>(i)];
++          const char* badge = (i == 0) ? "LATEST" : (ed.archived ? "ARCH" : "ISSUE");
++          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, ed.label.c_str(), badge, i == morningSel, p,
++                            UI_10_FONT_ID, SMALL_FONT_ID);
++          y += rowH;
++        }
++        set("Back", "Read", "Up", "Down");
++      }
 +      break;
 +    }
 +    case Screen::SleepManager: {
@@ -6878,10 +6986,10 @@ index 0000000..ed4600e
 +}
 diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
 new file mode 100644
-index 0000000..8d19a52
+index 0000000..3d64ada
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,177 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -6921,6 +7029,7 @@ index 0000000..8d19a52
 +    ReadHub,
 +    ReadShelf,
 +    HighlightsView,
++    MorningEdition,
 +    Diagnostics,
 +    SmokeLounge
 +  };
@@ -7003,6 +7112,15 @@ index 0000000..8d19a52
 +  void loadReadShelf();
 +  void sortReadShelf();
 +  int readHubSel = 0;
++  struct MorningEditionItem {
++    std::string dateIso;
++    std::string label;
++    std::string fullPath;
++    bool archived = false;
++  };
++  std::vector<MorningEditionItem> morningEditions;
++  int morningSel = 0;
++  void loadMorningEditions();
 +  int captureSel = 0;
 +  std::string captureStatus = "Select a tag to append to /sync/inbox_notes.txt";
 +  void appendInboxNote(const char* tag);
@@ -7041,6 +7159,7 @@ index 0000000..8d19a52
 + public:
 +  static void openReadHubNext();
 +  static void openReadShelfNext();
++  static void openMorningEditionNext();
 +  GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
 +      : Activity("Games", renderer, mappedInput) {}
 +  void onEnter() override;
@@ -7142,7 +7261,7 @@ index 4b691b6..41f076f 100644
    // indicator; the rest of the screen renders through the app.
    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..5bacf59 100644
+index 2d8d7d5..03519fb 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,15 @@
@@ -7755,7 +7874,7 @@ index 2d8d7d5..5bacf59 100644
 +      }
 +      if (pick == 4) {
 +        quickCmdOpen = false;
-+        GamesActivity::openReadHubNext();
++        GamesActivity::openMorningEditionNext();
 +        activityManager.goToGames();
 +        return;
 +      }
@@ -8153,8 +8272,8 @@ index 2d8d7d5..5bacf59 100644
 +    renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
 +    const std::string sTag = homeSleepModeName(homeSleepPolarityMode);
 +    static const char* kCmds[8] = {"SLEEP NOW", "INKCARDS", "GAMES / TOOLS", "THEME TOGGLE",
-+                                   "READ HUB", "STATS 30D", "NEW DAY (+1)", "SLEEP MODE"};
-+    const char* kTags[8] = {"SLP", "DECK", "OS", tTag.c_str(), "READ", "30D", "DAY+", sTag.c_str()};
++                                   "MORNING ED.", "STATS 30D", "NEW DAY (+1)", "SLEEP MODE"};
++    const char* kTags[8] = {"SLP", "DECK", "OS", tTag.c_str(), "NEWS", "30D", "DAY+", sTag.c_str()};
 +    const int rowY0 = oy + 44;
 +    const int rowH = 42;
 +    for (int i = 0; i < 8; ++i) {
@@ -10100,7 +10219,7 @@ index 0000000..e86f5b4
 +  void render(RenderLock&&) override;
 +};
 diff --git a/src/activities/library/LibraryListActivity.cpp b/src/activities/library/LibraryListActivity.cpp
-index 03a1e90..b7bc567 100644
+index 03a1e90..425a1c3 100644
 --- a/src/activities/library/LibraryListActivity.cpp
 +++ b/src/activities/library/LibraryListActivity.cpp
 @@ -1,22 +1,34 @@
@@ -11508,7 +11627,7 @@ index 03a1e90..b7bc567 100644
 +      path.clear();
 +      title.clear();
 +      if (!index.readPath(rec, path)) continue;
-+      if (path.rfind("/inkcards/", 0) == 0) {
++      if (path.rfind("/inkcards/", 0) == 0 || path.rfind("/MorningEdition/", 0) == 0) {
 +        finishedFlags[ord] = 1u;
 +        continue;
 +      }
@@ -11626,7 +11745,7 @@ index 7715349..981314f 100644
    int activeTabIndex = 0;
    library::SortOrder sortOrder = library::SortOrder::RecentDesc;
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
-index 6f93a33..4ade7a1 100644
+index 6f93a33..d80150d 100644
 --- a/src/activities/reader/EpubReaderActivity.cpp
 +++ b/src/activities/reader/EpubReaderActivity.cpp
 @@ -743,7 +743,8 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
@@ -11639,17 +11758,18 @@ index 6f93a33..4ade7a1 100644
    orientedMarginLeft += SETTINGS.screenMargin;
    auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                        orientedMarginLeft, orientedMarginTop);
-@@ -858,7 +859,8 @@ void EpubReaderActivity::loop() {
+@@ -858,7 +859,9 @@ void EpubReaderActivity::loop() {
    if (bookFinished && currentSpineIndex < epub->getSpineItemsCount() - 1) bookFinished = false;
    const bool finished = atEndOfBook || bookFinished;
  
 -  if (SETTINGS.removeReadBooksFromRecents) {
-+  const bool isSystemDoc = epub->getPath().rfind("/inkcards/docs/", 0) == 0;
++  const bool isSystemDoc =
++      epub->getPath().rfind("/inkcards/docs/", 0) == 0 || epub->getPath().rfind("/MorningEdition/", 0) == 0;
 +  if (SETTINGS.removeReadBooksFromRecents && !isSystemDoc) {
      if (finished && !recentsEntryRemoved) {
        recentsEntryRemoved = RECENT_BOOKS.removeByPath(epub->getPath());
      } else if (!finished && recentsEntryRemoved) {
-@@ -868,7 +870,7 @@ void EpubReaderActivity::loop() {
+@@ -868,7 +871,7 @@ void EpubReaderActivity::loop() {
    }
  
    if (finished) {
@@ -11658,7 +11778,7 @@ index 6f93a33..4ade7a1 100644
    } else {
      pendingReadFolderMove = false;
    }
-@@ -1893,7 +1895,8 @@ void EpubReaderActivity::renderBook() {
+@@ -1893,7 +1896,8 @@ void EpubReaderActivity::renderBook() {
    int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
    renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                     &orientedMarginLeft);
@@ -11668,7 +11788,7 @@ index 6f93a33..4ade7a1 100644
    orientedMarginLeft += SETTINGS.screenMargin;
    orientedMarginRight += SETTINGS.screenMargin;
  
-@@ -2427,9 +2430,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
+@@ -2427,9 +2431,20 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
      memcpy(renderer.getFrameBuffer(), pagePrerender.bw.get(), pagePrerender.planeBytes);
    } else {
      drewClippingHighlights = drawClippingHighlights(*page, fontId, orientedMarginTop, orientedMarginLeft);
@@ -11690,7 +11810,7 @@ index 6f93a33..4ade7a1 100644
  
    if (absoluteImageGrayscale) {
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
-index 3ca7e52..b6b6372 100644
+index 3ca7e52..a6de762 100644
 --- a/src/activities/reader/ReaderActivity.cpp
 +++ b/src/activities/reader/ReaderActivity.cpp
 @@ -2,7 +2,15 @@
@@ -11718,7 +11838,7 @@ index 3ca7e52..b6b6372 100644
  #include "sync/ReadingSessionLog.h"
  #include "util/PluginEvents.h"
  
-@@ -51,8 +61,491 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
+@@ -51,8 +61,493 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
  
  void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
  
@@ -11733,7 +11853,9 @@ index 3ca7e52..b6b6372 100644
 +constexpr char kHighlightsBak[] = "/sync/highlights.md.bak";
 +constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
 +
-+bool isSystemDocPath(const std::string& path) { return path.rfind("/inkcards/docs/", 0) == 0; }
++bool isSystemDocPath(const std::string& path) {
++  return path.rfind("/inkcards/docs/", 0) == 0 || path.rfind("/MorningEdition/", 0) == 0;
++}
 +
 +uint32_t s_readStartMs = 0u;
 +uint32_t s_readSessionPages = 0u;
@@ -12210,7 +12332,7 @@ index 3ca7e52..b6b6372 100644
    readerSession.noteTurn(forward, succeeded);
  }
  
-@@ -85,6 +578,15 @@ void ReaderActivity::onEnter() {
+@@ -85,6 +580,15 @@ void ReaderActivity::onEnter() {
      if (!handleLoadFailure()) finish();
      return;
    }
@@ -12226,7 +12348,7 @@ index 3ca7e52..b6b6372 100644
  
    requestUpdate();
  }
-@@ -92,6 +594,7 @@ void ReaderActivity::onEnter() {
+@@ -92,6 +596,7 @@ void ReaderActivity::onEnter() {
  void ReaderActivity::rememberBookOnceRendered() {
    if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
    bookRemembered = true;
@@ -12234,7 +12356,7 @@ index 3ca7e52..b6b6372 100644
    APP_STATE.openEpubPath = bookPath;
    APP_STATE.saveToFile();
    RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
-@@ -112,9 +615,30 @@ void ReaderActivity::onExit() {
+@@ -112,9 +617,30 @@ void ReaderActivity::onExit() {
  
    LOG_INF("MEM", "reader exit: free=%u max_block=%u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
  
@@ -12268,7 +12390,7 @@ index 3ca7e52..b6b6372 100644
  
    if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
      const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +658,25 @@ void ReaderActivity::onExit() {
+@@ -134,7 +660,25 @@ void ReaderActivity::onExit() {
    endOfBookOptionsReady.store(false, std::memory_order_release);
  }
  
@@ -12295,7 +12417,7 @@ index 3ca7e52..b6b6372 100644
  
  void ReaderActivity::flushReaderSession() {
    if (!readerSession.isEmitWorthy()) {
-@@ -313,6 +855,26 @@ void ReaderActivity::loop() {
+@@ -313,6 +857,26 @@ void ReaderActivity::loop() {
    if (!prevTriggered && !nextTriggered) return;
    if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
  

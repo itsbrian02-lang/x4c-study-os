@@ -1,9 +1,10 @@
-# X4C Study OS v12.0 — Hardware QA & Soak Checklist
+# X4C Study OS v12.1 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.0 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.1 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **The Morning Edition (`/MorningEdition/`):** Confirm `Morning_Edition_YYYY-MM-DD.epub` issues appear newest-first under **Home → Hold Select → MORNING ED.** and **Almanac & Diag → Morning Edition** (including `/MorningEdition/archive/`), open cleanly in Reader, and are excluded from Library, `recent.json`, `books_stats.rev`, and `reading_stats.rev`.
 - [ ] **Reader top-right timer clearance:** Confirm zero pixel overlap between the top-right reading time pill and the first line of body text at every font size, line spacing, and in `Night Ink` mode.
 - [ ] **Home live clock sync:** Confirm `Home` status bar clock matches **System → Clock** to the exact minute immediately on wake, resume from child activity, and minute rollover.
 - [ ] **Home `2×4` layout & Reading Hub:** Confirm balanced 2×4 grid with one-click `READ HUB` and `STATS 30D` tiles, zero dead space, and clean inverted selection in both Light and Night Ink modes.
