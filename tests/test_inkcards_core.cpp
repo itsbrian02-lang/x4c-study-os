@@ -850,6 +850,14 @@ void testReadingStats() {
     cal.recordSession(k2027Feb01, 25u, 30u, "Dune", 20u, false);
     assert(cal.yearlyPages[0] == 15u && cal.yearlyPages[1] == 25u);  // Jan & Feb distinct
     assert(cal.yearlyPagesSum() == 40u && cal.yearlyMinutesSum() == 50u);
+
+    // Sunday-Saturday calendar week rollover (2027-01-02 Sat -> 2027-01-03 Sun resets week, keeps streak).
+    inkcards::ReadingStats wk;
+    wk.recordSession(20820u, 18u, 25u, "Dune", 10u, false);  // Sat (bucket 6)
+    assert(wk.pagesPerDay[6] == 18u && wk.weeklyPages() == 18u && wk.streakDays == 1u);
+    wk.recordSession(20821u, 12u, 15u, "Dune", 15u, false);  // Sun (bucket 0, new week)
+    assert(wk.streakDays == 2u);  // streak survives Sunday rollover!
+    assert(wk.pagesPerDay[6] == 0u && wk.pagesPerDay[0] == 12u && wk.weeklyPages() == 12u);
   }
 }
 

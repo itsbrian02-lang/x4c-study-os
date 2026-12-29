@@ -1,20 +1,21 @@
-# X4C Study OS v9.5 — Hardware QA & Soak Checklist
+# X4C Study OS v11.9 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed **X4C // STUDY OS** splash (zero SD I/O, double-line border, corner ticks, firmware version footer).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v11.9 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
 - [ ] Hold `Back` during boot (Safe Mode check) lands cleanly on minimal recovery menu bypassing custom themes/screensavers.
-- [ ] **Diagnostics (`X4C V9.5`)** reports `Dark: 8/8 OK`, `Light: 8/8 OK`, `Ref: 2/2`, `Fnt: 4/4`, free SD space, `Batt d<delta>%`, active cadence (`10/20/30/OFF`), and SD CRC32 round-trip PASS.
-- [ ] Theme flips (`Night Ink` ↔ `Paper Classic` ↔ `Retro Term`) trigger clean `HALF_REFRESH` / `FULL_REFRESH` clears without ghosting; theme-neutral menu hops stay `FAST_REFRESH`.
-- [ ] `Retro Terminal` uses tightened anti-ghosting cadence (half of configured prose cadence).
+- [ ] **Post-reboot `SET DATE & TIME`:** Hard boot/flash with invalid RTC (`tm_year < 120`) prompts once (pre-filled from `lastKnownEpochDay` at `12:00`); deep-sleep wake skips straight to `Home`.
+- [ ] **Persistent clock & battery %:** `HH:MM` persists across `Home`, `InkCards`, `Games`, `Set Date & Time`, and standard UI headers (`Library`, `Browse`, `Settings`/`System`). `Hide Battery Percentage` cleanly hides `%` on `Home` and `ReadHub` as well as standard screens.
+- [ ] **Diagnostics** reports `Dark: 12/12 OK`, `Ref: 4/4` (`ref1.bin`–`ref4.bin`), `Fnt: 4/4`, free SD space, `Batt d<delta>%`, active cadence (`10/20/30/OFF`), and SD CRC32 round-trip PASS.
+- [ ] Theme flips (`Night Ink` ↔ `Paper Classic`) trigger clean `HALF_REFRESH` / `FULL_REFRESH` clears without ghosting; theme-neutral menu hops stay `FAST_REFRESH`.
+- [ ] Smart `Night Ink` does **not** double-invert prose or images when upstream `display.isInverted()` is enabled.
 
-## 2. 8-Slot Dark + Light Screensaver Deck (RTC No-Repeat Shuffle Bag)
-- [ ] Slots 1–8 (`Pine Squirrel`, `Sonoran Nights`, `Smoke Dragon`, `Desert Owl`, `Botanica`, `Botanical Skull`, `Incense & Brass`, `Lowrider Herbarium`) all exact `48,000 B`.
-- [ ] `Night Ink` routes to `/screensavers/slot{1..8}.bin`; `Paper Classic` & `Retro Terminal` route to `/screensavers/light/slot{1..8}.bin` (natural-polarity Slot 6 skull preserved).
+## 2. 12-Slot Canonical Screensaver Deck (RTC No-Repeat Shuffle Bag)
+- [ ] Canonical dark slots 1–12 (`slot1.bin`–`slot12.bin`) all exact `48,000 B`; `home_leaf.bin` (`7,952 B`) present for both dark and light themes; 0 stale `light/slot*.bin` files.
 - [ ] Randomized rotation visits every enabled slot once before repeating (zero back-to-back repeats).
 - [ ] Single `kSleepClean` flash per sleep (no preceding blank white flash).
-- [ ] Quick-Cmd `06 SLEEP MODE` cycles `AUTO` → `DARK` → `LIGHT` → `PIN` and persists atomically in `highscores.sav` (`32 B` CRC32).
+- [ ] Quick-Cmd `SLEEP MODE` cycles `AUTO` → `DARK` → `LIGHT` → `PIN` and persists atomically in `highscores.sav` (`32 B` CRC32).
 
 ## 3. InkCards Study & Analytics
 - [ ] Enters and exits cleanly with empty `/inkcards/`, root `/inkcards/*.deck`, and `/inkcards/decks/*.deck` (zero `HalFile::close()` asserts).
@@ -35,7 +36,10 @@ Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB P
 
 ## 5. Field Sync Bridge (`tools/sync_x4.py`)
 - [ ] `python tools/sync_x4.py --ip <IP> --all` prints compact summary (`+X notes, +Y highlights, Z rev updated`), saves timestamped backup snapshots, and writes `sync/study_status.json`, `sync/highlights_digest.json`, and `sync/inbox_digest.json`.
-- [ ] `python tools/sync_x4.py --verify` checks `D:\` parity against `dist/sd_assets/` (`10/10` dark, `10/10` light, `4/4` fonts, `MANIFEST OK`).
+- [ ] `python tools/sync_x4.py --verify` checks `D:\` parity against `dist/sd_assets/` (`12/12` canonical slots, dark/light `home_leaf.bin`, `4/4` refsheets `ref1.bin`–`ref4.bin`, `user_manual.epub`, `4/4` fonts, `MANIFEST OK`).
+- [ ] **Almanac & Diag → Reference Sheets** cycles all 4 plates (`ref1.bin`–`ref4.bin`: Macro Formulas, Algebra Identities, Logic & Biases, Field & NATO).
+- [ ] **Almanac & Diag → User Manual** opens `/inkcards/docs/user_manual.epub` cleanly; rebuilding Library excludes `/inkcards/` from Library & total book count, and reading the manual never modifies `recent.json`, `books_stats.rev`, or `reading_stats.rev`.
+- [ ] **Calendar rollover (`ReadingStats`):** Weekly totals reset every **Sunday** (Sunday–Saturday buckets); monthly buckets map to distinct **Jan–Dec** months; crossing **Jan 1** clears prior-year totals while preserving `streakDays` across Sunday, month-end, leap-day (`Feb 29`), and New Year's rollovers.
 
 ## 6. v9.7 On-Glass Panel Characterization Log (Physical Hardware Sign-Off)
 > Fill in once `v9.7` `firmware.bin` is flashed to the X4 Classic (keep `v9.5` run `51969184278` as rollback).

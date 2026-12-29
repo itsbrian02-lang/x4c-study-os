@@ -2074,10 +2074,10 @@ index 0000000..8866089
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
 new file mode 100644
-index 0000000..7c1cca1
+index 0000000..2fc8d52
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,525 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2134,6 +2134,12 @@ index 0000000..7c1cca1
 +  y += (m <= 2u);
 +  return CivilDate{y, m, d};
 +}
++
++// Day-of-week index for a Unix epoch day (1970-01-01 = Thursday = 4):
++// 0 = Sunday, 1 = Monday, ..., 6 = Saturday.
++size_t weekBucket(uint32_t epochDay) { return static_cast<size_t>((epochDay + 4u) % 7u); }
++
++uint32_t weekStartDay(uint32_t epochDay) { return epochDay - ((epochDay + 4u) % 7u); }
 +
 +// Distinct Gregorian calendar month bucket: Jan=0, Feb=1, ..., Dec=11.
 +size_t yearBucket(uint32_t day) {
@@ -2259,19 +2265,17 @@ index 0000000..7c1cca1
 +
 +  const uint32_t delta = todayDay - lastReadDay;
 +
-+  // Shift 7-day rolling arrays
-+  if (delta >= 7u) {
++  // True Sunday-Saturday calendar week rollover:
++  // Crossing Sunday (new weekStartDay) clears all 7 slots while preserving streakDays if delta == 1.
++  if (weekStartDay(todayDay) > weekStartDay(lastReadDay)) {
 +    for (size_t i = 0u; i < 7u; ++i) {
 +      pagesPerDay[i] = 0u;
 +      minsPerDay[i] = 0u;
 +    }
 +  } else {
-+    const size_t d = static_cast<size_t>(delta);
-+    for (size_t i = 0u; i + d < 7u; ++i) {
-+      pagesPerDay[i] = pagesPerDay[i + d];
-+      minsPerDay[i] = minsPerDay[i + d];
-+    }
-+    for (size_t i = 7u - d; i < 7u; ++i) {
++    const size_t prevDow = weekBucket(lastReadDay);
++    const size_t curDow = weekBucket(todayDay);
++    for (size_t i = prevDow + 1u; i <= curDow; ++i) {
 +      pagesPerDay[i] = 0u;
 +      minsPerDay[i] = 0u;
 +    }
@@ -2388,10 +2392,11 @@ index 0000000..7c1cca1
 +    }
 +  }
 +
++  const size_t wb = weekBucket(todayDay != 0u ? todayDay : lastReadDay);
 +  const size_t yb = todayDay != 0u ? yearBucket(todayDay) : 0u;
 +  if (deltaMins > 0u) {
 +    todayMinutes += deltaMins;
-+    minsPerDay[6] = satAddU16(minsPerDay[6], deltaMins);
++    minsPerDay[wb] = satAddU16(minsPerDay[wb], deltaMins);
 +    const size_t mb = static_cast<size_t>((todayDay != 0u ? todayDay : lastReadDay) % 30u);
 +    minsPerDay30[mb] = satAddU16(minsPerDay30[mb], deltaMins);
 +    monthlyMinutes = rollingMonthlyMinutes();
@@ -2400,7 +2405,7 @@ index 0000000..7c1cca1
 +  if (pagesRead > 0u) {
 +    totalPages += pagesRead;
 +    todayPages += pagesRead;
-+    pagesPerDay[6] = satAddU16(pagesPerDay[6], pagesRead);
++    pagesPerDay[wb] = satAddU16(pagesPerDay[wb], pagesRead);
 +    pagesPerDay30[29] = satAddU16(pagesPerDay30[29], pagesRead);
 +    yearlyPages[yb] = satAddU16(yearlyPages[yb], pagesRead);
 +  }
@@ -4635,7 +4640,7 @@ index 0000000..6e07c37
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..a97c5e7 100644
+index 9e59ed5..281d728 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4763,7 +4768,7 @@ index 9e59ed5..a97c5e7 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.8 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v11.9 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).

@@ -1,6 +1,6 @@
-# Xteink X4 Classic — Owner's Guide (X4C OS v11.6)
+# Xteink X4 Classic — Owner's Guide (X4C OS v11.9)
 
-Welcome to your **Xteink X4 Classic** running **X4C OS v11.6**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
+Welcome to your **Xteink X4 Classic** running **X4C OS v11.9**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
 
 > **Read On-Device:** This entire guide is built into your X4 Classic under **06 GAMES → Almanac & Diag → User Manual** (it stays hidden from your Library and never alters your Recent Books or reading stats).
 
@@ -10,7 +10,7 @@ Welcome to your **Xteink X4 Classic** running **X4C OS v11.6**. Designed for dis
 
 ### Powering On & Boot Screen
 * **Turn On / Wake:** Press and hold the **Power** button until the screen flashes.
-* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v11.6** title, and your **battery meter** at the bottom center.
+* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v11.9** title, and your **battery meter** at the bottom center.
 * **Post-Reboot `SET DATE & TIME` Continuity Screen:** After a hard reboot, firmware flash, or full battery drain (when the ESP32-S3 RTC loses continuity), the device prompts once with **`SET DATE & TIME`**, pre-filled from your last known study day (defaulting to `12:00`). Use **Up/Down** (or **Left/Right**) to adjust `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, **Select** to advance/confirm, or **SKIP** to continue offline. Normal deep-sleep wakes skip straight to **Home**. You can also adjust the clock anytime in **Settings → Clock → Set Date & Time**.
 * **Safe Mode (Recovery):** If you ever need to bypass custom themes, hold the **Back** button while powering on.
 
@@ -134,7 +134,8 @@ Use the Left/Right or Up/Down buttons to highlight the top tab bar and switch be
 
 * **60-Minute Daily Goal:** Every reading session automatically adds your pages and minutes to today's total. The Home screen ring and `STATS 30D` bar chart track your progress toward **60 minutes per day**.
 * **Streaks:** Reading on consecutive days builds your daily streak (`1D`, `2D`, etc.) and updates your **BEST STREAK** record.
-* **Setting the Clock (Wi-Fi Sync):** Go to **04 SETTINGS → Clock → Sync Time** to connect to Wi-Fi and sync the exact date and time automatically.
+* **Setting the Clock (Wi-Fi Sync or Manual):** Go to **04 SETTINGS → System → Clock → Sync Time** to sync via Wi-Fi, or **Set Date & Time** to set the clock manually. Once set, the clock persists across every screen's status bar.
+* **Calendar Weeks, Months & Years:** Weekly stats follow a true **Sunday–Saturday** calendar week (resetting every Sunday at midnight), yearly buckets map to distinct **Gregorian calendar months (Jan–Dec)**, and crossing **Jan 1** resets yearly totals so prior-year stats never bleed into the new year—all while **preserving your daily reading streak** across Sunday, month-end, leap-day (Feb 29), and New Year's rollovers.
 * **Offline Day Anchoring & `NEW DAY`:** Your X4 Classic remembers your last known date across reboots even without Wi-Fi. If you are traveling or staying completely offline, use **Home → Hold Select → NEW DAY (+1)** to roll over to a new day cleanly—resetting your daily `60m` ring while preserving your streak.
 * **STATS 30D Screen:** Open **Home → Hold Select → STATS 30D** (or press **Side Down** from InkCards Decks) to view your 30-day reading activity bar chart, average pages/hour, and top books in the **Book Ledger**. Press **Side Down** (or **Tab**) to switch between **30-DAY READ** stats and **CARDS** study stats.
 
@@ -186,7 +187,7 @@ Open **06 GAMES** to access offline games and study utilities.
 * **Sleep Screen Gallery & Manager:** Preview all **12 built-in sleep plates**, toggle individual plates `ON`/`OFF`, or **Pin** your favorite plate. *(Custom `.bmp` images placed in `/screensavers/` override the built-in plates.)*
 
 ### Almanac & Diagnostics (Select "Almanac & Diag" from Games Hub)
-* **Reference Sheets:** View built-in reference plates (`/refsheets/ref1.bin`, `ref2.bin`).
+* **Reference Sheets:** View 4 built-in reference plates (`/refsheets/ref1.bin`–`ref4.bin`: Macro Formulas, Algebra Identities, Logic & Biases, and Field & NATO).
 * **Field Notes (`/notes`):** Read `.txt` or `.md` notes stored in `/notes/` (press **Side Down** to toggle larger text).
 * **Daily Checklist:** Interactive 5-item study checklist.
 * **Pocket Writer:** Browse 10 creative writing prompts.
@@ -221,6 +222,6 @@ Open **04 SETTINGS** to configure:
 | `/inkcards/` & `/inkcards/decks/` | Place `.deck` flashcard files here. |
 | `/screensavers/` | Optional custom `.bmp` sleep screens (overrides the 12 built-in plates). |
 | `/notes/` | Plain-text `.txt` or `.md` files readable in Almanac → Field Notes. |
-| `/refsheets/` | Reference sheet plates (`ref1.bin`, `ref2.bin`). |
+| `/refsheets/` | Reference sheet plates (`ref1.bin`–`ref4.bin`). |
 | `/sync/highlights.md` | Quick highlights saved while reading. |
 | `/sync/inbox_notes.txt` | Quick Capture tags logged from Almanac / Read Hub. |
