@@ -4753,7 +4753,7 @@ index 0000000..8ac3816
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..f8a1fdd 100644
+index 9e59ed5..783c4bb 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -4881,7 +4881,7 @@ index 9e59ed5..f8a1fdd 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.1 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.2 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5161,10 +5161,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..834eb8d
+index 0000000..610cc92
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1819 @@
+@@ -0,0 +1,1825 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5405,10 +5405,9 @@ index 0000000..834eb8d
 +  }
 +  if (s_openReadHubNext) {
 +    s_openReadHubNext = false;
-+    readHubSel = 0;
-+    return show(Screen::ReadHub);
 +  }
-+  show(Screen::Hub);
++  readHubSel = 0;
++  show(Screen::ReadHub);
 +}
 +
 +void GamesActivity::onExit() {
@@ -5999,7 +5998,9 @@ index 0000000..834eb8d
 +        screen == Screen::SmokeLounge) {
 +      return show(Screen::ChillHub);
 +    }
-+    if (screen == Screen::HighlightsView || screen == Screen::ReadShelf) return show(Screen::ReadHub);
++    if (screen == Screen::HighlightsView || screen == Screen::ReadShelf || screen == Screen::MorningEdition) {
++      return show(Screen::ReadHub);
++    }
 +    if (screen == Screen::ReadHub) return onGoHome();
 +    if (screen == Screen::RefSheets || screen == Screen::NotesList || screen == Screen::Checklist ||
 +        screen == Screen::WriterPrompt || screen == Screen::QuickCapture || screen == Screen::Diagnostics) {
@@ -6086,7 +6087,7 @@ index 0000000..834eb8d
 +      almanacSel = (almanacSel + (slot == 2 ? 7 : 1)) % 8;
 +      return requestUpdate();
 +    case Screen::MorningEdition:
-+      if (slot == 0) return show(Screen::AlmanacHub);
++      if (slot == 0) return show(Screen::ReadHub);
 +      if (slot == 1) {
 +        if (!morningEditions.empty() && morningSel >= 0 &&
 +            morningSel < static_cast<int>(morningEditions.size())) {
@@ -6106,8 +6107,12 @@ index 0000000..834eb8d
 +          case 0: loadReadShelf(); return show(Screen::ReadShelf);
 +          case 1: activityManager.goToLibrary(); return;
 +          case 2: activityManager.goToFileBrowser(); return;
-+          case 3: InkCardsActivity::openReadingStatsNext(); activityManager.goToInkCards(); return;
-+          case 4: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
++          case 3:
++            morningSel = 0;
++            loadMorningEditions();
++            return show(Screen::MorningEdition);
++          case 4: InkCardsActivity::openReadingStatsNext(); activityManager.goToInkCards(); return;
++          case 5: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
 +          default: {
 +            std::vector<uint8_t> raw;
 +            if (readFileAll("/sync/highlights.md", raw, 32768u) ||
@@ -6121,7 +6126,7 @@ index 0000000..834eb8d
 +          }
 +        }
 +      }
-+      readHubSel = (readHubSel + (slot == 2 ? 5 : 1)) % 6;
++      readHubSel = (readHubSel + (slot == 2 ? 6 : 1)) % 7;
 +      return requestUpdate();
 +    case Screen::ReadShelf:
 +      if (slot == 0) return show(Screen::ReadHub);
@@ -6675,19 +6680,20 @@ index 0000000..834eb8d
 +      break;
 +    }
 +    case Screen::ReadHub: {
-+      static const char* kReadItems[6] = {
++      static const char* kReadItems[7] = {
 +          "Shelf (Pct / Time)", "Library (Full Index)", "File Browser",
-+          "Reading Stats (W/M/Y)", "Field Notes Inbox", "Highlights (/sync)",
++          "The Morning Edition", "Reading Stats (W/M/Y)", "Field Notes Inbox",
++          "Highlights (/sync)",
 +      };
 +      const uint16_t hbPct = powerManager.getBatteryPercentage();
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "X4C V9.5",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.2",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 54;
-+      for (int i = 0; i < 6; ++i) {
++      for (int i = 0; i < 7; ++i) {
 +        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kReadItems[i], nullptr, i == readHubSel, p,
 +                          UI_10_FONT_ID, SMALL_FONT_ID);
 +        y += rowH;
@@ -7261,7 +7267,7 @@ index 4b691b6..41f076f 100644
    // indicator; the rest of the screen renders through the app.
    GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..03519fb 100644
+index 2d8d7d5..4cfa567 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,15 @@
@@ -7288,7 +7294,7 @@ index 2d8d7d5..03519fb 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +33,394 @@
+@@ -25,18 +33,399 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -7607,8 +7613,13 @@ index 2d8d7d5..03519fb 100644
 +    return;
 +  }
 +  const int srcH = static_cast<int>(kHeight);
-+  const int drawH = std::min(srcH, bandH);
-+  const int skipTop = (srcH > bandH) ? ((srcH - bandH) / 2) : 0;
++  const int availH = std::max(0, bandH - 4);  // keep 2px clear top & bottom of the band rules
++  if (availH <= 0) {
++    homeSafeClose(f);
++    return;
++  }
++  const int drawH = std::min(srcH, availH);
++  const int skipTop = (srcH > availH) ? ((srcH - availH) / 2) : 0;
 +  const int startY = bandY + (bandH - drawH) / 2;
 +  if (skipTop > 0 && !f.seek(static_cast<uint32_t>(skipTop) * kRowBytes)) {
 +    homeSafeClose(f);
@@ -7680,11 +7691,11 @@ index 2d8d7d5..03519fb 100644
    if (slotItem() != HomeMenuItem::NONE) {
      count++;
    }
-+  if (!coverGridUi) count += 4;  // InkCards + Games + Read Hub + Stats 30D
++  if (!coverGridUi) count += 2;  // InkCards + Read Hub
    return count;
  }
  
-@@ -299,8 +683,104 @@ void HomeActivity::onEnter() {
+@@ -299,8 +688,104 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -7789,7 +7800,7 @@ index 2d8d7d5..03519fb 100644
  
    // Trigger first update
    requestUpdate();
-@@ -353,6 +833,16 @@ void HomeActivity::freeCoverBuffer() {
+@@ -353,6 +838,16 @@ void HomeActivity::freeCoverBuffer() {
  }
  
  void HomeActivity::loop() {
@@ -7806,23 +7817,16 @@ index 2d8d7d5..03519fb 100644
    const int menuCount = getMenuItemCount();
    const auto& metrics = UITheme::getInstance().getMetrics();
  
-@@ -381,11 +871,156 @@ void HomeActivity::loop() {
+@@ -381,11 +876,144 @@ void HomeActivity::loop() {
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
 +      case HomeMenuItem::INKCARDS:
 +        activityManager.goToInkCards();
 +        break;
-+      case HomeMenuItem::GAMES:
-+        activityManager.goToGames();
-+        break;
 +      case HomeMenuItem::READ_HUB:
 +        GamesActivity::openReadHubNext();
 +        activityManager.goToGames();
-+        break;
-+      case HomeMenuItem::STATS_30D:
-+        InkCardsActivity::openReadingStatsNext();
-+        activityManager.goToInkCards();
 +        break;
        default:
          break;
@@ -7848,11 +7852,11 @@ index 2d8d7d5..03519fb 100644
 +      return;
 +    }
 +    buttonNavigator.onNext([this] {
-+      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 8);
++      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 7);
 +      requestUpdate();
 +    });
 +    buttonNavigator.onPrevious([this] {
-+      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 8);
++      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 7);
 +      requestUpdate();
 +    });
 +    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -7869,6 +7873,7 @@ index 2d8d7d5..03519fb 100644
 +      }
 +      if (pick == 2) {
 +        quickCmdOpen = false;
++        GamesActivity::openReadHubNext();
 +        activityManager.goToGames();
 +        return;
 +      }
@@ -7879,12 +7884,6 @@ index 2d8d7d5..03519fb 100644
 +        return;
 +      }
 +      if (pick == 5) {
-+        quickCmdOpen = false;
-+        InkCardsActivity::openReadingStatsNext();
-+        activityManager.goToInkCards();
-+        return;
-+      }
-+      if (pick == 6) {
 +        // NEW DAY: offline-proof +1 logical day rollover, preserving streakDays & resetting 60m ring.
 +        if (powerManager.getBatteryPercentage() >= 10u) {
 +          Storage.mkdir("/inkcards");
@@ -7941,7 +7940,7 @@ index 2d8d7d5..03519fb 100644
 +        requestUpdate();
 +        return;
 +      }
-+      if (pick == 7) {
++      if (pick == 6) {
 +        homeSleepPolarityMode = static_cast<uint8_t>((homeSleepPolarityMode + 1u) % 4u);
 +        SleepActivity::setSleepPolarityMode(homeSleepPolarityMode);
 +        saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
@@ -7963,7 +7962,7 @@ index 2d8d7d5..03519fb 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1190,286 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1183,286 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8147,15 +8146,15 @@ index 2d8d7d5..03519fb 100644
 +  const int heroRuleY = isPortrait ? 286 : (barY + barH + 8);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
 +
-+  // 3. Symmetrical 2x4 Command Grid (y=288..504 on 800px portrait: 4 rows x 54px = 216px).
-+  //    First-class one-click access to READ HUB and STATS 30D with zero dead space.
++  // 3. Symmetrical 2x3 Command Grid (y=288..450 on 800px portrait: 3 rows x 54px = 162px).
++  //    Stats 30D and Morning Edition live inside READ HUB; Games section removed.
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
 +  };
 +  std::vector<TileSpec> tiles = {
-+      {"BROWSE", 0},   {"LIBRARY", 1}, {"TRANSFER", 2}, {"SETTINGS", 3},
-+      {"INKCARDS", 4}, {"GAMES", 5},   {"READ HUB", 1}, {"STATS 30D", 6},
++      {"BROWSE", 0},   {"LIBRARY", 1}, {"TRANSFER", 2},
++      {"SETTINGS", 3}, {"INKCARDS", 4}, {"READ HUB", 1},
 +  };
    if (slotItem() != HomeMenuItem::NONE) {
 -    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
@@ -8261,7 +8260,7 @@ index 2d8d7d5..03519fb 100644
 +  // Quick-Command Overlay (hold Select)
 +  if (quickCmdOpen) {
 +    const int ow = std::min(340, innerW - 12);
-+    const int oh = 392;
++    const int oh = 350;
 +    const int ox = (pageWidth - ow) / 2;
 +    const int oy = (pageHeight - hintH - oh) / 2;
 +    renderer.fillRect(ox - 4, oy - 4, ow + 8, oh + 8, p.bg);
@@ -8271,12 +8270,12 @@ index 2d8d7d5..03519fb 100644
 +    const int tw = renderer.getTextWidth(SMALL_FONT_ID, tTag.c_str(), EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
 +    const std::string sTag = homeSleepModeName(homeSleepPolarityMode);
-+    static const char* kCmds[8] = {"SLEEP NOW", "INKCARDS", "GAMES / TOOLS", "THEME TOGGLE",
-+                                   "MORNING ED.", "STATS 30D", "NEW DAY (+1)", "SLEEP MODE"};
-+    const char* kTags[8] = {"SLP", "DECK", "OS", tTag.c_str(), "NEWS", "30D", "DAY+", sTag.c_str()};
++    static const char* kCmds[7] = {"SLEEP NOW", "INKCARDS", "READ HUB", "THEME TOGGLE",
++                                   "MORNING ED.", "NEW DAY (+1)", "SLEEP MODE"};
++    const char* kTags[7] = {"SLP", "DECK", "HUB", tTag.c_str(), "NEWS", "DAY+", sTag.c_str()};
 +    const int rowY0 = oy + 44;
 +    const int rowH = 42;
-+    for (int i = 0; i < 8; ++i) {
++    for (int i = 0; i < 7; ++i) {
 +      x4c::drawIndexRow(renderer, ox + 12, rowY0 + i * rowH, ow - 24, rowH, i + 1, kCmds[i], kTags[i],
 +                        i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +    }
@@ -8302,7 +8301,7 @@ index 2d8d7d5..03519fb 100644
    if (!recentsLoaded && !recentsLoading) {
      recentsLoading = true;
 diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index a395d1a..38cef1c 100644
+index a395d1a..121445b 100644
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
 @@ -28,6 +28,23 @@ class HomeActivity final : public Activity {
@@ -8337,27 +8336,23 @@ index a395d1a..38cef1c 100644
    std::vector<RecentBook> recentBooks;
    const HomeMenuItem initialMenuItem;
    const bool cleanInitialRefresh;
-@@ -59,6 +77,10 @@ class HomeActivity final : public Activity {
+@@ -59,6 +77,8 @@ class HomeActivity final : public Activity {
      if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
      ++i;
      if (item == HomeMenuItem::SETTINGS_MENU) return i;
 +    if (item == HomeMenuItem::INKCARDS) return i + 1;
-+    if (item == HomeMenuItem::GAMES) return i + 2;
-+    if (item == HomeMenuItem::READ_HUB) return i + 3;
-+    if (item == HomeMenuItem::STATS_30D) return i + 4;
++    if (item == HomeMenuItem::READ_HUB) return i + 2;
      return 0;
    }
  
-@@ -69,7 +91,11 @@ class HomeActivity final : public Activity {
+@@ -69,7 +89,9 @@ class HomeActivity final : public Activity {
      if (idx == i++) return HomeMenuItem::LIBRARY;
      if (slot != HomeMenuItem::NONE && idx == i++) return slot;
      if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
 -    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
 +    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
 +    if (idx == i++) return HomeMenuItem::INKCARDS;
-+    if (idx == i++) return HomeMenuItem::GAMES;
-+    if (idx == i++) return HomeMenuItem::READ_HUB;
-+    if (idx == i) return HomeMenuItem::STATS_30D;
++    if (idx == i) return HomeMenuItem::READ_HUB;
      return HomeMenuItem::NONE;
    }
    void onRecentBookSelected(const std::string& path);

@@ -1,6 +1,6 @@
-# Xteink X4 Classic — Owner's Guide (X4C OS v12.1)
+# Xteink X4 Classic — Owner's Guide (X4C OS v12.2)
 
-Welcome to your **Xteink X4 Classic** running **X4C OS v12.1**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
+Welcome to your **Xteink X4 Classic** running **X4C OS v12.2**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
 
 > **Read On-Device:** This entire guide is built into your X4 Classic under **06 GAMES → Almanac & Diag → User Manual** (it stays hidden from your Library and never alters your Recent Books or reading stats).
 
@@ -10,7 +10,7 @@ Welcome to your **Xteink X4 Classic** running **X4C OS v12.1**. Designed for dis
 
 ### Powering On & Boot Screen
 * **Turn On / Wake:** Press and hold the **Power** button until the screen flashes.
-* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.1** title, and your **battery meter** at the bottom center.
+* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.2** title, and your **battery meter** at the bottom center.
 * **Post-Reboot `SET DATE & TIME` Continuity Screen:** After a hard reboot, firmware flash, or full battery drain (when the ESP32-S3 RTC loses continuity), the device prompts once with **`SET DATE & TIME`**, pre-filled from your last known study day (defaulting to `12:00`). Use **Up/Down** (or **Left/Right**) to adjust `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, **Select** to advance/confirm, or **SKIP** to continue offline. Normal deep-sleep wakes skip straight to **Home**. You can also adjust the clock anytime in **Settings → Clock → Set Date & Time**.
 * **Safe Mode (Recovery):** If you ever need to bypass custom themes, hold the **Back** button while powering on.
 
@@ -65,22 +65,21 @@ Your Home screen is organized into four clean zones:
    * `03 TRANSFER` — Connect via USB Drive, Wi-Fi, Calibre, or Web transfer.
    * `04 SETTINGS` — Display, Reader, Controls, Clock, Fonts, and System preferences.
    * `05 INKCARDS` — Spaced-repetition flashcards, quizzes, exams, and 30-day stats.
-   * `06 GAMES` — Offline arcade games, Chill Tools, Almanac, Notes, and Diagnostics.
+   * `06 READ HUB` — Shelf (Pct / Time), full Library, File Browser, **The Morning Edition**, **Reading Stats (W/M/Y)**, Field Notes Inbox, and Highlights.
    *(If Plugins or OPDS servers are enabled, an extra tile appears in the grid.)*
 4. **Bottom Split Band:**
    * **Left (`ALL-TIME` Ledger):** Shows your lifetime **BOOKS** finished, **PAGES** turned, **TIME** read, and **BEST STREAK**.
    * **Right:** Woodcut botanical leaf artwork.
 
 ### Quick Commands Overlay (Hold Select on Home)
-Hold **Select** on the Home screen to open the **Quick Command** menu with 8 instant shortcuts:
+Hold **Select** on the Home screen to open the **Quick Command** menu with 7 instant shortcuts:
 1. **SLEEP NOW** — Put the device to sleep immediately.
 2. **INKCARDS** — Jump straight to your flashcard decks.
-3. **GAMES / TOOLS** — Open the Games & Tools hub.
+3. **READ HUB** — Open the dedicated Reading Hub (shelf, Morning Edition, stats, highlights, quick capture).
 4. **THEME TOGGLE** — Switch between **Night Ink** (white text on black) and **Paper Classic** (black text on white).
-5. **READ HUB** — Open the dedicated Reading Hub (progress-sorted shelf, highlights viewer, quick capture).
-6. **STATS 30D** — Jump directly to your 30-day reading & study statistics.
-7. **NEW DAY (+1)** — Manually advance your logical reading day by 1 day (useful when traveling or reading completely offline without Wi-Fi clock sync).
-8. **SLEEP MODE** — Cycle screensaver mode between **AUTO**, **DARK**, **LIGHT**, and **PIN**.
+5. **MORNING ED.** — Open the newest-first Morning Edition archive browser.
+6. **NEW DAY (+1)** — Manually advance your logical reading day by 1 day (useful when traveling or reading completely offline without Wi-Fi clock sync).
+7. **SLEEP MODE** — Cycle screensaver mode between **AUTO**, **DARK**, **LIGHT**, and **PIN**.
 
 ---
 
@@ -126,7 +125,7 @@ Use the Left/Right or Up/Down buttons to highlight the top tab bar and switch be
 * **Reading Timer Pill (Non-Overlapping Header):** By default, a small pill in the top-right corner shows your current session time (e.g., `12m`). In `v12.0`, a dedicated top header band is reserved so body text never overlaps the timer pill at any font size or margin. Once you have read at least 3 pages and 1 minute, it also estimates your remaining time in the book (e.g., `12m | ~2h 10m`).
 * **Omnibus Sub-Book Counting:** Multi-book omnibus EPUBs can define exact sub-book counts (`2–16`) via `/inkcards/omnibus/<bookHash>.breaks`, crediting each sub-book to `booksFinished` once as you cross its boundary without double-counting.
 * **1–5 Star Book Ratings & Calibre Sync:** Rate any book `1–5★` from the **Library** or **READ** options menu (**Rate Book (1-5*)**). Ratings persist crash-safely in `books_stats.rev` (`BKLD v2`) and sync to Calibre (`0–10` scale) via `python tools/sync_x4.py --sync-ratings`.
-* **The Morning Edition (Daily Paper):** Place `Morning_Edition_YYYY-MM-DD.epub` issues in `/MorningEdition/` (older issues in `/MorningEdition/archive/`). Open the newest-first Archive browser via **Home → Hold Select → MORNING ED.** or **Games → Almanac & Diag → Morning Edition**. Issues are automatically excluded from your Book Library, Recent Books, and reading stats.
+* **The Morning Edition (Daily Paper):** Place `Morning_Edition_YYYY-MM-DD.epub` issues in `/MorningEdition/` (older issues in `/MorningEdition/archive/`). Open the newest-first Archive browser via **Home → 06 READ HUB → The Morning Edition** or **Home → Hold Select → MORNING ED.** Issues are automatically excluded from your Book Library, Recent Books, and reading stats.
 * **Focus Mode:** Hold **Select** while reading to hide the timer pill (`FOCUS ON` / `FOCUS OFF`) for a completely clean page.
 * **Quick Highlight:** Hold **Left** (`0.9s`) while reading to append a timestamped entry for your current book and page percentage to `/sync/highlights.md` (`SAVED`). Hold **Left** again within 4 seconds to undo (`HL UNDONE`).
 * **Automatic Session Tracking:** When you exit a book or put the device to sleep after reading for **2 minutes or more**, a **Session Complete** card briefly summarizes your `+Xm` read, active streak, weekly/monthly/yearly totals, and daily goal progress.
@@ -140,7 +139,7 @@ Use the Left/Right or Up/Down buttons to highlight the top tab bar and switch be
 * **Setting the Clock (Wi-Fi Sync or Manual):** Go to **04 SETTINGS → System → Clock → Sync Time** to sync via Wi-Fi, or **Set Date & Time** to set the clock manually. Once set, the clock persists across every screen's status bar.
 * **Calendar Weeks, Months & Years:** Weekly stats follow a true **Sunday–Saturday** calendar week (resetting every Sunday at midnight), yearly buckets map to distinct **Gregorian calendar months (Jan–Dec)**, and crossing **Jan 1** resets yearly totals so prior-year stats never bleed into the new year—all while **preserving your daily reading streak** across Sunday, month-end, leap-day (Feb 29), and New Year's rollovers.
 * **Offline Day Anchoring & `NEW DAY`:** Your X4 Classic remembers your last known date across reboots even without Wi-Fi. If you are traveling or staying completely offline, use **Home → Hold Select → NEW DAY (+1)** to roll over to a new day cleanly—resetting your daily `60m` ring while preserving your streak.
-* **STATS 30D Screen:** Open **Home → Hold Select → STATS 30D** (or press **Side Down** from InkCards Decks) to view your 30-day reading activity bar chart, average pages/hour, and top books in the **Book Ledger**. Press **Side Down** (or **Tab**) to switch between **30-DAY READ** stats and **CARDS** study stats.
+* **STATS 30D Screen:** Open **Home → 06 READ HUB → Reading Stats (W/M/Y)** (or press **Side Down** from InkCards Decks) to view your 30-day reading activity bar chart, average pages/hour, and top books in the **Book Ledger**. Press **Side Down** (or **Tab**) to switch between **30-DAY READ** stats and **CARDS** study stats.
 
 ---
 
