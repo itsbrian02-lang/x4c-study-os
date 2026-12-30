@@ -258,14 +258,12 @@ void drawHomeFlameGlyph(const GfxRenderer& r, int x, int y, bool ink) {
 void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePad, uint32_t streakDays, bool goalMet,
                       const char* clockStr, const char* battPctStr, bool showBattPct, uint16_t battPct,
                       const x4c::Palette& p) {
-  const int boldLh = r.getLineHeight(UI_10_FONT_ID);
   const int smallLh = r.getLineHeight(SMALL_FONT_ID);
-  const int boldY = std::max(2, (barBottom - boldLh) / 2);
   const int smallY = std::max(2, (barBottom - smallLh) / 2);
 
   int lx = sidePad;
-  r.drawText(UI_10_FONT_ID, lx, boldY, "BOOKWORM", p.ink, EpdFontFamily::BOLD);
-  lx += r.getTextWidth(UI_10_FONT_ID, "BOOKWORM", EpdFontFamily::BOLD) + 6;
+  r.drawText(SMALL_FONT_ID, lx, smallY, "BOOKWORM", p.ink, EpdFontFamily::BOLD);
+  lx += r.getTextWidth(SMALL_FONT_ID, "BOOKWORM", EpdFontFamily::BOLD) + 6;
   r.drawText(SMALL_FONT_ID, lx, smallY, x4c::kVersionStr, p.ink, EpdFontFamily::REGULAR);
   const int minCenterX = lx + r.getTextWidth(SMALL_FONT_ID, x4c::kVersionStr, EpdFontFamily::REGULAR) + 12;
 
