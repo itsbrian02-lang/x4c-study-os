@@ -1300,17 +1300,17 @@ void testSanitizeYearlyBucketsPreservesHistory() {
     rs.recordSessionSeconds(dec29, 20u, 30u * 60u, "Adjacent Book", 10u, false);
     rs.totalMinutes = 100u;
     rs.totalPages = 200u;
-    rs.yearlyMinutes[8] = 40u;   // dist > 1: dropped first (remaining excess 160)
-    rs.yearlyMinutes[10] = 200u; // dist == 1: trimmed last after Dec (160 - 60 = 100 dropped)
-    rs.yearlyMinutes[11] = 60u;  // curMonth: dropped second (remaining excess 100)
-    rs.yearlyPages[8] = 50u;     // dist > 1: dropped first (remaining excess 250)
-    rs.yearlyPages[10] = 300u;   // dist == 1: trimmed last after Dec (250 - 100 = 150 dropped)
-    rs.yearlyPages[11] = 100u;   // curMonth: dropped second (remaining excess 150)
+    rs.yearlyMinutes[8] = 40u;   // sum=300, total=100, excess=200; dist > 1 dropped first (rem 160)
+    rs.yearlyMinutes[10] = 200u; // dist == 1 trimmed last after Dec (160 - 60 = 100 dropped -> 100 left)
+    rs.yearlyMinutes[11] = 60u;  // curMonth dropped second (rem 100)
+    rs.yearlyPages[8] = 50u;     // sum=450, total=200, excess=250; dist > 1 dropped first (rem 200)
+    rs.yearlyPages[10] = 300u;   // dist == 1 trimmed last after Dec (200 - 100 = 100 dropped -> 200 left)
+    rs.yearlyPages[11] = 100u;   // curMonth dropped second (rem 100)
     rs.sanitizeYearlyBuckets();
     TEST_CHECK(rs.totalMinutes == 100u && rs.yearlyMinutesSum() == 100u);
     TEST_CHECK(rs.yearlyMinutes[8] == 0u && rs.yearlyMinutes[11] == 0u && rs.yearlyMinutes[10] == 100u);
     TEST_CHECK(rs.totalPages == 200u && rs.yearlyPagesSum() == 200u);
-    TEST_CHECK(rs.yearlyPages[8] == 0u && rs.yearlyPages[11] == 0u && rs.yearlyPages[10] == 150u);
+    TEST_CHECK(rs.yearlyPages[8] == 0u && rs.yearlyPages[11] == 0u && rs.yearlyPages[10] == 200u);
   }
 }
 
