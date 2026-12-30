@@ -24,6 +24,8 @@
 #include <Xtc.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <vector>
@@ -192,45 +194,89 @@ void streamHomeLeafBin(const GfxRenderer& r, const char* path, int boxLeft, int 
     x4c::safeClose(f);
     return;
   }
-  const uint32_t sz = f.size();
-  if (sz != kExpectedBytes) {
+  if (f.size() != kExpectedBytes) {
     x4c::safeClose(f);
     return;
   }
-  const int srcW = static_cast<int>(kWidth);
-  const int srcH = static_cast<int>(kHeight);
-  const int availH = std::max(0, bandH - 4);  // keep 2px clear top & bottom of the band rules
-  if (availH <= 0) {
-    x4c::safeClose(f);
-    return;
+  // Fit full botanical silhouette (active ink bbox y=9..274 inside 224x284) without cropping.
+  constexpr int kWinY = 6;
+  constexpr int kWinW = static_cast<int>(kWidth);
+  constexpr int kWinH = 272;
+  const int padY = (bandH >= 180) ? 10 : 4;
+  const int availW = std::max(16, boxW);
+  const int availH = std::max(16, bandH - 2 * padY);
+  int drawW = 0;
+  int drawH = 0;
+  if (availW * kWinH <= availH * kWinW) {
+    drawW = availW;
+    drawH = std::max(1, (availW * kWinH + (kWinW / 2)) / kWinW);
+  } else {
+    drawH = availH;
+    drawW = std::max(1, (availH * kWinW + (kWinH / 2)) / kWinH);
   }
-  const int drawH = std::min(srcH, availH);
-  const int skipTop = (srcH > availH) ? ((srcH - availH) / 2) : 0;
-  const int startY = bandY + (bandH - drawH) / 2;
-  const int skipLeft = (srcW > boxW) ? ((srcW - boxW) / 2) : 0;
-  const int drawW = std::min(srcW, boxW);
   const int destX = boxLeft + (boxW - drawW) / 2;
-  if (skipTop > 0 && !f.seek(static_cast<uint32_t>(skipTop) * kRowBytes)) {
-    x4c::safeClose(f);
-    return;
-  }
-  uint8_t rowBuf[kRowBytes] = {};
-  for (int row = 0; row < drawH; ++row) {
-    if (f.read(rowBuf, kRowBytes) != static_cast<int>(kRowBytes)) break;
-    const int dy = startY + row;
+  const int destY = bandY + (bandH - drawH) / 2;
+
+  // Single-pass 2-row streaming cache (56 B on stack, zero heap, zero backward seeks).
+  uint8_t rowBuf[2][kRowBytes] = {};
+  int cachedSy[2] = {-1, -1};
+  int nextReadSy = 0;
+  auto loadRow = [&](int targetSy) -> const uint8_t* {
+    if (targetSy < 0 || targetSy >= static_cast<int>(kHeight)) return nullptr;
+    if (cachedSy[0] == targetSy) return rowBuf[0];
+    if (cachedSy[1] == targetSy) return rowBuf[1];
+    if (targetSy < nextReadSy) return nullptr;
+    const int slot = (cachedSy[0] <= cachedSy[1]) ? 0 : 1;
+    while (nextReadSy <= targetSy) {
+      if (f.read(rowBuf[slot], kRowBytes) != static_cast<int>(kRowBytes)) {
+        x4c::safeClose(f);
+        return nullptr;
+      }
+      cachedSy[slot] = nextReadSy;
+      ++nextReadSy;
+    }
+    return rowBuf[slot];
+  };
+
+  for (int dy = 0; dy < drawH; ++dy) {
+    const int sy0 = kWinY + (dy * kWinH) / drawH;
+    const int sy1Raw = kWinY + ((dy + 1) * kWinH) / drawH;
+    const int syEnd = std::min(static_cast<int>(kHeight), std::max(sy0 + 1, sy1Raw));
+    const int rowSpan = std::min(2, syEnd - sy0);
+    const uint8_t* src0 = loadRow(sy0);
+    if (!src0) break;
+    const uint8_t* src1 = (rowSpan >= 2) ? loadRow(sy0 + 1) : nullptr;
+    if (rowSpan >= 2 && !src1) break;
+
+    const int outY = destY + dy;
     int runStart = -1;
-    for (int col = 0; col < drawW; ++col) {
-      const int sx = skipLeft + col;
-      const bool bitOn = ((rowBuf[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
-      if (bitOn == drawBit) {
-        if (runStart < 0) runStart = col;
+    for (int dx = 0; dx < drawW; ++dx) {
+      const int sx0 = (dx * kWinW) / drawW;
+      const int sx1Raw = ((dx + 1) * kWinW) / drawW;
+      const int sxEnd = std::min(static_cast<int>(kWidth), std::max(sx0 + 1, sx1Raw));
+      int hits = 0;
+      int cnt = 0;
+      for (int sx = sx0; sx < sxEnd; ++sx) {
+        const bool b0 = ((src0[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
+        hits += (b0 == drawBit) ? 1 : 0;
+        ++cnt;
+        if (src1) {
+          const bool b1 = ((src1[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
+          hits += (b1 == drawBit) ? 1 : 0;
+          ++cnt;
+        }
+      }
+      // 45% threshold preserves fine woodcut tips/stem without thickening diagonal hatching.
+      const bool on = (hits * 100) >= (cnt * 45);
+      if (on) {
+        if (runStart < 0) runStart = dx;
       } else if (runStart >= 0) {
-        r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
+        r.fillRect(destX + runStart, outY, dx - runStart, 1, ink);
         runStart = -1;
       }
     }
     if (runStart >= 0) {
-      r.fillRect(destX + runStart, dy, drawW - runStart, 1, ink);
+      r.fillRect(destX + runStart, outY, drawW - runStart, 1, ink);
     }
   }
   x4c::safeClose(f);
@@ -271,6 +317,318 @@ bool homeTitlesMatch(const std::string& a, const std::string& b) {
   return sh.size() >= 4u && lg.compare(0u, sh.size(), sh) == 0 &&
          (sep == ' ' || sep == '-' || sep == ':' || sep == '_');
 }
+// --- Home-scoped v2 Swiss-monograph drawing helpers (pure 1-bit, zero Flash bitmaps, zero heap) ---
+
+void drawHomeFlameGlyph(const GfxRenderer& r, int x, int y, bool ink) {
+  // 11x14 1-bit flame bitmask (28 bytes).
+  static constexpr uint16_t kRows[14] = {
+      0x020u, 0x060u, 0x070u, 0x0F0u, 0x1F0u, 0x3FAu, 0x5FEu,
+      0x7FEu, 0x7BEu, 0xF1Eu, 0xE4Eu, 0x71Cu, 0x3F8u, 0x1F0u,
+  };
+  for (int row = 0; row < 14; ++row) {
+    const uint16_t mask = kRows[row];
+    int run = -1;
+    for (int col = 0; col < 11; ++col) {
+      const bool bitOn = ((mask >> (10 - col)) & 1u) != 0u;
+      if (bitOn) {
+        if (run < 0) run = col;
+      } else if (run >= 0) {
+        r.fillRect(x + run, y + row, col - run, 1, ink);
+        run = -1;
+      }
+    }
+    if (run >= 0) r.fillRect(x + run, y + row, 11 - run, 1, ink);
+  }
+}
+
+void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePad, uint32_t streakDays, bool goalMet,
+                      const char* clockStr, const char* battPctStr, bool showBattPct, uint16_t battPct,
+                      const x4c::Palette& p) {
+  const int boldLh = r.getLineHeight(UI_10_FONT_ID);
+  const int smallLh = r.getLineHeight(SMALL_FONT_ID);
+  const int boldY = std::max(2, (barBottom - boldLh) / 2);
+  const int smallY = std::max(2, (barBottom - smallLh) / 2);
+
+  int lx = sidePad;
+  r.drawText(UI_10_FONT_ID, lx, boldY, "X4C", p.ink, EpdFontFamily::BOLD);
+  lx += r.getTextWidth(UI_10_FONT_ID, "X4C", EpdFontFamily::BOLD) + 5;
+  r.drawText(SMALL_FONT_ID, lx, smallY, "// OS", p.ink, EpdFontFamily::REGULAR);
+  lx += r.getTextWidth(SMALL_FONT_ID, "// OS", EpdFontFamily::REGULAR) + 10;
+
+  static constexpr const char* kHomeTag = "[ HOME ]";
+  const int hw = r.getTextWidth(SMALL_FONT_ID, kHomeTag, EpdFontFamily::REGULAR);
+  r.drawText(SMALL_FONT_ID, lx + 3, smallY, kHomeTag, p.ink, EpdFontFamily::REGULAR);
+  const int minCenterX = lx + hw + 14;
+
+  // Right cluster: Clock | Battery | Pct
+  int rx = width - sidePad;
+  if (showBattPct && battPctStr && battPctStr[0] != '\0') {
+    const int pw = r.getTextWidth(SMALL_FONT_ID, battPctStr, EpdFontFamily::REGULAR);
+    rx -= pw;
+    r.drawText(SMALL_FONT_ID, rx, smallY, battPctStr, p.ink, EpdFontFamily::REGULAR);
+    rx -= 6;
+  }
+  rx -= 30;
+  x4c::drawBatteryGlyph(r, rx, std::max(2, (barBottom - 12) / 2), battPct, p.ink);
+  rx -= 8;
+  if (clockStr && clockStr[0] != '\0') {
+    const int cw = r.getTextWidth(SMALL_FONT_ID, clockStr, EpdFontFamily::REGULAR);
+    rx -= cw;
+    r.drawText(SMALL_FONT_ID, rx, smallY, clockStr, p.ink, EpdFontFamily::REGULAR);
+    rx -= 10;
+  }
+
+  // Center goal-gated flame + streak (hidden until daily goal is met, never crowds right/left clusters).
+  if (goalMet && streakDays > 0u) {
+    const std::string stTxt = std::to_string(streakDays) + "D STREAK";
+    const int sw = r.getTextWidth(SMALL_FONT_ID, stTxt.c_str(), EpdFontFamily::BOLD);
+    const int totalCw = 15 + sw;
+    const int cx = std::max(minCenterX, (width - totalCw) / 2);
+    if (cx + totalCw <= rx) {
+      drawHomeFlameGlyph(r, cx, std::max(2, (barBottom - 14) / 2), p.ink);
+      r.drawText(SMALL_FONT_ID, cx + 15, smallY, stTxt.c_str(), p.ink, EpdFontFamily::BOLD);
+    }
+  }
+
+  r.fillRect(0, barBottom, width, 2, p.ink);
+}
+
+int drawHomeBracketPill(const GfxRenderer& r, int x, int y, const char* text, bool filled, bool fg, bool bg) {
+  const int sLh = r.getLineHeight(SMALL_FONT_ID);
+  const std::string label = std::string("[ ") + text + " ]";
+  const int tw = r.getTextWidth(SMALL_FONT_ID, label.c_str(), EpdFontFamily::BOLD);
+  const int pw = tw + 12;
+  const int ph = sLh + 2;
+  if (filled) {
+    r.fillRect(x, y, pw, ph, fg);
+    r.drawText(SMALL_FONT_ID, x + 6, y + 1, label.c_str(), bg, EpdFontFamily::BOLD);
+  } else {
+    r.fillRect(x, y, pw, ph, bg);
+    r.drawRect(x, y, pw, ph, 1, fg);
+    r.drawText(SMALL_FONT_ID, x + 6, y + 1, label.c_str(), fg, EpdFontFamily::BOLD);
+  }
+  return pw;
+}
+
+void drawHomeSegmentedProgress(const GfxRenderer& r, int x, int y, int w, int h, int pct, const x4c::Palette& p) {
+  const int clamped = std::max(0, std::min(100, pct));
+  r.drawRect(x, y, w, h, 1, p.ink);
+  const int innerX = x + 3;
+  const int innerY = y + 3;
+  const int innerW = std::max(0, w - 6);
+  const int innerH = std::max(2, h - 6);
+  constexpr int kSegPitch = 6;
+  constexpr int kSegW = 4;
+  const int totalSegs = std::max(1, (innerW + (kSegPitch - kSegW)) / kSegPitch);
+  int filled = (totalSegs * clamped + 50) / 100;
+  if (clamped > 0 && filled == 0) filled = 1;
+  for (int i = 0; i < totalSegs; ++i) {
+    const int sx = innerX + i * kSegPitch;
+    if (sx + kSegW > x + w - 2) break;
+    if (i < filled) {
+      r.fillRect(sx, innerY, kSegW, innerH, p.ink);
+    } else {
+      for (int dy = 0; dy < innerH; dy += 2) {
+        for (int dx = 0; dx < kSegW; dx += 2) {
+          r.drawPixel(sx + dx + ((dy / 2) & 1), innerY + dy, p.ink);
+        }
+      }
+    }
+  }
+}
+
+void drawHomeGoalRingV2(const GfxRenderer& r, int cx, int cy, int outerR, int strokeW, uint32_t curMin,
+                        uint32_t goalMin, const x4c::Palette& p) {
+  const int innerR = std::max(8, outerR - strokeW);
+  const int o2 = outerR * outerR;
+  const int i2 = innerR * innerR;
+  const bool met = (goalMin > 0u && curMin >= goalMin);
+  const float frac = (goalMin == 0u) ? 0.0f : (met ? 1.0f : static_cast<float>(curMin) / static_cast<float>(goalMin));
+  constexpr float kTwoPi = 6.2831853f;
+  constexpr float kHalfPi = 1.5707963f;
+  const float sweep = kTwoPi * frac;
+
+  for (int dy = -outerR; dy <= outerR; ++dy) {
+    for (int dx = -outerR; dx <= outerR; ++dx) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 > o2 || d2 < i2) continue;
+      float ang = std::atan2(static_cast<float>(dy), static_cast<float>(dx)) + kHalfPi;
+      if (ang < 0.0f) ang += kTwoPi;
+      if (met || (frac > 0.0f && ang <= sweep)) {
+        r.drawPixel(cx + dx, cy + dy, p.ink);
+      } else if (((cx + dx + cy + dy) & 1) == 0) {
+        // 50% checkerboard dither gives a crisp muted gray unfilled arc on 1-bit e-ink.
+        r.drawPixel(cx + dx, cy + dy, p.ink);
+      }
+    }
+  }
+
+  if (met) {
+    r.drawLine(cx - 7, cy - 11, cx - 2, cy - 6, 2, p.ink);
+    r.drawLine(cx - 2, cy - 6, cx + 8, cy - 16, 2, p.ink);
+    const int tw = r.getTextWidth(SMALL_FONT_ID, "DONE", EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 1, "DONE", p.ink, EpdFontFamily::BOLD);
+  } else {
+    const std::string txt = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
+    const int tw = r.getTextWidth(SMALL_FONT_ID, txt.c_str(), EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 17, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+    const int sw = r.getTextWidth(SMALL_FONT_ID, "GOAL", EpdFontFamily::REGULAR);
+    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy - 1, "GOAL", p.ink, EpdFontFamily::REGULAR);
+  }
+}
+
+void drawHomeIconV2(const GfxRenderer& r, int iconKind, int x, int y, bool fg, bool bg) {
+  switch (iconKind) {
+    case 0:  // BOOKS (three upright spines)
+      r.drawRect(x + 2, y + 3, 6, 18, 2, fg);
+      r.fillRect(x + 4, y + 6, 2, 1, fg);
+      r.drawRect(x + 9, y + 1, 6, 20, 2, fg);
+      r.fillRect(x + 11, y + 4, 2, 1, fg);
+      r.drawRect(x + 16, y + 5, 6, 16, 2, fg);
+      r.fillRect(x + 18, y + 8, 2, 1, fg);
+      break;
+    case 1:  // NEWS (broadsheet newspaper)
+      r.drawRect(x + 2, y + 3, 20, 18, 2, fg);
+      r.fillRect(x + 5, y + 6, 14, 3, fg);
+      r.fillRect(x + 5, y + 11, 6, 5, fg);
+      r.fillRect(x + 13, y + 11, 6, 2, fg);
+      r.fillRect(x + 13, y + 15, 6, 1, fg);
+      r.fillRect(x + 5, y + 18, 14, 1, fg);
+      break;
+    case 2:  // STUDY (fanned flashcards)
+      r.drawRect(x + 8, y + 2, 13, 16, 2, fg);
+      r.fillRect(x + 3, y + 6, 14, 16, bg);
+      r.drawRect(x + 3, y + 6, 14, 16, 2, fg);
+      r.fillRect(x + 6, y + 10, 8, 2, fg);
+      r.fillRect(x + 6, y + 14, 6, 1, fg);
+      break;
+    case 3:  // STATS (ascending trend line)
+      r.fillRect(x + 3, y + 3, 2, 18, fg);
+      r.fillRect(x + 3, y + 19, 18, 2, fg);
+      r.drawLine(x + 6, y + 15, x + 11, y + 11, 2, fg);
+      r.drawLine(x + 11, y + 11, x + 14, y + 13, 2, fg);
+      r.drawLine(x + 14, y + 13, x + 19, y + 6, 2, fg);
+      r.fillRect(x + 17, y + 6, 3, 1, fg);
+      r.fillRect(x + 19, y + 6, 1, 3, fg);
+      break;
+    default:  // SYSTEM (gear)
+      x4c::drawHomeIcon(r, 4, x, y, fg, bg);
+      break;
+  }
+}
+
+// Sculpted procedural 1-bit clothbound fallback cover (zero Flash bitmaps, zero overflow).
+// Uses dark cover body with crisp gilt tooling in BOTH themes (never a solid white rectangle in Night Ink).
+void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
+                                  const x4c::Palette& p, bool drawRibbon) {
+  constexpr int kSpineW = 14;
+  constexpr int kEdgeW = 5;
+  constexpr int kSh = 4;
+  const bool coverFill = p.night ? p.bg : p.ink;
+  const bool tooling = p.night ? p.ink : p.bg;
+
+  // Offset stippled drop shadow
+  for (int sy = y + kSh; sy < y + h + kSh; sy += 2) {
+    for (int sx = x + w; sx < x + w + kSh; sx += 2) r.drawPixel(sx, sy, p.ink);
+  }
+  for (int sy = y + h; sy < y + h + kSh; ++sy) {
+    for (int sx = x + kSh; sx < x + w + kSh; sx += 2) r.drawPixel(sx + (sy & 1), sy, p.ink);
+  }
+
+  r.fillRect(x, y, w, h, coverFill);
+  // Spine groove + crease
+  r.fillRect(x + kSpineW, y + 2, 2, h - 4, tooling);
+  r.fillRect(x + kSpineW + 2, y + 2, 1, h - 4, coverFill);
+  r.fillRect(x + kSpineW + 3, y + 2, 1, h - 4, tooling);
+
+  // Raised leather cords & diamond ornaments on spine
+  for (int k = 1; k < 5; ++k) {
+    const int cy = y + (h * k) / 5;
+    r.fillRect(x + 2, cy - 2, kSpineW - 4, 2, tooling);
+    r.fillRect(x + 2, cy + 2, kSpineW - 4, 1, tooling);
+    if (k < 4) {
+      const int dy = cy + h / 10;
+      const int cx = x + kSpineW / 2;
+      for (int d = -2; d <= 2; ++d) {
+        const int span = 2 - std::abs(d);
+        r.drawPixel(cx - span, dy + d, tooling);
+        r.drawPixel(cx + span, dy + d, tooling);
+      }
+    }
+  }
+
+  // Right page-edge stack
+  const int edgeX = x + w - kEdgeW;
+  r.fillRect(edgeX, y + 3, kEdgeW - 1, h - 6, tooling);
+  r.fillRect(edgeX + 1, y + 4, 1, h - 8, coverFill);
+  r.fillRect(edgeX + 3, y + 5, 1, h - 10, coverFill);
+  r.drawRect(x, y, w, h, 2, p.ink);
+
+  // Double gilt border inside front board
+  const int bx = x + kSpineW + 7;
+  const int by = y + 9;
+  const int bw = std::max(24, edgeX - bx - 5);
+  const int bh = std::max(36, h - 18);
+  r.drawRect(bx, by, bw, bh, 1, tooling);
+  r.drawRect(bx + 3, by + 3, bw - 6, bh - 6, 1, tooling);
+  r.fillRect(bx + 5, by + 5, 2, 2, tooling);
+  r.fillRect(bx + bw - 7, by + 5, 2, 2, tooling);
+  r.fillRect(bx + 5, by + bh - 7, 2, 2, tooling);
+  r.fillRect(bx + bw - 7, by + bh - 7, 2, 2, tooling);
+
+  // Sparse stippled cloth texture behind medallion
+  for (int py = by + 7; py < by + bh - 7; py += 4) {
+    for (int px = bx + 7; px < bx + bw - 7; px += 4) {
+      r.drawPixel(px + (((py / 4) & 1) * 2), py, tooling);
+    }
+  }
+
+  // Centered medallion plate (wrapped + truncated per line so nothing ever clips).
+  const int px0 = bx + 5;
+  const int pw = std::max(20, bw - 10);
+  const int textAvail = std::max(12, pw - 10);
+  const int sLh = r.getLineHeight(SMALL_FONT_ID);
+  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
+  const auto lines = r.wrappedText(SMALL_FONT_ID, safeTitle, textAvail, 3);
+  const int lineCount = std::max(1, static_cast<int>(lines.size()));
+  const int plateH = std::max(66, lineCount * sLh + 28);
+  const int plateY = y + (h - plateH) / 2 - 6;
+  r.fillRect(px0, plateY, pw, plateH, coverFill);
+  r.drawRect(px0, plateY, pw, plateH, 1, tooling);
+  const int midX = px0 + pw / 2;
+  r.fillRect(midX - 16, plateY + 8, 32, 1, tooling);
+  r.fillRect(midX - 16, plateY + plateH - 9, 32, 1, tooling);
+  int ty = plateY + (plateH - static_cast<int>(lines.size()) * sLh) / 2;
+  for (const auto& rawLn : lines) {
+    const std::string ln = truncateToWidth(r, SMALL_FONT_ID, rawLn, textAvail);
+    const int lw = r.getTextWidth(SMALL_FONT_ID, ln.c_str(), EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, px0 + std::max(3, (pw - lw) / 2), ty, ln.c_str(), tooling, EpdFontFamily::BOLD);
+    ty += sLh;
+  }
+
+  // Hanging V-notched bookmark ribbon at bottom edge.
+  if (drawRibbon && h >= 120) {
+    constexpr int kRibW = 12;
+    constexpr int kRibH = 15;
+    const int ribX = x + kSpineW + 18;
+    const int ribY = y + h - 1;
+    for (int ry = 0; ry < kRibH; ++ry) {
+      const int notch = (ry >= kRibH - 6) ? (ry - (kRibH - 6)) : 0;
+      if (notch == 0) {
+        r.fillRect(ribX, ribY + ry, kRibW, 1, p.ink);
+        if (!p.night) {
+          r.drawPixel(ribX + 1, ribY + ry, tooling);
+          r.drawPixel(ribX + kRibW - 2, ribY + ry, tooling);
+        }
+      } else {
+        const int sw = std::max(1, (kRibW / 2) - notch);
+        r.fillRect(ribX, ribY + ry, sw, 1, p.ink);
+        r.fillRect(ribX + kRibW - sw, ribY + ry, sw, 1, p.ink);
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int HomeActivity::getMenuItemCount() const {
@@ -280,7 +638,7 @@ int HomeActivity::getMenuItemCount() const {
     if (slotItem() != HomeMenuItem::NONE) count++;
     return count;
   }
-  // X4C OS v14.1 deliberate 5-item editorial Home index (01 BOOKS..05 SYSTEM).
+  // X4C OS v14.2 deliberate 5-item editorial Home index (01 BOOKS..05 SYSTEM).
   return static_cast<int>(recentBooks.size()) + 5;
 }
 
@@ -961,7 +1319,7 @@ void HomeActivity::render(RenderLock&&) {
     firstRenderDone = true;
     return;
   }
-  // X4C OS v14.1 HomeActivity — Grid-locked 480x800 Swiss-brutalist front page
+  // X4C OS v14.2 HomeActivity — Grid-locked 480x800 Swiss monograph × woodcut zine front page
   const auto p = x4c::makePalette(homeThemeId);
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
@@ -976,14 +1334,17 @@ void HomeActivity::render(RenderLock&&) {
   const std::string pctStr = showBattPct ? (std::to_string(battPct > 100u ? 100u : battPct) + "%") : "";
 
   const int hintH = std::max(42, metrics.buttonHintsHeight);
-  const int footY = pageHeight - hintH;  // 758 on 800px portrait
+  const int footY = pageHeight - hintH;  // 748 on 800px portrait with 52px footer
 
-  // 1. Header (y=0..42, 2px bottom rule) — X4C // OS left, streak center once daily goal is met, HH:MM + battery right.
+  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
+  const int ui10Lh = renderer.getLineHeight(UI_10_FONT_ID);
+  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
+
+  // 1. Header (y=0..42, 2px rule) — X4C // OS [ HOME ] | goal-gated flame+streak | HH:MM [bat] %
   const uint32_t goalMin = homeDailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
                                ? homeDailyGoalMinutes
                                : inkcards::kDefaultDailyGoalMinutes;
-  const std::string streakLbl =
-      (homeTodayMinutes >= goalMin && homeStreakDays > 0u) ? (std::to_string(homeStreakDays) + "D STREAK") : "";
+  const bool goalMet = (homeTodayMinutes >= goalMin);
   char homeClockBuf[10] = {};
   const bool hasHomeClock = halClock.formatTime(homeClockBuf, sizeof(homeClockBuf), false);
   if (hasHomeClock) {
@@ -992,17 +1353,14 @@ void HomeActivity::render(RenderLock&&) {
       lastRenderedClockMinute = clk.tm_hour * 60 + clk.tm_min;
     }
   }
-  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS",
-                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
-                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad, hasHomeClock ? homeClockBuf : nullptr);
+  drawHomeHeaderV2(renderer, pageWidth, headerBottom, sidePad, homeStreakDays, goalMet,
+                   hasHomeClock ? homeClockBuf : nullptr, pctStr.c_str(), showBattPct, battPct, p);
 
-  // 2. Hero Band (y=44..316): hard vertical split
-  //    Left cover lane: x=20..170 (150px wide), y=58..268 (210px tall)
-  //    Right copy lane: x=186..460 (274px wide)
-  const int thumbX = sidePad;            // 20
-  const int thumbY = isPortrait ? 58 : (headerBottom + 10);
-  const int maxCoverW = isPortrait ? 150 : 100;
-  const int maxCoverH = isPortrait ? 210 : 146;
+  // 2. Hero Spread (y=44..292): sculpted cover left, monograph copy + upper goal ring + segmented bar right
+  const int coverX = sidePad;  // 20
+  const int coverY = isPortrait ? 58 : (headerBottom + 10);
+  const int maxCoverW = isPortrait ? 148 : 100;
+  const int maxCoverH = isPortrait ? 204 : 146;
   const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
   const int heroProg = !recentBooks.empty() && continueReadingProgress >= 0
                            ? (continueReadingProgress > 100 ? 100 : continueReadingProgress)
@@ -1014,186 +1372,174 @@ void HomeActivity::render(RenderLock&&) {
           ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
           : 0u;
   const bool coverDrawn = !recentBooks.empty() &&
-                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, maxCoverW, maxCoverH,
+                          drawRealCoverInSlot(renderer, recentBooks.front(), coverX, coverY, maxCoverW, maxCoverH,
                                               (heroProg > 0 && heroProg < 100), p, coverW, coverH, heroOmniPart);
   if (!coverDrawn) {
     const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
-    const char* fAuth = (recentBooks.empty() || recentBooks.front().author.empty())
-                            ? nullptr
-                            : recentBooks.front().author.c_str();
-    const uint32_t fHash = recentBooks.empty()
-                               ? 2166136261u
-                               : inkcards::BookLedger::computeBookHash(recentBooks.front().path,
-                                                                       recentBooks.front().title);
-    x4c::drawHardcoverBook(renderer, thumbX, thumbY, coverW, coverH, fTitle, fAuth, nullptr, fHash, p,
-                           SMALL_FONT_ID, SMALL_FONT_ID, true, heroProg);
+    drawHomeLeatherFallbackCover(renderer, coverX, coverY, coverW, coverH, fTitle, p,
+                                 !recentBooks.empty() && heroProg > 0 && heroProg < 100);
   }
 
   constexpr int kHeroRightX = 186;
   constexpr int kHeroRightEdge = 460;
   constexpr int kHeroRightW = kHeroRightEdge - kHeroRightX;  // 274
-  const int infoX = isPortrait ? kHeroRightX : (thumbX + coverW + 16);
+  const int infoX = isPortrait ? kHeroRightX : (coverX + coverW + 16);
   const int infoRight = isPortrait ? kHeroRightEdge : (pageWidth - sidePad);
   const int infoW = isPortrait ? kHeroRightW : std::max(80, infoRight - infoX);
-  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
-  const int ui10Lh = renderer.getLineHeight(UI_10_FONT_ID);
-  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
 
-  // Clean unboxed RESUME label + 1px underline (solid inverted bar only when hero card is focused).
+  // Eyebrow: [ RESUME ] > (solid inverted when hero focused, bracketed outline when idle)
   const char* resumeTxt = recentBooks.empty() ? "READING" : "RESUME";
-  const int resumeTw = renderer.getTextWidth(SMALL_FONT_ID, resumeTxt, EpdFontFamily::BOLD);
-  const int resumeBarH = smallLh + 6;
-  if (cardSelected) {
-    renderer.fillRect(infoX, thumbY, resumeTw + 16, resumeBarH, p.ink);
-    renderer.drawText(SMALL_FONT_ID, infoX + 8, thumbY + 3, resumeTxt, p.bg, EpdFontFamily::BOLD);
-  } else {
-    renderer.drawText(SMALL_FONT_ID, infoX, thumbY + 2, resumeTxt, p.ink, EpdFontFamily::BOLD);
-    renderer.fillRect(infoX, thumbY + resumeBarH - 2, infoW, 1, p.ink);
+  const int pillW =
+      drawHomeBracketPill(renderer, infoX, coverY, resumeTxt, cardSelected, p.ink, p.bg);
+  if (!recentBooks.empty()) {
+    const int chx = infoX + pillW + 10;
+    const int chy = coverY + (smallLh + 2) / 2;
+    renderer.drawLine(chx, chy - 4, chx + 4, chy, 1, p.ink);
+    renderer.drawLine(chx + 4, chy, chx, chy + 4, 1, p.ink);
   }
 
-  const int barY = isPortrait ? 286 : (thumbY + maxCoverH + 10);
+  const int barH = 14;
+  const int barY = coverY + maxCoverH - barH + 2;  // aligned level with cover bottom edge
+
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
 
-    // Bold Title (up to 2 wrapped lines strictly inside x=186..460)
-    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
-    int ty = thumbY + resumeBarH + (isPortrait ? 10 : 5);
+    // Daily goal ring sits UP beside title & author on portrait (opens full right lane for progress bar).
+    constexpr int kRingOuterR = 40;
+    const int ringCx = infoRight - kRingOuterR;  // 420
+    const int ringCy = coverY + 70;
+    const int textW = isPortrait ? ((ringCx - kRingOuterR - 12) - infoX) : infoW;
+
+    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), textW, 2);
+    int ty = coverY + smallLh + (isPortrait ? 12 : 6);
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
     }
-
-    // Author Line positioned dynamically below Title (strictly above lower hero lane)
-    int authorBottom = ty;
-    if (!bk.author.empty() && ty + 4 + smallLh <= (barY - 94)) {
-      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
-      authorBottom = ty + 4 + smallLh;
+    if (!bk.author.empty() && ty + 2 + smallLh <= barY - (homeLastBookOmniTotal >= 2u ? (2 * smallLh + 6) : (smallLh + 4))) {
+      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, textW);
+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
+    }
+    if (isPortrait) {
+      drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 5, homeTodayMinutes, goalMin, p);
     }
 
-    // Split Lower Hero Lane (hard boundary — ZERO text/ring collision):
-    //   Left sub-lane:  x=186..356 (170px max width, truncated cleanly before x=356)
-    //   Clean gutter:   x=356..374 (18px)
-    //   Right sub-lane: x=374..460 (86px, uniform-stroke 60m ring cx=417, outerR=38 -> x=379..455)
-    constexpr int kTeleLaneRight = 356;
-    constexpr int kRingLaneLeft = 374;
-    constexpr int kRingOuterR = 38;
-    constexpr int kRingCx = (kRingLaneLeft + kHeroRightEdge) / 2;  // 417
-    const int zoneTop = std::max(authorBottom + 8, isPortrait ? 190 : (authorBottom + 4));
-    const int zoneBot = isPortrait ? 270 : (barY - 6);
-    const int zoneMidY = (zoneTop + zoneBot) / 2;
-    const int ringCy = std::max(zoneTop + kRingOuterR, std::min(zoneBot - kRingOuterR, zoneMidY));
-    const int textMaxW = isPortrait ? (kTeleLaneRight - infoX) : infoW;  // 170px strict cap
-
+    // Lower right telemetry tucked directly above segmented progress bar.
     const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
                                          ? homeLastBookMinutes
                                          : 0u;
     const std::string bookDur = (matchedBookMins == 0u)
                                     ? std::string("0m")
                                     : inkcards::ReadingStats::formatDuration(matchedBookMins);
-    const std::string teleMain = truncateToWidth(renderer, UI_10_FONT_ID, std::to_string(heroProg) + "% · " + bookDur,
-                                                 textMaxW);
+    const std::string pctLbl = std::to_string(heroProg) + "%";
+    const int pctLblW = renderer.getTextWidth(SMALL_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
     const bool hasOmni = (homeLastBookOmniTotal >= 2u);
-    const int teleTotalH = hasOmni ? (ui10Lh + 6 + smallLh) : ui10Lh;
-    const int teleY = zoneMidY - teleTotalH / 2;
-    renderer.drawText(UI_10_FONT_ID, infoX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
+    const int omniY = barY - smallLh - 4;
+    const int teleY = hasOmni ? (omniY - smallLh - 1) : (barY - smallLh - 5);
+    const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, pctLbl + " · " + bookDur, infoW);
+    renderer.drawText(SMALL_FONT_ID, infoX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
     if (hasOmni) {
       const std::string omniLbl = truncateToWidth(
           renderer, SMALL_FONT_ID,
-          std::to_string(homeLastBookOmniDone) + "/" + std::to_string(homeLastBookOmniTotal) + " Omnibus",
-          textMaxW);
-      renderer.drawText(SMALL_FONT_ID, infoX, teleY + ui10Lh + 6, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
+          "Book " + std::to_string(homeLastBookOmniDone) + "/" + std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
+          infoW);
+      renderer.drawText(SMALL_FONT_ID, infoX, omniY, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
 
-    if (isPortrait) {
-      x4c::drawCircularGoalRing(renderer, kRingCx, ringCy, kRingOuterR, 5, homeTodayMinutes, goalMin, p,
-                                SMALL_FONT_ID);
-    }
+    // Crisp segmented tick progress bar + flush-right percentage.
+    const int segBarW = std::max(40, infoW - pctLblW - 10);
+    drawHomeSegmentedProgress(renderer, infoX, barY, segBarW, barH, heroProg, p);
+    renderer.drawText(SMALL_FONT_ID, infoRight - pctLblW, barY + (barH - smallLh) / 2 + 1, pctLbl.c_str(), p.ink,
+                      EpdFontFamily::BOLD);
   } else {
-    const int titleTop = thumbY + resumeBarH + 14;
-    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Books", p.ink, EpdFontFamily::BOLD);
-    renderer.drawText(SMALL_FONT_ID, infoX, titleTop + titleLh + 6, "No active book yet", p.ink,
-                      EpdFontFamily::REGULAR);
+    const int ty = coverY + smallLh + 18;
+    renderer.drawText(UI_12_FONT_ID, infoX, ty, "Open Books", p.ink, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, infoX, ty + titleLh + 6, "No active book yet", p.ink, EpdFontFamily::REGULAR);
+    drawHomeSegmentedProgress(renderer, infoX, barY, infoW, barH, 0, p);
   }
 
-  // Full-width Progress Bar (x=20..460, y=286, h=8), then 2px divider rule at y=314.
-  renderer.drawRect(sidePad, barY, innerW, 8, 1, p.ink);
-  if (heroProg > 0) {
-    const int maxFillW = innerW - 4;
-    const int fillW = std::max(4, (maxFillW * heroProg) / 100);
-    renderer.fillRect(sidePad + 2, barY + 2, std::min(maxFillW, fillW), 4, p.ink);
-  }
-  const int heroRuleY = isPortrait ? 314 : (barY + 16);
+  const int heroRuleY = isPortrait ? 292 : (barY + barH + 10);
   renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
 
-  // 3. Deliberate 5-Item Editorial Home Index (01..05, y=316..526: 5 rows x 42px = 210px).
-  //    Zero vertical crosshairs, zero empty 6th tile, crisp x=20..460 horizontal dividers.
+  // 3. Five-Item Two-Line Editorial Index (01..05, y=294..534: 5 rows x 48px = 240px).
+  //    Calm instrument descriptors (zero nagging "due" counters), fixed columns, [ READY ] parked left of 02.
   struct TileSpec {
     const char* label;
+    const char* sub;
     int iconKind;
   };
   static constexpr TileSpec kHomeItems[5] = {
-      {"BOOKS", 0}, {"NEWS", 1}, {"STUDY", 2}, {"STATS", 3}, {"SYSTEM", 4},
+      {"BOOKS", "Library · Reading Shelf", 0},
+      {"NEWS", "Morning Edition", 1},
+      {"STUDY", "InkCards · Practice", 2},
+      {"STATS", "Reading Logs & Analytics", 3},
+      {"SYSTEM", "Settings · Storage · Tools", 4},
   };
 
-  const int listTop = heroRuleY + 2;  // 316
-  const int rowH = isPortrait ? 42 : 34;
-  const int listH = 5 * rowH;         // 210
-  const int listRuleY = listTop + listH;  // 526
+  const int listTop = heroRuleY + 2;      // 294
+  const int rowH = isPortrait ? 48 : 34;
+  const int listH = 5 * rowH;             // 240
+  const int listRuleY = listTop + listH;  // 534
   const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
-  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
 
   for (int i = 0; i < 5; ++i) {
     const int ry = listTop + i * rowH;
     const bool sel = (activeMenuIdx == i);
+    const bool prevSel = (i > 0) && (activeMenuIdx == i - 1);
     const bool fg = sel ? p.bg : p.ink;
+    const bool bg = sel ? p.ink : p.bg;
     if (sel) {
-      renderer.fillRect(sidePad, ry, innerW, rowH, p.ink);
-      // Clean 4px left-edge notch separated by a 2px slit.
-      renderer.fillRect(sidePad + 4, ry, 2, rowH, p.bg);
-    } else if (i > 0) {
+      renderer.fillRect(sidePad - 4, ry + 2, innerW + 8, rowH - 4, p.ink);
+      // Signature 2px slit accent inside left edge of active bar.
+      renderer.fillRect(sidePad, ry + 2, 2, rowH - 4, p.bg);
+    } else if (i > 0 && !prevSel) {
       renderer.fillRect(sidePad, ry, innerW, 1, p.ink);
     }
-    const int icx = sidePad + (sel ? 14 : 10);
-    const int icy = ry + (rowH - 24) / 2;
-    x4c::drawHomeIcon(renderer, kHomeItems[i].iconKind, icx, icy, fg, sel ? p.ink : p.bg);
-    const int lx = sidePad + (sel ? 48 : 44);
-    const int ly = ry + (rowH - labelLh) / 2;
-    renderer.drawText(UI_10_FONT_ID, lx, ly, kHomeItems[i].label, fg, EpdFontFamily::BOLD);
+    drawHomeIconV2(renderer, kHomeItems[i].iconKind, sidePad + 8, ry + (rowH - 24) / 2, fg, bg);
 
-    // Flush-right instrument index (01..05) aligned to x=450 (10px inside x=460 edge).
+    const int titleX = sidePad + 46;
+    if (isPortrait) {
+      renderer.drawText(UI_10_FONT_ID, titleX, ry + 3, kHomeItems[i].label, fg, EpdFontFamily::BOLD);
+      renderer.drawText(SMALL_FONT_ID, titleX, ry + 24, kHomeItems[i].sub, fg, EpdFontFamily::REGULAR);
+    } else {
+      renderer.drawText(UI_10_FONT_ID, titleX, ry + (rowH - ui10Lh) / 2, kHomeItems[i].label, fg,
+                        EpdFontFamily::BOLD);
+    }
+
+    // Symmetrical flush-right index column (01..05).
     char idxBuf[4] = {'0', static_cast<char>('1' + i), '\0', '\0'};
-    const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
-    const int idxX = (sidePad + innerW) - 10 - iw;
-    renderer.drawText(SMALL_FONT_ID, idxX, ry + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
+    const int iw = renderer.getTextWidth(UI_10_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
+    const int idxX = infoRight - 4 - iw;
+    renderer.drawText(UI_10_FONT_ID, idxX, ry + (rowH - ui10Lh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
 
-    // 02 NEWS READY tag flush-right to the left of 02 with explicit 12px gap (never collides).
+    // Parked [ READY ] pill centered vertically in its own right-hand slot clear of subtitle & 02.
     if (i == 1 && homeMorningEdReady) {
-      const char* readyTxt = "READY";
-      const int rw = renderer.getTextWidth(SMALL_FONT_ID, readyTxt, EpdFontFamily::BOLD);
-      const int readyX = idxX - 12 - rw;
-      renderer.drawText(SMALL_FONT_ID, readyX, ry + (rowH - smallLh) / 2, readyTxt, fg, EpdFontFamily::BOLD);
+      const int rw = renderer.getTextWidth(SMALL_FONT_ID, "[ READY ]", EpdFontFamily::BOLD);
+      const int readyPillW = rw + 12;
+      const int readyPillX = idxX - 16 - readyPillW;
+      const int readyPillY = ry + (rowH - (smallLh + 2)) / 2;
+      drawHomeBracketPill(renderer, readyPillX, readyPillY, "READY", !sel, fg, bg);
     }
   }
-  // 2px full-width rule at y=526 terminating command index.
   renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
 
-  // 4. Split Bottom Band (y=528..758, 230px tall, symmetric 20px outer margins):
-  //    Left (x=20..244, 224px): ALL-TIME Ledger | Gutter (x=244..260, 16px) | Right (x=260..460, 200px): leaf plate.
+  // 4. Printed Bottom Spread (y=536..footY, symmetric 20px outer margins):
+  //    Left (20..236): ALL-TIME STATS | Center divider (x=249) | Right (262..460): full uncropped leaf.
   const int bandY = listRuleY + 2;
   const int bandH = footY - bandY;
   if (isPortrait && bandH >= 160) {
-    constexpr int lx = sidePad;      // 20
-    constexpr int lw = 224;          // x=20..244
-    constexpr int gutterW = 16;      // x=244..260
-    constexpr int leafBoxX = lx + lw + gutterW;  // 260
-    const int leafBoxW = (sidePad + innerW) - leafBoxX;  // 200 (x=260..460)
-    const int rowH2 = bandH >= 220 ? 42 : 36;
-    const int ledgerTotalH = smallLh + 8 + 4 * rowH2;
+    constexpr int lx = sidePad;  // 20
+    constexpr int lw = 216;      // x=20..236
+    constexpr int divX = 249;
+    constexpr int leafBoxX = 262;
+    const int leafBoxW = infoRight - leafBoxX;  // 198 (x=262..460)
+    const int rowH2 = bandH >= 204 ? 38 : 34;
+    const int hdrH = smallLh + 6;
+    const int ledgerTotalH = hdrH + 4 * rowH2;
     const int hdrY = bandY + (bandH - ledgerTotalH) / 2;
-    renderer.drawText(SMALL_FONT_ID, lx, hdrY, "ALL-TIME", p.ink, EpdFontFamily::BOLD);
-    const int hdrRuleY = hdrY + smallLh + 8;
-    renderer.fillRect(lx, hdrRuleY, lw, 1, p.ink);
+    renderer.drawText(SMALL_FONT_ID, lx, hdrY, "ALL-TIME STATS", p.ink, EpdFontFamily::BOLD);
+    const int hdrRuleY = hdrY + hdrH;
+    renderer.fillRect(lx, hdrRuleY, lw, 2, p.ink);
 
     const std::string timeVal = (homeTotalMinutes == 0u)
                                     ? std::string("0m")
@@ -1203,16 +1549,19 @@ void HomeActivity::render(RenderLock&&) {
     const std::string bestStr = std::to_string(homeBestStreakDays) + "d";
     const char* rowLabels[4] = {"BOOKS", "PAGES", "TIME", "BEST STREAK"};
     const char* rowValues[4] = {booksStr.c_str(), pagesStr.c_str(), timeVal.c_str(), bestStr.c_str()};
-    const int valLh = renderer.getLineHeight(UI_10_FONT_ID);
     for (int rIdx = 0; rIdx < 4; ++rIdx) {
-      const int ry = hdrRuleY + rIdx * rowH2;
+      const int ry = hdrRuleY + 2 + rIdx * rowH2;
       renderer.drawText(SMALL_FONT_ID, lx, ry + (rowH2 - smallLh) / 2, rowLabels[rIdx], p.ink, EpdFontFamily::REGULAR);
       const int vw = renderer.getTextWidth(UI_10_FONT_ID, rowValues[rIdx], EpdFontFamily::BOLD);
-      // True flush-right tabular alignment to x = lx + lw (244).
-      renderer.drawText(UI_10_FONT_ID, lx + lw - vw, ry + (rowH2 - valLh) / 2, rowValues[rIdx], p.ink,
+      renderer.drawText(UI_10_FONT_ID, lx + lw - vw, ry + (rowH2 - ui10Lh) / 2, rowValues[rIdx], p.ink,
                         EpdFontFamily::BOLD);
-      renderer.fillRect(lx, ry + rowH2 - 1, lw, 1, p.ink);
+      if (rIdx < 3) {
+        renderer.fillRect(lx, ry + rowH2 - 1, lw, 1, p.ink);
+      }
     }
+
+    // Quiet vertical folio divider spanning the ledger height.
+    renderer.fillRect(divX, hdrY + 4, 1, ledgerTotalH - 4, p.ink);
 
     const bool isNight = (homeThemeId == 1u);
     const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
