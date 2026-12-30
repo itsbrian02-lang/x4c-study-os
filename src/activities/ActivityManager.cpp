@@ -349,8 +349,22 @@ void ActivityManager::goToMorningEdition() {
   replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::MorningEdition));
 }
 
-void ActivityManager::goToJournal() {
-  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::Journal));
+void ActivityManager::goToHighlights(bool push) {
+  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::HighlightsView);
+  if (push) pushActivity(std::move(act));
+  else replaceActivity(std::move(act));
+}
+
+void ActivityManager::goToFieldNotes(bool push) {
+  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::FieldNotesView);
+  if (push) pushActivity(std::move(act));
+  else replaceActivity(std::move(act));
+}
+
+void ActivityManager::goToRatingsLog(bool push) {
+  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::RatingsLog);
+  if (push) pushActivity(std::move(act));
+  else replaceActivity(std::move(act));
 }
 
 void ActivityManager::goToStatsFromHome() {

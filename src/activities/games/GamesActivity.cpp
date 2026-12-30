@@ -158,51 +158,6 @@ void GamesActivity::savePrefs() {
   (void)x4c::saveSystemPrefs(prefs);
 }
 
-void GamesActivity::refreshJournalSnapshot() {
-  snapHighlightCount = 0u;
-  snapNoteCount = 0u;
-  snapRatedCount = 0u;
-  snapBooksFin = 0u;
-  {
-    std::vector<uint8_t> raw;
-    if (x4c::readFileAll("JRN", "/sync/highlights.md", raw, 32768u) ||
-        x4c::readFileAll("JRN", "/sync/highlights.md.bak", raw, 32768u)) {
-      bool inLine = false;
-      for (uint8_t b : raw) {
-        if (b == '\n' || b == '\r') {
-          inLine = false;
-        } else if (!inLine && b != ' ' && b != '\t') {
-          ++snapHighlightCount;
-          inLine = true;
-        }
-      }
-    }
-  }
-  {
-    HalFile dir = Storage.open("/notes");
-    if (dir && dir.isDirectory()) {
-      for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
-        char buf[128] = {};
-        entry.getName(buf, sizeof(buf));
-        const bool isDir = entry.isDirectory();
-        x4c::safeClose(entry);
-        if (!isDir && buf[0] != '.' && (endsWithCi(buf, ".md") || endsWithCi(buf, ".txt"))) {
-          ++snapNoteCount;
-        }
-      }
-    }
-    x4c::safeClose(dir);
-  }
-  inkcards::BookLedger ledger;
-  if (x4c::loadBookLedger(ledger)) {
-    for (const auto& br : ledger.records()) {
-      if (br.rating >= 1u && br.rating <= 5u) ++snapRatedCount;
-    }
-    const size_t creds = ledger.totalFinishedCredits();
-    snapBooksFin = static_cast<uint16_t>(creds > 0xFFFFu ? 0xFFFFu : creds);
-  }
-}
-
 void GamesActivity::loadFieldNotes() {
   fieldNotes.clear();
   fieldNoteOpen = false;
@@ -556,9 +511,7 @@ void GamesActivity::runSelfTest() {
 
 void GamesActivity::show(Screen s) {
   screen = s;
-  if (s == Screen::Journal) {
-    refreshJournalSnapshot();
-  } else if (s == Screen::SleepGallery) {
+  if (s == Screen::SleepGallery) {
     sleepPreviewIdx = std::max(0, std::min(SleepActivity::artCount() - 1, sleepMgrSel));
   } else if (s == Screen::Diagnostics && !diagAssetsLoaded) {
     refreshDiagnosticsAssets(false);
@@ -567,14 +520,10 @@ void GamesActivity::show(Screen s) {
 }
 
 void GamesActivity::returnFromSubScreen() {
-  if (directSubScreen) {
-    if (screen == Screen::ReadShelf) {
-      activityManager.goHome(HomeMenuItem::FILE_BROWSER);
-    } else {
-      activityManager.popActivity();
-    }
+  if (screen == Screen::ReadShelf) {
+    activityManager.goHome(HomeMenuItem::FILE_BROWSER);
   } else {
-    show(Screen::Journal);
+    activityManager.popActivity();
   }
 }
 
@@ -589,16 +538,24 @@ void GamesActivity::onEnter() {
   sleepPreviewIdx = static_cast<int>(SleepActivity::currentArtIndex());
   sleepMgrSel = sleepPreviewIdx;
 
-  directSubScreen = (launchMode != LaunchMode::Journal);
+  directSubScreen = true;
   switch (launchMode) {
-    case LaunchMode::ReadShelf:
-      loadReadShelf();
-      show(Screen::ReadShelf);
-      return;
     case LaunchMode::MorningEdition:
       morningSel = 0;
       loadMorningEditions();
       show(Screen::MorningEdition);
+      return;
+    case LaunchMode::HighlightsView:
+      loadHighlights();
+      show(Screen::HighlightsView);
+      return;
+    case LaunchMode::FieldNotesView:
+      loadFieldNotes();
+      show(Screen::FieldNotesView);
+      return;
+    case LaunchMode::RatingsLog:
+      loadRatingsLog();
+      show(Screen::RatingsLog);
       return;
     case LaunchMode::SleepManager:
       show(Screen::SleepManager);
@@ -607,10 +564,10 @@ void GamesActivity::onEnter() {
       refreshDiagnosticsAssets(false);
       show(Screen::Diagnostics);
       return;
-    case LaunchMode::Journal:
+    case LaunchMode::ReadShelf:
     default:
-      journalSel = 0;
-      show(Screen::Journal);
+      loadReadShelf();
+      show(Screen::ReadShelf);
       return;
   }
 }
@@ -620,9 +577,6 @@ void GamesActivity::onExit() { Activity::onExit(); }
 void GamesActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
     switch (screen) {
-      case Screen::Journal:
-        activityManager.goHome(HomeMenuItem::JOURNAL);
-        return;
       case Screen::ReadShelf:
         if (!shelfVisible.empty()) {
           const int n = static_cast<int>(shelfVisible.size());
@@ -656,7 +610,7 @@ void GamesActivity::loop() {
       case Screen::Diagnostics:
         return returnFromSubScreen();
       case Screen::HighlightsView:
-        return show(Screen::Journal);
+        return returnFromSubScreen();
     }
   }
 
@@ -702,26 +656,6 @@ void GamesActivity::loop() {
   if (slot < 0) return;
 
   switch (screen) {
-    case Screen::Journal:
-      if (slot == 0) {
-        activityManager.goHome(HomeMenuItem::JOURNAL);
-        return;
-      }
-      if (slot == 1) {
-        if (journalSel == 0) {
-          loadHighlights();
-          return show(Screen::HighlightsView);
-        }
-        if (journalSel == 1) {
-          loadFieldNotes();
-          return show(Screen::FieldNotesView);
-        }
-        loadRatingsLog();
-        return show(Screen::RatingsLog);
-      }
-      journalSel = (journalSel + (slot == 2 ? 2 : 1)) % 3;
-      return requestUpdate();
-
     case Screen::ReadShelf:
       if (slot == 0) return returnFromSubScreen();
       if (slot == 2) {
@@ -756,7 +690,7 @@ void GamesActivity::loop() {
 
     case Screen::HighlightsView: {
       constexpr size_t kStep = 420u;
-      if (slot == 0 || slot == 1) return show(Screen::Journal);
+      if (slot == 0 || slot == 1) return returnFromSubScreen();
       const size_t prev = highlightsOffset;
       if (slot == 2) {
         highlightsOffset = highlightsOffset >= kStep ? (highlightsOffset - kStep) : 0u;
@@ -799,7 +733,7 @@ void GamesActivity::loop() {
         if (fieldNoteOffset == prev) return;
         return requestUpdate();
       }
-      if (slot == 0) return show(Screen::Journal);
+      if (slot == 0) return returnFromSubScreen();
       if (fieldNotes.empty()) return;
       if (slot == 1) {
         openSelectedFieldNote();
@@ -811,7 +745,7 @@ void GamesActivity::loop() {
     }
 
     case Screen::RatingsLog:
-      if (slot == 0) return show(Screen::Journal);
+      if (slot == 0) return returnFromSubScreen();
       if (ratingsLog.empty()) return;
       if (slot == 1) {
         const auto& le = ratingsLog[static_cast<size_t>(ratingsSel)];
@@ -928,37 +862,6 @@ void GamesActivity::render(RenderLock&&) {
   int y = x4c::kHeaderH + 16;
 
   switch (screen) {
-    case Screen::Journal: {
-      const uint16_t hbPct = powerManager.getBatteryPercentage();
-      const bool showBattPct =
-          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
-      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-      x4c::drawStatusBar(renderer, screenW, "JOURNAL", "// LOG", nullptr,
-                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      const std::string hlBadge = std::to_string(snapHighlightCount);
-      const std::string noteBadge = std::to_string(snapNoteCount);
-      const std::string logBadge = std::to_string(snapRatedCount) + "*/" + std::to_string(snapBooksFin);
-      const char* const kLabels[3] = {"Highlights (/sync)", "Field Notes (/notes)", "Ratings & Finished"};
-      const char* const kBadges[3] = {hlBadge.c_str(), noteBadge.c_str(), logBadge.c_str()};
-      const int rowH = 56;
-      for (int i = 0; i < 3; ++i) {
-        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kLabels[i], kBadges[i], i == journalSel, p,
-                          UI_10_FONT_ID, SMALL_FONT_ID);
-        y += rowH;
-      }
-      y += 24;
-      x4c::drawCardFrame(renderer, pad, y, innerW, 112, p, false);
-      x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 16, y + 14, "JOURNAL SUMMARY", p.ink, p.bg, 7, 2);
-      const std::string sLine = "Highlights: " + std::to_string(snapHighlightCount) +
-                                "   Notes: " + std::to_string(snapNoteCount);
-      const std::string rLine = "Rated: " + std::to_string(snapRatedCount) +
-                                "   Finished: " + std::to_string(snapBooksFin);
-      renderer.drawText(UI_10_FONT_ID, pad + 16, y + 48, sLine.c_str(), p.ink, EpdFontFamily::BOLD);
-      renderer.drawText(SMALL_FONT_ID, pad + 16, y + 80, rLine.c_str(), p.ink);
-      set("Home", "Open", "Up", "Down");
-      break;
-    }
-
     case Screen::FieldNotesView: {
       if (fieldNoteOpen && fieldNoteSel >= 0 && fieldNoteSel < static_cast<int>(fieldNotes.size())) {
         const auto& note = fieldNotes[static_cast<size_t>(fieldNoteSel)];
@@ -977,7 +880,7 @@ void GamesActivity::render(RenderLock&&) {
         set("Back", "List", "Prev", "Next");
         break;
       }
-      x4c::drawStatusBar(renderer, screenW, "JOURNAL", "// NOTES", nullptr, nullptr, false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// NOTES", nullptr, nullptr, false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       if (fieldNotes.empty()) {
         x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);
@@ -999,7 +902,7 @@ void GamesActivity::render(RenderLock&&) {
 
     case Screen::RatingsLog: {
       std::string countTag = std::to_string(ratingsLog.size());
-      x4c::drawStatusBar(renderer, screenW, "JOURNAL", "// LOG", countTag.c_str(), nullptr, false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// RATINGS", countTag.c_str(), nullptr, false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       if (ratingsLog.empty()) {
         x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);

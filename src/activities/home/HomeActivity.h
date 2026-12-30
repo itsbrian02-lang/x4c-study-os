@@ -80,12 +80,10 @@ class HomeActivity final : public Activity {
         return 1;  // 02 NEWS
       case HomeMenuItem::INKCARDS:
         return 2;  // 03 STUDY
-      case HomeMenuItem::JOURNAL:
-        return 3;  // 04 JOURNAL
       case HomeMenuItem::STATS:
-        return 4;  // 05 STATS
+        return 3;  // 04 STATS
       case HomeMenuItem::SETTINGS_MENU:
-        return 5;  // 06 SYSTEM
+        return 4;  // 05 SYSTEM
       default:
         return 0;
     }
@@ -102,11 +100,9 @@ class HomeActivity final : public Activity {
       case 2:
         return HomeMenuItem::INKCARDS;       // 03 STUDY
       case 3:
-        return HomeMenuItem::JOURNAL;        // 04 JOURNAL
+        return HomeMenuItem::STATS;          // 04 STATS
       case 4:
-        return HomeMenuItem::STATS;          // 05 STATS
-      case 5:
-        return HomeMenuItem::SETTINGS_MENU;  // 06 SYSTEM
+        return HomeMenuItem::SETTINGS_MENU;  // 05 SYSTEM
       default:
         return HomeMenuItem::NONE;
     }

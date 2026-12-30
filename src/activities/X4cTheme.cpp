@@ -98,34 +98,21 @@ int drawPillTag(const GfxRenderer& r, int fontId, int x, int y, const char* text
 }
 
 void drawBatteryGlyph(const GfxRenderer& r, int x, int y, uint16_t pct, bool ink) {
+  // Sharp 3-segment stepped 1-bit battery frame (30x12) readable at arm's length.
   const bool bg = !ink;
-  const int cy = y + 6;
   const uint16_t clamped = pct > 100u ? 100u : pct;
-  r.fillRect(x, cy - 2, 7, 5, ink);
-  r.fillRect(x + 2, cy - 1, 1, 3, bg);
-  r.fillRect(x + 4, cy - 1, 1, 3, bg);
-  r.fillRect(x + 7, cy - 3, 1, 7, bg);
-  const int bodyLen = (clamped == 0u)
-                          ? 2
-                          : (clamped <= 10u ? 3 : (3 + ((static_cast<int>(clamped) - 10) * 21 + 45) / 90));
-  const int bx = x + 8;
-  for (int i = 0; i < bodyLen; ++i) {
-    const int halfH = (i < 9) ? 2 : 3;
-    r.fillRect(bx + i, cy - halfH, 1, halfH * 2 + 1, ink);
-  }
-  for (int i = 3; i < bodyLen - 1; i += 6) {
-    r.fillRect(bx + i, cy - 1, 1, 1, bg);
-    if (i + 1 < bodyLen) r.fillRect(bx + i + 1, cy, 1, 1, bg);
-  }
-  if (clamped > 0u) {
-    const int tipX = bx + bodyLen;
-    const int tipHalfH = (bodyLen > 9) ? 3 : 2;
-    r.fillRect(tipX, cy - tipHalfH, 1, tipHalfH * 2 + 1, bg);
-    r.fillRect(tipX + 1, cy - tipHalfH, 2, tipHalfH * 2 + 1, ink);
-    r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
-    r.fillRect(tipX + 2, cy - tipHalfH - 2, 1, 1, ink);
-    r.fillRect(tipX + 3, cy - tipHalfH - 3, 1, 1, ink);
-    r.fillRect(tipX + 2, cy - tipHalfH - 5, 1, 1, ink);
+  const int bodyW = 28;
+  const int bodyH = 12;
+  r.drawRect(x, y, bodyW, bodyH, 2, ink);
+  r.fillRect(x + 2, y + 2, bodyW - 4, bodyH - 4, bg);
+  // Crisp terminal nub on right edge.
+  r.fillRect(x + bodyW, y + 3, 2, 6, ink);
+  const int filledSegs = (clamped == 0u) ? 0 : (clamped <= 33u ? 1 : (clamped <= 66u ? 2 : 3));
+  constexpr int kSegW = 6;
+  constexpr int kSegGap = 2;
+  const int segH = bodyH - 6;  // 6px tall
+  for (int s = 0; s < filledSegs; ++s) {
+    r.fillRect(x + 3 + s * (kSegW + kSegGap), y + 3, kSegW, segH, ink);
   }
 }
 
@@ -320,37 +307,45 @@ void drawCircularGoalRing(const GfxRenderer& r, int cx, int cy, int outerR, int 
                           uint32_t goalMin, const Palette& p, int fontId) {
   if (outerR < 20 || strokeW < 2) return;
   const int innerR = std::max(6, outerR - strokeW);
-  const float midR = static_cast<float>(innerR + outerR) * 0.5f;
-  constexpr float kTwoPi = 6.2831853f;
-  constexpr float kStart = -1.5707963f;
-
-  const int dotCount = std::max(24, static_cast<int>(kTwoPi * midR / 5.5f));
-  for (int i = 0; i < dotCount; ++i) {
-    const float ang = kStart + kTwoPi * (static_cast<float>(i) / static_cast<float>(dotCount));
-    const int px = cx + static_cast<int>(std::round(std::cos(ang) * midR));
-    const int py = cy + static_cast<int>(std::round(std::sin(ang) * midR));
-    r.fillRect(px, py, 1, 1, p.ink);
-  }
+  const int outerR2 = outerR * outerR;
+  const int innerR2 = innerR * innerR;
+  const int trackOuterR = outerR - (strokeW / 2);
+  const int trackInnerR = std::max(1, trackOuterR - 1);
+  const int trackOuterR2 = trackOuterR * trackOuterR;
+  const int trackInnerR2 = trackInnerR * trackInnerR;
 
   const bool met = (goalMin > 0u && currentMin >= goalMin);
   const float frac =
       (goalMin == 0u) ? 0.0f : (met ? 1.0f : static_cast<float>(currentMin) / static_cast<float>(goalMin));
-  if (frac > 0.0f) {
-    const float sweep = kTwoPi * frac;
-    const int steps = std::max(12, static_cast<int>(sweep * static_cast<float>(outerR) * 2.0f));
-    for (int i = 0; i <= steps; ++i) {
-      const float ang = kStart + sweep * (static_cast<float>(i) / static_cast<float>(steps));
-      const float ca = std::cos(ang);
-      const float sa = std::sin(ang);
-      const int x0 = cx + static_cast<int>(std::round(ca * static_cast<float>(innerR)));
-      const int y0 = cy + static_cast<int>(std::round(sa * static_cast<float>(innerR)));
-      const int x1 = cx + static_cast<int>(std::round(ca * static_cast<float>(outerR)));
-      const int y1 = cy + static_cast<int>(std::round(sa * static_cast<float>(outerR)));
-      r.drawLine(x0, y0, x1, y1, 2, p.ink);
+  constexpr float kTwoPi = 6.2831853f;
+  constexpr float kHalfPi = 1.5707963f;
+  const float sweep = kTwoPi * frac;
+
+  // Pixel-accurate uniform-stroke annular fill (zero stepped/moiré radial line artifacts).
+  for (int dy = -outerR; dy <= outerR; ++dy) {
+    for (int dx = -outerR; dx <= outerR; ++dx) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 > outerR2) continue;
+      if (d2 >= innerR2 && frac > 0.0f) {
+        if (met) {
+          r.drawPixel(cx + dx, cy + dy, p.ink);
+          continue;
+        }
+        float ang = std::atan2(static_cast<float>(dy), static_cast<float>(dx)) + kHalfPi;
+        if (ang < 0.0f) ang += kTwoPi;
+        if (ang <= sweep) {
+          r.drawPixel(cx + dx, cy + dy, p.ink);
+          continue;
+        }
+      }
+      // Thin uniform 1px track across the remaining unfilled arc.
+      if (d2 <= trackOuterR2 && d2 >= trackInnerR2) {
+        r.drawPixel(cx + dx, cy + dy, p.ink);
+      }
     }
   }
 
-  const std::string txt = std::to_string(currentMin) + "/" + std::to_string(goalMin) + "m";
+  const std::string txt = met ? std::string("DONE") : (std::to_string(currentMin) + "/" + std::to_string(goalMin) + "m");
   const int tw = r.getTextWidth(fontId, txt.c_str(), EpdFontFamily::BOLD);
   const int lh = r.getLineHeight(fontId);
   if (met) {
@@ -551,26 +546,14 @@ void drawHomeIcon(const GfxRenderer& r, int iconId, int x, int y, bool fg, bool 
       r.drawLine(x + 6, y + 14, x + 9, y + 17, 2, fg);
       r.drawLine(x + 9, y + 17, x + 15, y + 10, 2, fg);
       break;
-    case 3:  // 04 JOURNAL (notebook + pen)
-      r.drawRect(x + 3, y + 2, 15, 20, 2, fg);
-      r.fillRect(x + 1, y + 5, 4, 2, fg);
-      r.fillRect(x + 1, y + 11, 4, 2, fg);
-      r.fillRect(x + 1, y + 17, 4, 2, fg);
-      r.fillRect(x + 7, y + 7, 8, 2, fg);
-      r.fillRect(x + 7, y + 11, 7, 1, fg);
-      r.fillRect(x + 7, y + 14, 5, 1, fg);
-      // Pen angled on right edge
-      r.drawLine(x + 21, y + 4, x + 14, y + 17, 2, fg);
-      r.fillRect(x + 13, y + 17, 2, 2, fg);
-      break;
-    case 4:  // 05 STATS (bar chart)
+    case 3:  // 04 STATS (bar chart)
       r.fillRect(x + 2, y + 20, 20, 2, fg);
       r.fillRect(x + 2, y + 2, 2, 18, fg);
       r.fillRect(x + 6, y + 12, 3, 8, fg);
       r.fillRect(x + 11, y + 7, 3, 13, fg);
       r.fillRect(x + 16, y + 3, 3, 17, fg);
       break;
-    default: {  // 06 SYSTEM (gear)
+    default: {  // 05 SYSTEM (gear)
       const int cx = x + 12;
       const int cy = y + 12;
       r.fillRect(cx - 2, y + 1, 4, 4, fg);

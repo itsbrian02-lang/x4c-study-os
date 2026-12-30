@@ -8,23 +8,24 @@
 
 #include "activities/Activity.h"
 
-// Focused X4C OS v14.0 screen host (filename retained to avoid churn across
+// Focused X4C OS v14.1 screen host (filename retained to avoid churn across
 // upstream build/audit manifests):
-//   ReadShelf (01 BOOKS 3D shelf), MorningEdition (02 NEWS), Journal (04 JOURNAL:
-//   Highlights, Field Notes, Ratings & Finished Log), SleepManager/SleepGallery, Diagnostics.
+//   ReadShelf (01 BOOKS 3D shelf), MorningEdition (02 NEWS), HighlightsView,
+//   FieldNotesView, RatingsLog, SleepManager/SleepGallery, Diagnostics.
 class GamesActivity final : public Activity {
  public:
   enum class LaunchMode : uint8_t {
-    Journal,
     ReadShelf,
     MorningEdition,
+    HighlightsView,
+    FieldNotesView,
+    RatingsLog,
     SleepManager,
     Diagnostics,
   };
 
  private:
   enum class Screen : uint8_t {
-    Journal,
     ReadShelf,
     MorningEdition,
     HighlightsView,
@@ -35,10 +36,9 @@ class GamesActivity final : public Activity {
     Diagnostics,
   };
 
-  LaunchMode launchMode = LaunchMode::Journal;
-  bool directSubScreen = false;
-  Screen screen = Screen::Journal;
-  int journalSel = 0;
+  LaunchMode launchMode = LaunchMode::ReadShelf;
+  bool directSubScreen = true;
+  Screen screen = Screen::ReadShelf;
   int sleepMgrSel = 0;
   int sleepPreviewIdx = 0;
   int movesSinceFullRefresh = 0;
@@ -47,12 +47,6 @@ class GamesActivity final : public Activity {
   uint32_t fullRefreshes = 0u;
 
   inkcards::SystemPrefs prefs;
-
-  // Journal cached summary (loaded outside render)
-  uint32_t snapHighlightCount = 0u;
-  uint32_t snapNoteCount = 0u;
-  uint32_t snapRatedCount = 0u;
-  uint16_t snapBooksFin = 0u;
 
   // Highlights viewer (/sync/highlights.md)
   std::string highlightsContent;
@@ -127,7 +121,6 @@ class GamesActivity final : public Activity {
   std::vector<std::string> cachedHeadlines;
 
   void savePrefs();
-  void refreshJournalSnapshot();
   void rebuildShelfView();
   void loadReadShelf();
   void resolveShelfCovers();
@@ -144,7 +137,7 @@ class GamesActivity final : public Activity {
 
  public:
   explicit GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                         LaunchMode mode = LaunchMode::Journal)
+                         LaunchMode mode = LaunchMode::ReadShelf)
       : Activity("Games", renderer, mappedInput), launchMode(mode) {}
   void onEnter() override;
   void onExit() override;

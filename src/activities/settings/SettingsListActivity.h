@@ -25,7 +25,7 @@ class SettingsListActivity final : public UiListActivity {
   void render(RenderLock&&) override;
 
  public:
-  static constexpr int kSystemMenuCount = 9;
+  static constexpr int kSystemMenuCount = 12;
 
   explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                 SettingsSection openSection = SettingsSection::End);

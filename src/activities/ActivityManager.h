@@ -19,7 +19,7 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS, JOURNAL, STATS };
+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS, STATS };
 
 /**
  * ActivityManager
@@ -93,7 +93,9 @@ class ActivityManager {
   void goToBooks();
   void goToReadShelf();
   void goToMorningEdition();
-  void goToJournal();
+  void goToHighlights(bool push = false);
+  void goToFieldNotes(bool push = false);
+  void goToRatingsLog(bool push = false);
   void goToStatsFromHome();
   void goToSleepManager(bool push = false);
   void goToDiagnostics(bool push = false);

@@ -26,20 +26,23 @@ constexpr int16_t ICON_SIZE = 32;
 constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
     &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
 };
-// X4C OS v14.0 SYS // SYSTEM — strictly device & files (9 items):
+// X4C OS v14.1 SYS // SYSTEM (12 items; device, files, highlights/notes/ratings):
 // 01 File Transfer, 02 File Browser, 03 Display & Theme, 04 Reader, 05 Controls,
-// 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual
+// 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual,
+// 10 Highlights, 11 Field Notes, 12 Ratings Log
 constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
-    "File Transfer",        "File Browser", "Display & Theme", "Reader", "Controls",
-    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual",
+    "File Transfer",        "File Browser", "Display & Theme", "Reader",      "Controls",
+    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual", "Highlights",
+    "Field Notes",          "Ratings Log",
 };
 constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
-    "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper, "EPUB",
+    "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper,
+    "EPUB",     "/SYNC",   "/NOTES", "LEDGER",
 };
 constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
     SettingsSection::End,     SettingsSection::End, SettingsSection::Display, SettingsSection::Reader,
     SettingsSection::Controls, SettingsSection::End, SettingsSection::End,    SettingsSection::End,
-    SettingsSection::End,
+    SettingsSection::End,     SettingsSection::End, SettingsSection::End,     SettingsSection::End,
 };
 }  // namespace
 
@@ -125,6 +128,18 @@ void SettingsListActivity::activateIndex(const int index) {
   }
   if (index == 8) {
     activityManager.goToReader("/inkcards/docs/user_manual.epub");
+    return;
+  }
+  if (index == 9) {
+    activityManager.goToHighlights(true);
+    return;
+  }
+  if (index == 10) {
+    activityManager.goToFieldNotes(true);
+    return;
+  }
+  if (index == 11) {
+    activityManager.goToRatingsLog(true);
   }
 }
 
@@ -167,7 +182,7 @@ void SettingsListActivity::render(RenderLock&&) {
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   drawChrome();
-  const int rowH = 60;
+  const int rowH = 54;
   int y = x4c::kHeaderH + 8;
   for (int i = 0; i < kSystemMenuCount; ++i) {
     char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
