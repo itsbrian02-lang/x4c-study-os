@@ -5323,7 +5323,7 @@ index 0000000..15ddd37
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..550a976 100644
+index 9e59ed5..5b350b2 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5451,7 +5451,7 @@ index 9e59ed5..550a976 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.15 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.16 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5731,10 +5731,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..3adbdff
+index 0000000..b2197b2
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2628 @@
+@@ -0,0 +1,2690 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -7382,7 +7382,7 @@ index 0000000..3adbdff
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.15",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.16",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
@@ -7527,13 +7527,11 @@ index 0000000..3adbdff
 +                                 bkItem.progress);
 +          return;
 +        }
-+        // Aspect-fill crop + Museum-Grade 3D Ribbed Hero Book (or compact side-peek frame).
++        // Aspect-fill crop + mathematically exact 45-degree oblique mitered 3D hardcover book.
 +        const int spineW = isHero ? 18 : 10;
-+        const int topCapH = isHero ? 8 : 0;
-+        const int edgeW = isHero ? 10 : 4;
-+        const int shOff = 4;
-+        const int maxCovW = std::max(16, bw - spineW - edgeW - 2);
-+        const int maxCovH = std::max(24, bh - topCapH - 4);
++        const int depth = isHero ? 12 : 7;
++        const int maxCovW = std::max(16, bw - spineW - depth - 4);
++        const int maxCovH = std::max(24, bh - depth - 4);
 +        bool drewBmp = false;
 +        HalFile cf;
 +        if (Storage.openFileForRead("GAM", bmpPath, cf) && cf) {
@@ -7558,12 +7556,67 @@ index 0000000..3adbdff
 +            if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap never upscales
 +            const int dW = std::max(1, static_cast<int>(std::floor(effW * fit)));
 +            const int dH = std::max(1, static_cast<int>(std::floor(effH * fit)));
-+            const int frameW = dW + spineW + edgeW + 2;
++            const int frameW = dW + spineW + 4;
 +            const int frameH = dH + 4;
-+            const int fx = bx + (bw - frameW) / 2;
-+            const int fy = by + topCapH + std::max(0, (bh - topCapH - frameH) / 2);
++            const int totalW = frameW + depth;
++            const int totalH = frameH + depth;
++            const int fx = bx + (bw - totalW) / 2;
++            const int fy = by + depth + std::max(0, (bh - totalH) / 2);
++            const int frontR = fx + frameW - 1;
 +            const int covX = fx + spineW + 2;
 +            const int covY = fy + 2;
++
++            // 1. True 45-degree oblique right page-edge parallelogram (x = frontR + 1 .. frontR + depth)
++            for (int d = 1; d <= depth; ++d) {
++              const int colTop = fy - d;
++              const int colBot = fy + frameH - 1 - d;
++              const bool isBackBoard = (d >= depth - 1);
++              renderer.fillRect(frontR + d, colTop, 1, colBot - colTop + 1, isBackBoard ? p.ink : p.bg);
++              renderer.drawPixel(frontR + d, colTop, p.ink);
++              renderer.drawPixel(frontR + d, colBot, p.ink);
++            }
++
++            // 2. True 45-degree oblique top page-edge parallelogram (y = fy - 1 .. fy - depth)
++            for (int d = 1; d <= depth; ++d) {
++              const int xL = fx + d;
++              const int xR = frontR + d;
++              const bool isBackBoard = (d >= depth - 1);
++              renderer.fillRect(xL, fy - d, xR - xL + 1, 1, isBackBoard ? p.ink : p.bg);
++              renderer.drawPixel(xL, fy - d, p.ink);
++              renderer.drawPixel(xR, fy - d, p.ink);
++            }
++
++            // 3. Continuous L-shaped page-edge hairlines turning the EXACT 45-degree miter corner!
++            //    Spaced every 3px so 2 crisp p.bg paper pixels separate every hairline on BOTH faces.
++            for (int pg = 3; pg < depth - 1; pg += 3) {
++              const int py = fy - pg;
++              const int pxCorner = frontR + pg;
++              const int topLeft = fx + spineW + pg;
++              if (pxCorner >= topLeft) {
++                renderer.fillRect(topLeft, py, pxCorner - topLeft + 1, 1, p.ink);
++              }
++              const int yEnd = fy + frameH - 2 - pg;
++              if (yEnd >= py) {
++                renderer.fillRect(pxCorner, py, 1, yEnd - py + 1, p.ink);
++              }
++            }
++
++            // 4. Curved spine crown seamlessly joining front spine edge to back top board
++            for (int d = 1; d <= depth; ++d) {
++              const int xL = fx + d;
++              if (d < depth - 1) {
++                renderer.fillRect(xL, fy - d, spineW, 1, p.bg);
++                if (isHero && (d == 1 || d == 2)) {
++                  renderer.drawPixel(xL + 2, fy - d, p.ink);
++                }
++                renderer.drawPixel(xL, fy - d, p.ink);
++                renderer.drawPixel(xL + spineW, fy - d, p.ink);
++              } else {
++                renderer.fillRect(xL, fy - d, spineW, 1, p.ink);
++              }
++            }
++
++            // 5. Front cover face (real EPUB/omnibus bitmap)
 +            renderer.fillRect(fx, fy, frameW, frameH, p.bg);
 +            const auto prevClip = renderer.getClipRect();
 +            const int cL = std::max(covX, prevClip[0]);
@@ -7575,26 +7628,9 @@ index 0000000..3adbdff
 +            drewBmp = renderer.drawBitmap(bmp, covX, covY, dW, dH, cropX, cropY);
 +            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
 +            if (drewBmp) {
-+              if (!isHero) {
-+                x4c::drawHardcoverChrome(renderer, fx, fy, frameW, frameH, spineW, edgeW, shOff, false, p);
-+              } else {
-+                // 1. 3D perspective top page-edge block (8px tall receding up-and-right above cover)
-+                for (int row = 0; row < topCapH; ++row) {
-+                  const int xL = fx + ((topCapH - 1 - row) * 3) / (topCapH - 1);
-+                  const int xR = fx + frameW - 1 + ((topCapH - 1 - row) * 2) / (topCapH - 1);
-+                  renderer.fillRect(xL, fy - topCapH + row, xR - xL + 1, 1, p.bg);
-+                  if (row == 0) {
-+                    renderer.fillRect(xL, fy - topCapH + row, xR - xL + 1, 1, p.ink);
-+                  } else {
-+                    renderer.drawPixel(xL, fy - topCapH + row, p.ink);
-+                    renderer.drawPixel(xR, fy - topCapH + row, p.ink);
-+                  }
-+                  if ((row == 3 || row == 5) && xR - xL > 10) {
-+                    renderer.fillRect(xL + 4, fy - topCapH + row, xR - xL - 7, 1, p.ink);
-+                  }
-+                }
-+                // 2. 18px cylindrical 3D ribbed spine with 2px bright hinge crease + 5 raised hubs
-+                renderer.fillRect(fx, fy, spineW, frameH, p.bg);
++              // 6. Front cylindrical ribbed spine (18px w/ 5 raised hubs on hero, 10px stippled on side peeks)
++              renderer.fillRect(fx, fy, spineW, frameH, p.bg);
++              if (isHero) {
 +                for (int sy = fy + 2; sy < fy + frameH - 2; ++sy) {
 +                  for (int dx = 0; dx < spineW; ++dx) {
 +                    if (dx <= 2) {
@@ -7614,20 +7650,26 @@ index 0000000..3adbdff
 +                  renderer.fillRect(fx + 1, ribY, spineW - 2, 1, p.bg);
 +                  renderer.fillRect(fx + 1, ribY + 1, spineW - 2, 1, p.ink);
 +                }
-+                // 3. Thicker 10px right page-edge stack (4 vertical hairlines + 2px outer back-board edge)
-+                const int edgeX = fx + frameW - edgeW;
-+                renderer.fillRect(edgeX, fy, edgeW, frameH, p.bg);
-+                for (int hx = 2; hx <= 8; hx += 2) {
-+                  renderer.fillRect(edgeX + hx - 1, fy + 2, 1, frameH - 4, p.ink);
++              } else {
++                for (int sy = fy + 2; sy < fy + frameH - 2; ++sy) {
++                  for (int dx = 0; dx < spineW; ++dx) {
++                    if (dx <= 1 || (dx <= 5 && ((dx + sy) & 1) == 0) || dx == spineW - 2) {
++                      renderer.drawPixel(fx + dx, sy, p.ink);
++                    }
++                  }
 +                }
-+                renderer.fillRect(fx + frameW - 2, fy, 2, frameH, p.ink);
-+                // Crisp outer hardcover border & inner cover frame rule
-+                renderer.drawRect(fx, fy, frameW, frameH, 2, p.ink);
-+                renderer.drawRect(covX - 1, covY - 1, dW + 2, dH + 2, 1, p.ink);
-+                // 4. 4px grounded bottom drop shadow + subtle right edge shadow
-+                renderer.fillRect(fx + 3, fy + frameH, frameW - 1, shOff, p.ink);
-+                renderer.fillRect(fx + frameW, fy + 3, 2, frameH + shOff - 3, p.ink);
-+                // 5. V-notched hanging ribbon bookmark (14x22px) at bottom-left spine edge (0 < progress < 100)
++              }
++              // Crisp 2px outer front-board border + 1px cover crease
++              renderer.drawRect(fx, fy, frameW, frameH, 2, p.ink);
++              renderer.fillRect(covX - 1, fy + 2, 1, frameH - 4, p.ink);
++
++              // 7. Grounded drop shadow hugging bottom front board + exact mitered diagonal bevel
++              if (isHero) {
++                renderer.fillRect(fx + 3, fy + frameH, frameW - 1, 3, p.ink);
++                for (int d = 1; d <= depth; ++d) {
++                  renderer.fillRect(frontR + d, fy + frameH - d, 1, 2, p.ink);
++                }
++                // V-notched hanging ribbon bookmark (14x22px) at bottom-left spine crease
 +                if (bkItem.progress > 0 && bkItem.progress < 100) {
 +                  const int ribX = fx + spineW + 2;
 +                  const int ribY = fy + frameH - 1;
@@ -7664,23 +7706,23 @@ index 0000000..3adbdff
 +        }
 +      };
 +
-+      // Left & Right peeking neighbor covers (real cover bitmap clipped to edge, omitted for 1 book)
++      // Left & Right peeking neighbor covers brought close for rich ~110px preview each!
 +      if (totalBooks > 1) {
 +        const auto savedClip = renderer.getClipRect();
-+        // Left peek: x=0..44, y=82..378
++        // Left peek: x=0..112 (right edge sits ~14px beside hero spine, showing >half the cover!)
 +        const auto& prevBk = shelfVisible[static_cast<size_t>((shelfSel + totalBooks - 1) % totalBooks)];
-+        renderer.setClipRect(0, 82, 44, 296);
-+        drawBookIn3dFrame(prevBk, -190, 88, 228, 284, false);
++        renderer.setClipRect(0, 74, 112, 304);
++        drawBookIn3dFrame(prevBk, -104, 86, 212, 278, false);
 +        renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
-+        // Right peek: x=436..480, y=82..378
++        // Right peek: x=368..480 (left edge sits ~14px beside hero 3D page edge, showing >half the cover!)
 +        const auto& nextBk = shelfVisible[static_cast<size_t>((shelfSel + 1) % totalBooks)];
-+        renderer.setClipRect(436, 82, 44, 296);
-+        drawBookIn3dFrame(nextBk, 442, 88, 228, 284, false);
++        renderer.setClipRect(368, 74, 112, 304);
++        drawBookIn3dFrame(nextBk, 372, 86, 212, 278, false);
 +        renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
 +      }
 +
-+      // Center hero 3D hardcover: w=230, h=330 at x=125, y=58
-+      drawBookIn3dFrame(cur, 125, 58, 230, 330, true);
++      // Center hero 3D hardcover drawn LAST, proud in front: w=228, h=332 at x=126, y=56
++      drawBookIn3dFrame(cur, 126, 56, 228, 332, true);
 +
 +      // Telemetry Band matching photo: "25% | 4h 13m", subtitle "1/5 Omnibus" (or Author), progress bar + floating %
 +      std::string teleLine;
@@ -7893,32 +7935,52 @@ index 0000000..3adbdff
 +        curSpX += spW + kSpineGap;
 +      }
 +
-+      // Helper: deeper 10px 3D perspective top page-block bevel + curved spine crown
-+      auto drawTopCap = [&](int spX, int spY, int spW) {
-+        constexpr int kCapH = 10;
-+        for (int row = 0; row < kCapH; ++row) {
-+          const int xL = spX + ((kCapH - 1 - row) * 5) / (kCapH - 1);
-+          const int xR = spX + spW + ((kCapH - 1 - row) * 4) / (kCapH - 1);
-+          renderer.fillRect(xL, spY - kCapH + row, xR - xL + 1, 1, p.bg);
-+          if (row == 0) {
-+            renderer.fillRect(xL, spY - kCapH + row, xR - xL + 1, 1, p.ink);
-+          } else {
-+            renderer.drawPixel(xL, spY - kCapH + row, p.ink);
-+            renderer.drawPixel(xR, spY - kCapH + row, p.ink);
-+          }
-+          // 3 crisp horizontal page-edge lines inside recessed page block
-+          if ((row == 2 || row == 4 || row == 6) && xR - xL > 8) {
-+            renderer.fillRect(xL + 3, spY - kCapH + row, xR - xL - 5, 1, p.ink);
-+          }
-+          // Curved spine crown lip along front edge
-+          if (row == 8 && xR - xL > 4) {
-+            renderer.fillRect(spX + 2, spY - kCapH + row, spW - 4, 1, p.ink);
++      // Helper: exact 45-degree oblique mitered top page block + optional exposed right side face
++      // Depth vector = (+kDepth, -kDepth). Every page line turns the exact corner pixel cleanly!
++      auto drawTopCap = [&](int spX, int spY, int spW, int spH, bool showRightFace, bool isActiveBook) {
++        constexpr int kDepth = 9;
++        const int frontR = spX + spW - 1;
++        // 1. Right side face parallelogram on exposed active / rightmost / taller-neighbor spine
++        if (showRightFace) {
++          for (int d = 1; d <= kDepth; ++d) {
++            const int colTop = spY - d;
++            const int colBot = spY + spH - 1 - d;
++            const bool isBack = (d >= kDepth - 1);
++            renderer.fillRect(frontR + d, colTop, 1, colBot - colTop + 1, (isBack || isActiveBook) ? p.ink : p.bg);
++            renderer.drawPixel(frontR + d, colTop, p.ink);
++            renderer.drawPixel(frontR + d, colBot, p.ink);
 +          }
 +        }
++        // 2. Top page-block parallelogram (exact same width spW, ZERO skew!)
++        for (int d = 1; d <= kDepth; ++d) {
++          const int xL = spX + d;
++          const int xR = frontR + d;
++          const bool isBack = (d >= kDepth - 1);
++          renderer.fillRect(xL, spY - d, xR - xL + 1, 1, isBack ? p.ink : p.bg);
++          renderer.drawPixel(xL, spY - d, p.ink);
++          renderer.drawPixel(xR, spY - d, p.ink);
++        }
++        // 3. Continuous L-shaped page-edge hairlines spaced 3px apart (2px crisp paper between!)
++        for (int pg = 3; pg < kDepth - 1; pg += 3) {
++          const int py = spY - pg;
++          const int pxCorner = frontR + pg;
++          const int xStart = spX + pg + 2;
++          if (pxCorner >= xStart) {
++            renderer.fillRect(xStart, py, pxCorner - xStart + 1, 1, p.ink);
++          }
++          if (showRightFace && !isActiveBook) {
++            const int yEnd = spY + spH - 2 - pg;
++            if (yEnd >= py) {
++              renderer.fillRect(pxCorner, py, 1, yEnd - py + 1, p.ink);
++            }
++          }
++        }
++        // 4. Front-spine crown lip (crisp 1px shadow line separating cloth front from pages)
++        renderer.fillRect(spX + 1, spY - 1, std::max(1, spW - 2), 1, p.ink);
 +      };
 +
 +      // Helper: draw one complete 3D spine (Pass A = unselected, Pass B = pulled-out active)
-+      auto drawSpine = [&](const SpineLayout& lay) {
++      auto drawSpine = [&](const SpineLayout& lay, int listIdx) {
 +        const auto& sp = shelfVisible[static_cast<size_t>(lay.bkIdx)];
 +        const int spX = lay.x;
 +        const int spY = lay.topY;
@@ -7927,23 +7989,23 @@ index 0000000..3adbdff
 +        const int spBot = lay.bottomY;
 +        const bool isActive = lay.active;
 +        const uint32_t style = sp.bookHash % 4u;
++        const bool isRightmost = (listIdx == winCount - 1);
++        const bool showFullRight = isActive || isRightmost;
 +
-+        // Cast shadow down right side (4px stippled/solid on pulled-out active, 3px solid on resting)
++        // Cast shadow down right side (4px stippled/solid on pulled-out active, 2px inter-book shadow)
 +        if (isActive) {
 +          for (int sy = spY + 2; sy <= spBot + 4; ++sy) {
-+            renderer.fillRect(spX + spW, sy, 2, 1, p.ink);
++            renderer.fillRect(spX + spW + 9, sy - 9, 2, 1, p.ink);
 +            if ((sy & 1) == 0) {
-+              renderer.drawPixel(spX + spW + 2, sy, p.ink);
-+            } else {
-+              renderer.drawPixel(spX + spW + 3, sy, p.ink);
++              renderer.drawPixel(spX + spW + 11, sy - 9, p.ink);
 +            }
 +          }
-+        } else {
-+          renderer.fillRect(spX + spW, spY, 3, spH, p.ink);
++        } else if (!isRightmost) {
++          renderer.fillRect(spX + spW, spY, 2, spH, p.ink);
 +        }
 +
-+        // Deeper 10px 3D perspective top cap page-block bevel
-+        drawTopCap(spX, spY, spW);
++        // Exact 45-degree oblique mitered 3D top cap (+ exposed right side face on active & rightmost!)
++        drawTopCap(spX, spY, spW, spH, showFullRight, isActive);
 +
 +        // Spine body & binding style (+ cylindrical 2-3px vertical edge-stipple shading on unselected)
 +        bool textInk = isActive ? p.bg : p.ink;
@@ -8096,13 +8158,13 @@ index 0000000..3adbdff
 +        }
 +      }
 +
-+      // 3. Pass A: all unselected resting spines
-+      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
-+        if (!layouts[sIdx].active) drawSpine(layouts[sIdx]);
++      // 3. Pass A: all unselected resting spines (drawn right-to-left so receding 3D tops layer cleanly!)
++      for (int sIdx = winCount - 1; sIdx >= 0; --sIdx) {
++        if (!layouts[sIdx].active) drawSpine(layouts[sIdx], sIdx);
 +      }
-+      // 4. Pass B: pulled-out active spine drawn LAST so it casts its 4px shadow onto neighbor
++      // 4. Pass B: pulled-out active spine drawn LAST so it overlaps cleanly with its 3D right board & shadow
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
-+        if (layouts[sIdx].active) drawSpine(layouts[sIdx]);
++        if (layouts[sIdx].active) drawSpine(layouts[sIdx], sIdx);
 +      }
 +
 +      set("Back", "Open", "Filter", "List");
