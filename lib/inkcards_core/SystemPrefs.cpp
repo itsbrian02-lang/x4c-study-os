@@ -8,7 +8,7 @@ namespace inkcards {
 
 void SystemPrefs::sanitize() {
   themeId = (themeId == 0u) ? 0u : 1u;
-  if (refreshCadenceIdx > 3u) refreshCadenceIdx = 3u;
+  if (refreshCadenceIdx > 3u) refreshCadenceIdx = 0u;
   deckShuffle = (deckShuffle != 0u) ? 1u : 0u;
   sleepPolarityMode = (sleepPolarityMode == kSleepModePin) ? kSleepModePin : kSleepModeCycle;
   if (pinnedSleepSlot >= kSleepArtSlotCount && pinnedSleepSlot != kSleepSlotUnpinned) {
