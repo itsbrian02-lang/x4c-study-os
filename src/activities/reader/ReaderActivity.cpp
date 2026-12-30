@@ -511,6 +511,7 @@ void ReaderActivity::onExit() {
                                                 static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
     if (rsMins >= 2u && rsOk) {
       drawSessionSnapshot(renderer, rsSnap, rsMins);
+      delay(2000u);
     }
     if (rsPages > 0u) {
       LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
@@ -552,6 +553,7 @@ void ReaderActivity::prepareForSleep() {
                           static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
   if (rsMins >= 2u && rsOk) {
     drawSessionSnapshot(renderer, rsSnap, rsMins);
+    delay(1700u);
   }
   // Re-arm reading session clock so time spent reading after wake is tracked.
   s_readStartMs = millis();
