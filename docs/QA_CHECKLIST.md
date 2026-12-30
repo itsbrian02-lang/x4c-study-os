@@ -1,9 +1,10 @@
-# X4C Study OS v12.8 — Hardware QA & Soak Checklist
+# X4C Study OS v12.9 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.8 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.9 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **v12.9 Photo-Accurate `SHELF`:** Confirm real EPUB cover BMPs render inside 3D hardcover frames for both the hero book (`230×330`) and clipped peeking side covers (`x=0..44`, `x=436..480`), V-notched hanging bookmark ribbon, `25% | 4h 13m` + `1/5 Omnibus` telemetry, floating `%` under the progress bar, vertical bottom-to-top spine titles (`drawTextRotated90CW`), `<`/`>` flanking arrows, woodgrain 3D shelf plank with brackets, and active inverted spine + pointer triangle.
 - [ ] **v12.8 `06 SYSTEM` & Unified `X4cChrome` Polarity Fix:** Confirm `06 SYSTEM`, `FILE // TRANSFER`, `FILE // BROWSE`, `SYS // <Section>`, and all borderless footers render crisp black-on-white (and white-on-black in Night Ink) with zero white-on-white blank screens.
 - [ ] **v12.8 `STATS // YEAR` Ghost-Bucket Sanitization:** Confirm phantom October (`O`) bars disappear automatically on boot/load when `sum(yearlyMinutes) > totalMinutes`, leaving exact December (`D`) minutes from the 30-day history.
 - [ ] **v12.8 True Bookworm `SHELF`:** Confirm full-bleed 1-bit covers (`14×14` checkerboard, `10px` 45° diagonal, `16px` diamond lattice, `8/6` vertical bars), V-notched hanging bookmark ribbon, light receding side peeks, `6px` bracketed shelf plank with `14×14` brackets, textured spines, and apostrophe-safe monograms (`HG`, `AS`, `AC`, `CM`, `FS`).

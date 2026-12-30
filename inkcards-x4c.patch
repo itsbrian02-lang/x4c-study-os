@@ -5197,7 +5197,7 @@ index 0000000..715ccdc
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..700332d 100644
+index 9e59ed5..566862b 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5325,7 +5325,7 @@ index 9e59ed5..700332d 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.8 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.9 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5605,13 +5605,15 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..0e4e9ef
+index 0000000..0dcc430
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2111 @@
+@@ -0,0 +1,2292 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
++#include <Bitmap.h>
++#include <BookLedger.h>
 +#include <Epub.h>
 +#include <HalPowerManager.h>
 +#include <HalStorage.h>
@@ -6105,16 +6107,38 @@ index 0000000..0e4e9ef
 +    }
 +    return h == 0u ? 1u : h;
 +  };
++  // Load BKLD v2 ledger once so every shelf item gets real minutes & omnibus sub-book counts.
++  inkcards::BookLedger ledger;
++  {
++    const char* const kLdPaths[2] = {"/inkcards/state/books_stats.rev", "/inkcards/state/books_stats.rev.bak"};
++    for (const char* lp : kLdPaths) {
++      std::vector<uint8_t> raw;
++      if (!readFileAll(lp, raw, 16384u) || raw.size() < 16u) continue;
++      inkcards::MemoryReader mr(raw);
++      if (ledger.load(mr)) break;
++    }
++  }
 +  for (const auto& bk : RECENT_BOOKS.getBooks()) {
 +    if (RecentBooksStore::isMissing(bk)) continue;
 +    ShelfItem it;
 +    it.path = bk.path;
 +    it.title = bk.title.empty() ? bk.path : bk.title;
 +    it.author = bk.author;
++    it.coverBmpPath = bk.coverBmpPath;
 +    const int p = loadBookProgress(bk.path);
 +    it.progress = p > 0 ? std::min(100, p) : 0;
-+    it.minutes = (!lastTitle.empty() && titlesMatch(bk.title, lastTitle)) ? lastMins : 0u;
 +    it.bookHash = fnvHash(bk.path);
++    const uint32_t bh = inkcards::BookLedger::computeBookHash(bk.path, bk.title);
++    const auto* rec = (bh != 0u) ? ledger.find(bh) : nullptr;
++    if (rec != nullptr) {
++      it.minutes = rec->totalMinutes();
++      if (rec->omnibusSubCount >= 2u) {
++        it.omniDone = rec->completedSubBookCount();
++        it.omniTotal = rec->omnibusSubCount;
++      }
++    } else if (!lastTitle.empty() && titlesMatch(bk.title, lastTitle)) {
++      it.minutes = lastMins;
++    }
 +    shelfItems.push_back(std::move(it));
 +  }
 +  sortReadShelf();
@@ -7216,7 +7240,7 @@ index 0000000..0e4e9ef
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.8",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.9",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
@@ -7318,38 +7342,128 @@ index 0000000..0e4e9ef
 +        break;
 +      }
 +
-+      // Bookworm Carousel View (480x800 exact layout budget)
++      // Photo-accurate Bookworm Carousel View (480x800 exact layout)
 +      const int totalBooks = static_cast<int>(shelfVisible.size());
 +      const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
 +      const bool curDone = cur.progress >= 99;
-+      const std::string curBadge = curDone ? std::string("DONE")
-+                                           : (cur.progress == 0 ? std::string("NEW")
-+                                                                : (std::to_string(cur.progress) + "%"));
 +
-+      // Light receding side peeks (NEVER solid black; omitted when totalBooks <= 1)
-+      if (totalBooks > 1) {
-+        auto drawLightPeek = [&](int px0, int innerSide) {
-+          renderer.fillRect(px0, 94, 34, 274, p.bg);
-+          for (int py = 96; py < 366; py += 2) {
-+            for (int px = px0 + 2; px < px0 + 32; px += 2) {
-+              if (((px + py) & 3) == 0) renderer.drawPixel(px, py, p.ink);
++      auto findShelfCover = [](const std::string& basePath, int targetH) -> std::string {
++        if (basePath.empty()) return "";
++        const std::string pHi =
++            UITheme::getCoverThumbPath(basePath, UITheme::getInstance().getMetrics().homeCoverHeight);
++        if (!pHi.empty() && Storage.exists(pHi.c_str())) return pHi;
++        const std::string p1 = UITheme::getCoverThumbPath(basePath, targetH);
++        if (!p1.empty() && Storage.exists(p1.c_str())) return p1;
++        const std::string p2 = UITheme::getCoverThumbPath(basePath, 226);
++        if (!p2.empty() && Storage.exists(p2.c_str())) return p2;
++        return "";
++      };
++
++      auto drawBookIn3dFrame = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
++        const std::string bmpPath = findShelfCover(bkItem.coverBmpPath, bh);
++        if (bmpPath.empty()) {
++          const std::string bdg = bkItem.progress >= 99
++                                      ? std::string("DONE")
++                                      : (bkItem.progress == 0 ? std::string("NEW")
++                                                              : (std::to_string(bkItem.progress) + "%"));
++          x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
++                                 bkItem.author.empty() ? nullptr : bkItem.author.c_str(),
++                                 bdg.c_str(), bkItem.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero,
++                                 bkItem.progress);
++          return;
++        }
++        // Real EPUB cover BMP framed inside 3D hardcover (left spine + right page stack + shadow + ribbon)
++        const int shOff = isHero ? 6 : 4;
++        for (int sy = by + shOff; sy < by + bh + shOff; sy += 2) {
++          for (int sx = bx + bw; sx < bx + bw + shOff; sx += 2) renderer.drawPixel(sx, sy, p.ink);
++        }
++        for (int sy = by + bh; sy < by + bh + shOff; ++sy) {
++          for (int sx = bx + shOff; sx < bx + bw + shOff; sx += 2) renderer.drawPixel(sx + (sy & 1), sy, p.ink);
++        }
++        const int spineW = isHero ? 14 : 10;
++        const int edgeW = isHero ? 6 : 4;
++        renderer.fillRect(bx, by, bw, bh, p.bg);
++        // Dark banded left spine + highlight groove + crease
++        renderer.fillRect(bx + 2, by + 2, spineW - 2, bh - 4, p.ink);
++        renderer.fillRect(bx + 3, by + 22, std::max(2, spineW - 4), 2, p.bg);
++        renderer.fillRect(bx + 3, by + bh - 24, std::max(2, spineW - 4), 2, p.bg);
++        renderer.fillRect(bx + spineW, by + 2, 1, bh - 4, p.bg);
++        renderer.fillRect(bx + spineW + 1, by + 2, 1, bh - 4, p.ink);
++        // Right page-edge stack with vertical paper hairlines
++        const int edgeX = bx + bw - edgeW;
++        renderer.fillRect(edgeX, by + 2, edgeW, bh - 4, p.bg);
++        renderer.fillRect(edgeX, by + 2, 1, bh - 4, p.ink);
++        if (edgeW >= 4) renderer.fillRect(edgeX + 2, by + 3, 1, bh - 6, p.ink);
++        if (edgeW >= 6) renderer.fillRect(edgeX + 4, by + 4, 1, bh - 8, p.ink);
++        // Clipped cover bitmap interior
++        const int covX = bx + spineW + 2;
++        const int covY = by + 2;
++        const int covW = std::max(12, edgeX - covX);
++        const int covH = std::max(16, bh - 4);
++        HalFile cf;
++        if (Storage.openFileForRead("GAM", bmpPath, cf) && cf) {
++          Bitmap bmp(cf);
++          if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
++            const float fbw = static_cast<float>(bmp.getWidth());
++            const float fbh = static_cast<float>(bmp.getHeight());
++            float fit = std::min(static_cast<float>(covW) / fbw, static_cast<float>(covH) / fbh);
++            if (fit > 1.0f) fit = 1.0f;
++            const int dW = std::max(1, static_cast<int>(fbw * fit));
++            const int dH = std::max(1, static_cast<int>(fbh * fit));
++            const int dX = covX + (covW - dW) / 2;
++            const int dY = covY + (covH - dH) / 2;
++            const auto prevClip = renderer.getClipRect();
++            const int cL = std::max(dX, prevClip[0]);
++            const int cT = std::max(dY, prevClip[1]);
++            const int cW = std::max(0, std::min(dX + dW, prevClip[0] + prevClip[2]) - cL);
++            const int cH = std::max(0, std::min(dY + dH, prevClip[1] + prevClip[3]) - cT);
++            renderer.setClipRect(cL, cT, cW, cH);
++            renderer.fillRect(dX, dY, dW, dH, false);
++            (void)renderer.drawBitmap(bmp, dX, dY, dW, dH);
++            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
++          }
++        }
++        safeClose(cf);
++        renderer.drawRect(bx, by, bw, bh, 2, p.ink);
++        // Hanging V-notched bookmark ribbon on hero when 0 < progress < 100
++        if (isHero && bkItem.progress > 0 && bkItem.progress < 100) {
++          const int ribX = edgeX - 24;
++          const int ribY = by - 1;
++          const int ribW = 18;
++          const int ribH = 38;
++          for (int ry = 0; ry < ribH; ++ry) {
++            const int notch = (ry >= ribH - 9) ? (ry - (ribH - 9)) : 0;
++            if (notch == 0) {
++              renderer.fillRect(ribX, ribY + ry, ribW, 1, p.ink);
++            } else {
++              const int sw = std::max(1, (ribW / 2) - notch);
++              renderer.fillRect(ribX, ribY + ry, sw, 1, p.ink);
++              renderer.fillRect(ribX + ribW - sw, ribY + ry, sw, 1, p.ink);
 +            }
 +          }
-+          // Faint inner title-plate outline
-+          renderer.fillRect(px0 + (innerSide ? 6 : 2), 132, 26, 198, p.bg);
-+          renderer.drawRect(px0 + (innerSide ? 6 : 2), 132, 26, 198, 1, p.ink);
-+          renderer.drawRect(px0, 94, 34, 274, 1, p.ink);
-+        };
-+        drawLightPeek(0, 0);
-+        drawLightPeek(446, 1);
++          renderer.drawRect(ribX + 1, ribY + 1, ribW - 2, ribH - 10, 1, p.bg);
++        }
++      };
++
++      // Left & Right peeking neighbor covers (real cover bitmap clipped to edge, omitted for 1 book)
++      if (totalBooks > 1) {
++        const auto savedClip = renderer.getClipRect();
++        // Left peek: x=0..44, y=82..378
++        const auto& prevBk = shelfVisible[static_cast<size_t>((shelfSel + totalBooks - 1) % totalBooks)];
++        renderer.setClipRect(0, 82, 44, 296);
++        drawBookIn3dFrame(prevBk, -190, 88, 228, 284, false);
++        renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
++        // Right peek: x=436..480, y=82..378
++        const auto& nextBk = shelfVisible[static_cast<size_t>((shelfSel + 1) % totalBooks)];
++        renderer.setClipRect(436, 82, 44, 296);
++        drawBookIn3dFrame(nextBk, 442, 88, 228, 284, false);
++        renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
 +      }
 +
-+      // Center hero 3D hardcover: w=230, h=330 at x=125, y=66
-+      x4c::drawHardcoverBook(renderer, 125, 66, 230, 330, cur.title.c_str(),
-+                             cur.author.empty() ? nullptr : cur.author.c_str(),
-+                             curBadge.c_str(), cur.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, false, cur.progress);
++      // Center hero 3D hardcover: w=230, h=330 at x=125, y=58
++      drawBookIn3dFrame(cur, 125, 58, 230, 330, true);
 +
-+      // Telemetry Band (y = 436..524 — NO duplicate title/author!)
++      // Telemetry Band matching photo: "25% | 4h 13m", subtitle "1/5 Omnibus" (or Author), progress bar + floating %
 +      std::string teleLine;
 +      if (curDone) {
 +        teleLine = "FINISHED";
@@ -7360,21 +7474,66 @@ index 0000000..0e4e9ef
 +        teleLine = std::to_string(cur.progress) + "%";
 +        if (cur.minutes > 0u) teleLine += "  |  " + inkcards::ReadingStats::formatDuration(cur.minutes);
 +      }
-+      renderer.drawCenteredText(UI_10_FONT_ID, 448, teleLine.c_str(), p.ink, EpdFontFamily::BOLD);
-+
-+      // Crisp 320x10 progress bar at x=80
-+      const int pbY = 492;
-+      renderer.drawRect(80, pbY, 320, 10, 1, p.ink);
-+      if (cur.progress > 0) {
-+        const int fw = std::max(4, (316 * std::min(100, cur.progress)) / 100);
-+        renderer.fillRect(82, pbY + 2, fw, 6, p.ink);
++      renderer.drawCenteredText(UI_12_FONT_ID, 428, teleLine.c_str(), p.ink, EpdFontFamily::BOLD);
++      std::string subMeta;
++      if (cur.omniTotal >= 2u) {
++        subMeta = std::to_string(cur.omniDone) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
++      } else if (!cur.author.empty()) {
++        subMeta = cur.author;
++      }
++      if (!subMeta.empty()) {
++        renderer.drawCenteredText(SMALL_FONT_ID, 464, subMeta.c_str(), p.ink, EpdFontFamily::REGULAR);
 +      }
 +
-+      // Bracketed Shelf Plank & Textured Spines (y = 536..740, plank y = 716..722)
-+      constexpr int kPlankY = 716;
-+      constexpr int kPlankH = 6;
-+      constexpr int kSpineGap = 5;
-+      constexpr int kMaxSpines = 8;
++      // Crisp 296x8 progress bar at x=92, y=492 + floating "25%" under fill end
++      constexpr int kPbX = 92;
++      constexpr int kPbY = 492;
++      constexpr int kPbW = 296;
++      constexpr int kPbH = 8;
++      renderer.drawRect(kPbX, kPbY, kPbW, kPbH, 1, p.ink);
++      int fillEndX = kPbX;
++      if (cur.progress > 0) {
++        const int fw = std::max(4, ((kPbW - 2) * std::min(100, cur.progress)) / 100);
++        renderer.fillRect(kPbX + 1, kPbY + 1, fw, kPbH - 2, p.ink);
++        fillEndX = kPbX + 1 + fw;
++      }
++      const std::string floatPct = std::to_string(cur.progress) + "%";
++      const int fpw = renderer.getTextWidth(SMALL_FONT_ID, floatPct.c_str(), EpdFontFamily::BOLD);
++      const int fpx = std::max(kPbX, std::min(kPbX + kPbW - fpw, fillEndX - fpw / 2));
++      renderer.drawText(SMALL_FONT_ID, fpx, kPbY + kPbH + 4, floatPct.c_str(), p.ink, EpdFontFamily::BOLD);
++
++      // Helper: uppercase article-stripped title for vertical spine label
++      auto formatSpineTitle = [](const std::string& raw) -> std::string {
++        std::string s = raw;
++        auto startsCi = [&](const char* pref) -> bool {
++          size_t k = 0u;
++          while (pref[k] != '\0') {
++            if (k >= s.size()) return false;
++            const char c = (s[k] >= 'A' && s[k] <= 'Z') ? static_cast<char>(s[k] - 'A' + 'a') : s[k];
++            if (c != pref[k]) return false;
++            ++k;
++          }
++          return true;
++        };
++        if (startsCi("the ")) s = s.substr(4u);
++        else if (startsCi("an ")) s = s.substr(3u);
++        else if (startsCi("a ")) s = s.substr(2u);
++        for (char& ch : s) {
++          if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
++        }
++        if (s.size() > 18u) {
++          s.resize(17u);
++          s.push_back('.');
++        }
++        return s;
++      };
++
++      // 3D Woodcut Shelf Plank & Upright Spines (y = 540..744)
++      constexpr int kPlankTopY = 708;
++      constexpr int kPlankLipH = 5;
++      constexpr int kPlankFaceH = 11;
++      constexpr int kSpineGap = 6;
++      constexpr int kMaxSpines = 7;
 +      const int winCount = std::min(totalBooks, kMaxSpines);
 +      int winStart = shelfSel - (winCount / 2);
 +      if (winStart < 0) winStart = 0;
@@ -7382,84 +7541,106 @@ index 0000000..0e4e9ef
 +      int totalShelfW = 0;
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        const auto& sp = shelfVisible[static_cast<size_t>(winStart + sIdx)];
-+        totalShelfW += 36 + static_cast<int>(sp.bookHash % 13u);
++        totalShelfW += 44 + static_cast<int>(sp.bookHash % 9u);
 +        if (sIdx + 1 < winCount) totalShelfW += kSpineGap;
 +      }
 +      int curSpX = (screenW - totalShelfW) / 2;
 +
++      // Flanking < / > carousel navigation arrows (when >1 book)
++      if (totalBooks > 1) {
++        for (int ar = 0; ar < 6; ++ar) {
++          // Left arrow pointing left at x=16
++          renderer.fillRect(16 - ar, 694 - ar, 1, ar * 2 + 1, p.ink);
++          // Right arrow pointing right at x=464
++          renderer.fillRect(464 + ar, 694 - ar, 1, ar * 2 + 1, p.ink);
++        }
++      }
++
++      const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        const int bkIdx = winStart + sIdx;
 +        const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
 +        const bool isActive = (bkIdx == shelfSel);
-+        const int spW = 36 + static_cast<int>(sp.bookHash % 13u);
-+        const int spH = 112 + static_cast<int>((sp.bookHash >> 4) % 36u);
++        const int spW = 44 + static_cast<int>(sp.bookHash % 9u);
++        const int spH = 112 + static_cast<int>((sp.bookHash >> 4) % 44u);
 +        const int spX = curSpX;
-+        const int spY = kPlankY - spH;
++        const int spY = kPlankTopY - spH;
 +        const bool spInk = isActive ? p.bg : p.ink;
 +        const bool spFill = isActive ? p.ink : p.bg;
 +        renderer.fillRect(spX, spY, spW, spH, spFill);
-+        if (!isActive && (sp.bookHash % 3u) == 1u) {
-+          // Light stipple spine with clean white monogram box
-+          for (int sy = spY + 4; sy < kPlankY - 16; sy += 2) {
++        // Subtle woodcut/stipple texture on unselected spines
++        if (!isActive) {
++          for (int sy = spY + 4; sy < kPlankTopY - 4; sy += 2) {
 +            for (int sx = spX + 3; sx < spX + spW - 3; sx += 2) {
-+              if (((sx + sy) & 2) == 0) renderer.drawPixel(sx, sy, p.ink);
++              if (((sx * 3 + sy) & 7) == 0) renderer.drawPixel(sx, sy, p.ink);
 +            }
 +          }
-+          renderer.fillRect(spX + 4, spY + spH / 2 - 18, spW - 8, 22, p.bg);
 +        }
-+        renderer.drawRect(spX, spY, spW, spH, isActive ? 2 : 1, p.ink);
-+        // Classic spine bands (double for hash%3==0, single for hash%3==2)
-+        if (isActive || (sp.bookHash % 3u) != 2u) {
-+          renderer.fillRect(spX + 3, spY + 14, spW - 6, 2, spInk);
-+          renderer.fillRect(spX + 3, kPlankY - 22, spW - 6, 2, spInk);
-+        } else {
-+          renderer.fillRect(spX + 3, spY + 16, spW - 6, 2, spInk);
++        renderer.drawRect(spX, spY, spW, spH, 2, p.ink);
++        // Double classic spine bands top & bottom
++        renderer.fillRect(spX + 3, spY + 10, spW - 6, 1, spInk);
++        renderer.fillRect(spX + 3, spY + 13, spW - 6, 1, spInk);
++        renderer.fillRect(spX + 3, kPlankTopY - 12, spW - 6, 1, spInk);
++        renderer.fillRect(spX + 3, kPlankTopY - 9, spW - 6, 1, spInk);
++
++        // Vertical bottom-to-top title using native GfxRenderer::drawTextRotated90CW!
++        const std::string spTitle = formatSpineTitle(sp.title);
++        const int titleBottomY = kPlankTopY - 52;
++        const int titleAvailH = std::max(20, titleBottomY - (spY + 18));
++        std::string shownTitle = spTitle;
++        while (shownTitle.size() > 3u &&
++               renderer.getTextWidth(SMALL_FONT_ID, shownTitle.c_str(), EpdFontFamily::REGULAR) > titleAvailH) {
++          shownTitle.pop_back();
 +        }
-+        // Smart article-stripped monogram
++        const int tx = spX + (spW - smallLh) / 2 + smallLh - 2;
++        const int tw = renderer.getTextWidth(SMALL_FONT_ID, shownTitle.c_str(), EpdFontFamily::REGULAR);
++        const int ty = titleBottomY - std::max(0, (titleAvailH - tw) / 2);
++        const auto sClip = renderer.getClipRect();
++        renderer.setClipRect(spX + 3, spY + 15, spW - 6, std::max(0, titleBottomY - (spY + 15) + 4));
++        renderer.drawTextRotated90CW(SMALL_FONT_ID, tx, ty, shownTitle.c_str(), spInk, EpdFontFamily::REGULAR);
++        renderer.setClipRect(sClip[0], sClip[1], sClip[2], sClip[3]);
++
++        // Smart article-stripped monogram right above index
 +        char mono[3] = {'B', 'K', '\0'};
 +        x4c::formatArticleStrippedMonogram(sp.title, mono);
 +        const int mw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, spY + spH / 2 - 12, mono, spInk,
-+                          EpdFontFamily::BOLD);
-+        // 2-digit index above mini progress bar
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, kPlankTopY - 48, mono, spInk, EpdFontFamily::BOLD);
++
++        // 2-digit index near bottom of spine
 +        char idxStr[4];
 +        const int shownNum = (bkIdx + 1) % 100;
 +        idxStr[0] = static_cast<char>('0' + (shownNum / 10));
 +        idxStr[1] = static_cast<char>('0' + (shownNum % 10));
 +        idxStr[2] = '\0';
 +        const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxStr, EpdFontFamily::REGULAR);
-+        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, kPlankY - 42, idxStr, spInk,
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, kPlankTopY - 30, idxStr, spInk,
 +                          EpdFontFamily::REGULAR);
-+        // 4px mini progress bar inside bottom of spine
-+        const int mbW = std::max(8, spW - 10);
-+        const int mbX = spX + 5;
-+        const int mbY = kPlankY - 12;
-+        renderer.drawRect(mbX, mbY, mbW, 4, 1, spInk);
-+        if (sp.progress > 0) {
-+          const int mFill = std::max(1, ((mbW - 2) * std::min(100, sp.progress)) / 100);
-+          renderer.fillRect(mbX + 1, mbY + 1, mFill, 2, spInk);
-+        }
-+        // Upward pointer triangle under shelf plank at y=724
++
++        // Small upward pointer triangle centered on the plank front edge under active spine
 +        if (isActive) {
 +          const int triCx = spX + spW / 2;
-+          for (int row = 0; row < 8; ++row) {
-+            renderer.fillRect(triCx - row, kPlankY + kPlankH + 2 + row, row * 2 + 1, 1, p.ink);
++          for (int row = 0; row < 7; ++row) {
++            renderer.fillRect(triCx - row, kPlankTopY + kPlankLipH + 4 + row, row * 2 + 1, 1, p.ink);
 +          }
 +        }
 +        curSpX += spW + kSpineGap;
 +      }
-+      // 6px bracketed horizontal shelf plank (x=24..456, y=716..722) + light stipple fill
-+      renderer.fillRect(24, kPlankY, 432, kPlankH, p.bg);
-+      for (int sx = 26; sx < 454; sx += 4) {
-+        renderer.drawPixel(sx, kPlankY + 2, p.ink);
-+        renderer.drawPixel(sx + 2, kPlankY + 4, p.ink);
++
++      // 3D Woodcut Bookshelf Plank (x=24..456, top lip y=708..713, front woodgrain face y=713..724)
++      renderer.fillRect(24, kPlankTopY, 432, kPlankLipH + kPlankFaceH, p.bg);
++      renderer.drawRect(24, kPlankTopY, 432, kPlankLipH, 1, p.ink);
++      // Horizontal woodgrain lines across front plank face
++      for (int gy = kPlankTopY + kPlankLipH + 2; gy < kPlankTopY + kPlankLipH + kPlankFaceH - 1; gy += 3) {
++        renderer.fillRect(28, gy, 180, 1, p.ink);
++        renderer.fillRect(230, gy + 1, 210, 1, p.ink);
 +      }
-+      renderer.drawRect(24, kPlankY, 432, kPlankH, 1, p.ink);
-+      // Two 14x14 right-triangle shelf brackets at x=52 and x=428
-+      for (int by = 0; by < 14; ++by) {
-+        const int bw = 14 - by;
-+        renderer.fillRect(52, kPlankY + kPlankH + by, bw, 1, p.ink);
-+        renderer.fillRect(428 - bw, kPlankY + kPlankH + by, bw, 1, p.ink);
++      renderer.drawRect(24, kPlankTopY + kPlankLipH, 432, kPlankFaceH, 2, p.ink);
++      // Two sculpted wood brackets under plank at x=52 and x=414
++      const int brY = kPlankTopY + kPlankLipH + kPlankFaceH;
++      for (int by = 0; by < 16; ++by) {
++        const int bw = std::max(4, 16 - by);
++        renderer.fillRect(52, brY + by, bw, 1, p.ink);
++        renderer.fillRect(428 - bw, brY + by, bw, 1, p.ink);
 +      }
 +
 +      set("Back", "Open", "Filter", "List");
@@ -7722,10 +7903,10 @@ index 0000000..0e4e9ef
 +}
 diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
 new file mode 100644
-index 0000000..a45193f
+index 0000000..d59fec5
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,183 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -7837,9 +8018,12 @@ index 0000000..a45193f
 +    std::string path;
 +    std::string title;
 +    std::string author;
++    std::string coverBmpPath;
 +    int progress = 0;
 +    uint32_t minutes = 0u;
 +    uint32_t bookHash = 0u;
++    uint8_t omniDone = 0u;
++    uint8_t omniTotal = 0u;
 +  };
 +  std::vector<ShelfItem> shelfItems;
 +  int shelfSel = 0;
