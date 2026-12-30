@@ -236,6 +236,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
       todayPages = 0u;
       todayMinutes = 0u;
     } else if (jumpedFromUnsetRtc) {
+      const bool metGoalOnUnsetDay = goalMetToday();
       // Clear all unset-RTC buckets while preserving active streakDays!
       for (size_t i = 0u; i < 7u; ++i) {
         pagesPerDay[i] = 0u;
@@ -251,7 +252,8 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
       }
       todayPages = 0u;
       todayMinutes = 0u;
-      skipNextSameDayStreakBump_ = true;
+      // Suppress streak bump for the rest of this RTC day only if today's goal was already credited.
+      skipNextSameDayStreakBump_ = metGoalOnUnsetDay;
     }
     monthlyMinutes = rollingMonthlyMinutes();
     return;
@@ -383,12 +385,12 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
   const uint32_t deltaMins = newMins > prevMins ? (newMins - prevMins) : 0u;
   totalMinutes = satAddU32(totalMinutes, deltaMins);
 
-  if (pagesRead == 0u && deltaMins == 0u) return;
-
   const bool backwardClock = (todayDay != 0u && lastReadDay != 0u && todayDay < lastReadDay);
   if (todayDay != 0u) {
     rolloverToDay(todayDay);
   }
+
+  if (pagesRead == 0u && deltaMins == 0u) return;
 
   // On backward clock jumps, keep lifetime totals accurate without corrupting recent ring/week/year buckets.
   if (backwardClock) {
@@ -410,7 +412,6 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
       if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
       if (streakDays > bestStreakDays) bestStreakDays = streakDays;
     }
-    skipNextSameDayStreakBump_ = false;
   }
   if (pagesRead > 0u) {
     totalPages = satAddU32(totalPages, pagesRead);
@@ -473,7 +474,9 @@ bool ReadingStats::load(ByteReader& r) {
       isV1 ? kReadingStatsV1PayloadSize : (isV2 ? kReadingStatsV2PayloadSize : kReadingStatsPayloadSize);
   if (crc32Bytes(buf, payloadLen) != readU32Le(&buf[payloadLen])) return false;
 
-  lastBookPercent = buf[5] > 100u ? 100u : buf[5];
+  const uint8_t rawPct = isV3 ? static_cast<uint8_t>(buf[5] & kReadingStatsPctMask) : buf[5];
+  lastBookPercent = rawPct > 100u ? 100u : rawPct;
+  skipNextSameDayStreakBump_ = isV3 && ((buf[5] & kReadingStatsFlagSkipStreakBump) != 0u);
   booksStarted = readU16Le(&buf[6]);
   booksFinished = readU16Le(&buf[8]);
   totalPages = readU32Le(&buf[12]);
@@ -574,7 +577,8 @@ bool ReadingStats::save(ByteWriter& w) const {
   uint8_t buf[kReadingStatsTotalSize] = {};
   for (size_t i = 0u; i < 4u; ++i) buf[i] = kReadingStatsMagic[i];
   buf[4] = kReadingStatsVersion;
-  buf[5] = lastBookPercent > 100u ? 100u : lastBookPercent;
+  const uint8_t pct = lastBookPercent > 100u ? 100u : lastBookPercent;
+  buf[5] = static_cast<uint8_t>(pct | (skipNextSameDayStreakBump_ ? kReadingStatsFlagSkipStreakBump : 0u));
   writeU16Le(&buf[6], booksStarted);
   writeU16Le(&buf[8], booksFinished);
   writeU32Le(&buf[12], totalPages);

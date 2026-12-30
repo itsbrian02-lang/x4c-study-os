@@ -897,15 +897,26 @@ void InkCardsActivity::resetDeckProgress() {
     store = std::move(previous);
     return fail("Reset failed. Progress retained.");
   }
+  const std::string path = statePath(deckKey);
+  FileReader verify;
+  const bool verifiedReset =
+      Storage.openFileForRead("INK", path, verify.file) && verify.file &&
+      verify.size() == inkcards::ReviewStore::expectedSerializedSize(store.recordCount()) &&
+      inkcards::ReviewStore::verifyCrc(verify);
+  x4c::safeClose(verify.file);
   const std::string bak = backupPath(deckKey);
-  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
+  if (verifiedReset && Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
   const bool retained = Storage.exists(bak.c_str());
   session.reset();
   statusNotice.clear();
   hasUndo = false;
   dayOverride = 0;
   refreshModeStats();
-  fail(retained ? "Reset saved. Old backup remains on SD." : "Deck progress reset");
+  if (!verifiedReset) {
+    fail("Reset verify failed. Old backup kept.");
+  } else {
+    fail(retained ? "Reset saved. Old backup remains on SD." : "Deck progress reset");
+  }
 }
 
 uint32_t InkCardsActivity::examSeconds() const {

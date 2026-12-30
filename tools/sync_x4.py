@@ -449,7 +449,7 @@ def parse_reading_stats_bytes(name: str, data: bytes) -> dict | None:
     (stored_crc,) = struct.unpack_from("<I", data, payload_len)
     if actual_crc != stored_crc:
         return {"file": name, "error": "crc_mismatch"}
-    last_pct = data[5]
+    last_pct = min(100, data[5] & 0x7F)
     books_started, books_finished, fin_hash_lo = struct.unpack_from("<HHH", data, 6)
     total_pages, total_minutes, last_day, raw_streak, today_pages = struct.unpack_from("<IIIII", data, 12)
     streak_days = raw_streak & 0xFFFF
@@ -1244,11 +1244,14 @@ def verify_repo_integrity(manifest_path: Path, repo_root: Path = Path(".")) -> i
     return 0
 
 
-def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
+def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) -> int:
     """Hash SD card assets against dist/sd_assets/ (incl. omni_covers/*.bmp) and verify release_manifest.json."""
     errors = verify_repo_integrity(Path("release_manifest.json"), Path("."))
     if not sd_root.exists():
-        print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
+        if require_sd:
+            print(f"SD VERIFY ERROR: {sd_root} is not mounted.", file=sys.stderr)
+            return 1
+        print(f"SD VERIFY: {sd_root} is not mounted (skipped; manifest-only verification ran).")
         return 1 if errors > 0 else 0
 
     local_dark = assets_root / "screensavers"
@@ -1485,6 +1488,11 @@ def run_self_test() -> int:
         # Missing manifest must return 1 (never 0)
         assert verify_repo_integrity(Path(td) / "missing_manifest.json", Path(".")) == 1
 
+        # Explicit missing --sd-root must fail verify_sd_drive with exit code 1
+        missing_sd = Path(td) / "unmounted_sd"
+        assert verify_sd_drive(missing_sd, Path("dist/sd_assets"), require_sd=True) == 1
+        assert verify_sd_drive(missing_sd, Path("dist/sd_assets"), require_sd=False) == 0
+
         # Mock HTTP mid-sync HTTP 500 + corrupt .rev rejection
         new_rev = make_valid_inkr_v2(101, 4)
         bad_rev = bytearray(new_rev)
@@ -1605,7 +1613,7 @@ def main() -> int:
     parser.add_argument("--sync", action="store_true", help="Sync built-in SD assets (e.g. user_manual.epub) to --sd-root")
     parser.add_argument("--sync-ratings", action="store_true", help="Push 1-5* book ratings from books_stats.rev to Calibre")
     parser.add_argument("--calibre-library", type=Path, default=None, help="Optional Calibre library path for --sync-ratings")
-    parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify/--sync (default: D:/)")
+    parser.add_argument("--sd-root", type=Path, default=None, help="SD card mount root for --verify/--sync (default: D:/ if omitted; errors if explicit path is unmounted)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev")
@@ -1617,13 +1625,16 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
+    sd_explicit = args.sd_root is not None
+    sd_root = args.sd_root if sd_explicit else Path("D:/")
+
     if args.sync:
-        if not args.sd_root.exists():
-            print(f"SD SYNC: {args.sd_root} is not mounted.", file=sys.stderr)
+        if not sd_root.exists():
+            print(f"SD SYNC: {sd_root} is not mounted.", file=sys.stderr)
             return 1
         src_doc = Path("dist/sd_assets/inkcards/docs/user_manual.epub")
         if src_doc.is_file():
-            dst_doc = args.sd_root / "inkcards" / "docs" / "user_manual.epub"
+            dst_doc = sd_root / "inkcards" / "docs" / "user_manual.epub"
             dst_doc.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_doc, dst_doc)
             print(f"Synced {src_doc} -> {dst_doc} ({dst_doc.stat().st_size} B)")
@@ -1631,7 +1642,7 @@ def main() -> int:
             return 0
 
     if args.verify:
-        rc = verify_sd_drive(args.sd_root, Path("dist/sd_assets"))
+        rc = verify_sd_drive(sd_root, Path("dist/sd_assets"), require_sd=sd_explicit)
         if not (args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return rc
 
@@ -1657,7 +1668,7 @@ def main() -> int:
     def _run_ratings_sync() -> None:
         ledger_path = args.state_dir / "books_stats.rev"
         if not ledger_path.is_file():
-            ledger_path = args.sd_root / "inkcards" / "state" / "books_stats.rev"
+            ledger_path = sd_root / "inkcards" / "state" / "books_stats.rev"
         if not ledger_path.is_file():
             print(f"WARN: books_stats.rev not found at {ledger_path}; skipping rating sync.", file=sys.stderr)
             return

@@ -80,9 +80,10 @@ jobs:
             -o /tmp/x4c_sim
           /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
           python3 tools/sim/verify_bmps.py /tmp/sim_out
-      - name: Compile Python tools and verify self-test and manifest integrity
+      - name: Compile Python scripts, test pruning, and verify self-test & manifest integrity
         run: |
-          python3 -m py_compile tools/*.py tools/sim/*.py
+          python3 -m py_compile scripts/*.py tools/*.py tools/sim/*.py
+          python3 scripts/test_prune_x4c_deps.py
           python3 tools/sync_x4.py --self-test
           python3 tools/sync_x4.py --verify
 

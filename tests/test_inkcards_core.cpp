@@ -1011,6 +1011,15 @@ void testBookLedger() {
   TEST_CHECK(omniLedger.markUnread(hOmni5));
   TEST_CHECK(omniLedger.totalFinishedCredits() == 0u);
   TEST_CHECK(!omniLedger.markUnread(hOmni5));
+
+  // In-progress non-finished non-omnibus book: markUnread() clears progressPercent and returns true.
+  inkcards::BookLedger progLedger;
+  const uint32_t hProg = inkcards::BookLedger::computeBookHash("/Books/InProgress.epub", "In Progress");
+  TEST_CHECK(!progLedger.recordSession(hProg, "In Progress", 10u, 300u, 20820u, 42u, false));
+  TEST_CHECK(progLedger.find(hProg)->progressPercent == 42u && !progLedger.isFinished(hProg));
+  TEST_CHECK(progLedger.markUnread(hProg));
+  TEST_CHECK(progLedger.find(hProg)->progressPercent == 0u && !progLedger.isFinished(hProg));
+  TEST_CHECK(!progLedger.markUnread(hProg));
 }
 
 void testSeededDeckShuffle() {
@@ -1248,6 +1257,31 @@ void testSanitizeYearlyBucketsPreservesHistory() {
     TEST_CHECK(rs.yearlyPagesSum() == 1200u && rs.yearlyPages[8] == 500u &&
                rs.yearlyPages[9] == 550u && rs.yearlyPages[11] == 150u);
   }
+  // 3. Legitimate >30-day multi-month totals spanning the whole year stay untouched when ring != total.
+  {
+    inkcards::ReadingStats rs;
+    const uint32_t dec29 = 20816u;
+    rs.recordSessionSeconds(dec29, 25u, 45u * 60u, "Winter Book", 15u, false);
+    rs.totalMinutes = 1045u;
+    rs.totalPages = 2025u;
+    rs.yearlyMinutes[0] = 200u;
+    rs.yearlyMinutes[3] = 300u;
+    rs.yearlyMinutes[6] = 250u;
+    rs.yearlyMinutes[9] = 250u;
+    rs.yearlyMinutes[11] = 45u;
+    rs.yearlyPages[0] = 400u;
+    rs.yearlyPages[3] = 600u;
+    rs.yearlyPages[6] = 500u;
+    rs.yearlyPages[9] = 500u;
+    rs.yearlyPages[11] = 25u;
+    rs.sanitizeYearlyBuckets();
+    TEST_CHECK(rs.yearlyMinutes[0] == 200u && rs.yearlyMinutes[3] == 300u &&
+               rs.yearlyMinutes[6] == 250u && rs.yearlyMinutes[9] == 250u &&
+               rs.yearlyMinutes[11] == 45u);
+    TEST_CHECK(rs.yearlyPages[0] == 400u && rs.yearlyPages[3] == 600u &&
+               rs.yearlyPages[6] == 500u && rs.yearlyPages[9] == 500u &&
+               rs.yearlyPages[11] == 25u);
+  }
 }
 
 void testOmnibusActivePartAndHash() {
@@ -1449,6 +1483,91 @@ void testV13CoreRegressions() {
     TEST_CHECK(gs.streakDays == 3u && gs.bestStreakDays == 3u);
     gs.rolloverToDay(20818u);
     TEST_CHECK(gs.streakDays == 0u && gs.bestStreakDays == 3u);
+  }
+
+  // 6c. Save/reload between unset-RTC rollover and first (split) session preserves streak guard & pct.
+  {
+    inkcards::ReadingStats rs;
+    rs.recordSession(1u, 10u, 60u, "Book", 37u, false);
+    TEST_CHECK(rs.streakDays == 1u && rs.lastBookPercent == 37u);
+    rs.rolloverToDay(20820u);
+    TEST_CHECK(rs.streakDays == 1u && rs.todayMinutes == 0u);
+
+    // Zero-minute session on the same day must not lose the guard.
+    rs.recordSessionSeconds(20820u, 0u, 20u, "Book", 37u, false);
+
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(rs.save(mw));
+    TEST_CHECK(mw.bytes().size() == inkcards::kReadingStatsTotalSize);
+    inkcards::MemoryReader mr(mw.bytes());
+    TEST_CHECK(inkcards::ReadingStats::verifyCrc(mr));
+    inkcards::ReadingStats reloaded;
+    TEST_CHECK(reloaded.load(mr));
+    TEST_CHECK(reloaded.lastBookPercent == 37u && reloaded.streakDays == 1u);
+
+    // Split 30m + 30m on day 20820 must NOT double-bump streakDays (stays 1).
+    reloaded.recordSession(20820u, 5u, 30u, "Book", 40u, false);
+    TEST_CHECK(reloaded.streakDays == 1u && reloaded.todayMinutes == 30u);
+    reloaded.recordSession(20820u, 5u, 30u, "Book", 45u, false);
+    TEST_CHECK(reloaded.streakDays == 1u && reloaded.todayMinutes == 60u);
+
+    // Next real calendar day (20821) clears the guard and allows normal bump 1 -> 2.
+    reloaded.recordSession(20821u, 10u, 60u, "Book", 55u, false);
+    TEST_CHECK(reloaded.streakDays == 2u && reloaded.bestStreakDays == 2u);
+  }
+  // 6d. Unset-RTC rollover when goal was NOT met yet still lets first valid-RTC day earn streak.
+  {
+    inkcards::ReadingStats rs;
+    rs.recordSession(1u, 5u, 20u, "Book", 10u, false);
+    TEST_CHECK(rs.streakDays == 0u);
+    rs.rolloverToDay(20820u);
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(rs.save(mw));
+    inkcards::MemoryReader mr(mw.bytes());
+    inkcards::ReadingStats reloaded;
+    TEST_CHECK(reloaded.load(mr));
+    reloaded.recordSession(20820u, 15u, 60u, "Book", 25u, false);
+    TEST_CHECK(reloaded.streakDays == 1u);
+  }
+  // 6e. Same-week multi-day rollover clears only skipped days (+ today); week boundary & delta >= 7 clear all 7.
+  {
+    inkcards::ReadingStats wk;
+    // 20814 = Sun (0), 20815 = Mon (1), 20816 = Tue (2), 20819 = Fri (5), 20820 = Sat (6), 20821 = Sun (0)
+    wk.pagesPerDay[3] = 99u;  // stale last-week Wed
+    wk.pagesPerDay[4] = 88u;  // stale last-week Thu
+    wk.pagesPerDay[5] = 77u;  // stale last-week Fri
+    wk.pagesPerDay[6] = 66u;  // stale last-week Sat
+    wk.minsPerDay[3] = 99u;
+    wk.minsPerDay[4] = 88u;
+    wk.minsPerDay[5] = 77u;
+    wk.minsPerDay[6] = 66u;
+    wk.lastReadDay = 20814u;  // Sun (0)
+    wk.pagesPerDay[0] = 10u;
+    wk.minsPerDay[0] = 15u;
+    // Roll forward Sun -> Tue (delta = 2): clears Mon (1) & Tue (2), leaves Sun (0) intact.
+    wk.rolloverToDay(20816u);
+    TEST_CHECK(wk.pagesPerDay[0] == 10u && wk.minsPerDay[0] == 15u);
+    TEST_CHECK(wk.pagesPerDay[1] == 0u && wk.pagesPerDay[2] == 0u);
+    TEST_CHECK(wk.minsPerDay[1] == 0u && wk.minsPerDay[2] == 0u);
+    wk.pagesPerDay[2] = 20u;
+    wk.minsPerDay[2] = 30u;
+    // Roll forward Tue -> Fri (delta = 3): clears Wed (3), Thu (4), Fri (5); keeps Sun (0) & Tue (2).
+    wk.rolloverToDay(20819u);
+    TEST_CHECK(wk.pagesPerDay[0] == 10u && wk.pagesPerDay[2] == 20u);
+    TEST_CHECK(wk.pagesPerDay[3] == 0u && wk.pagesPerDay[4] == 0u && wk.pagesPerDay[5] == 0u);
+    TEST_CHECK(wk.minsPerDay[3] == 0u && wk.minsPerDay[4] == 0u && wk.minsPerDay[5] == 0u);
+    // Cross into next week Fri -> Sun (delta = 2 >= 7 - 5): clears all 7 slots.
+    wk.rolloverToDay(20821u);
+    for (size_t i = 0u; i < 7u; ++i) {
+      TEST_CHECK(wk.pagesPerDay[i] == 0u && wk.minsPerDay[i] == 0u);
+    }
+    // Same-day jump with delta >= 7 clears all 7 slots.
+    wk.pagesPerDay[0] = 42u;
+    wk.minsPerDay[0] = 50u;
+    wk.rolloverToDay(20828u);
+    for (size_t i = 0u; i < 7u; ++i) {
+      TEST_CHECK(wk.pagesPerDay[i] == 0u && wk.minsPerDay[i] == 0u);
+    }
   }
 
   // 7. DeckReader 16 KB field cap & ReviewStore::verifyCrc trailing-byte rejection.

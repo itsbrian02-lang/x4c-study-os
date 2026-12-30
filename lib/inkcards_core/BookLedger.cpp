@@ -147,7 +147,7 @@ bool BookLedger::markUnread(uint32_t bookHash) {
   r.flags = static_cast<uint8_t>(r.flags & static_cast<uint8_t>(~(kBookFlagFinished | kBookFlagCountedFinished)));
   r.progressPercent = 0u;
   r.omnibusDoneMask = 0u;
-  return wasFinished || hadMask;
+  return wasFinished || hadMask || hadProgress;
 }
 
 bool BookLedger::setRating(uint32_t bookHash, const char* title, uint8_t stars, uint32_t day) {

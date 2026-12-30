@@ -3,7 +3,7 @@
 // v3 binary layout (little-endian, fixed size = 320 bytes):
 //   [0..3]     magic "RDST"
 //   [4]        version = 3
-//   [5]        lastBookPercent (0..100)
+//   [5]        lastBookPercent (bits 0..6, 0..100) | skipSameDayStreakBump flag (bit 7, v3)
 //   [6..7]     booksStarted (u16)
 //   [8..9]     booksFinished (u16)
 //   [10..11]   lastFinishedBookHash low16 (u16)
@@ -43,6 +43,8 @@ constexpr uint8_t kReadingStatsMagic[4] = {'R', 'D', 'S', 'T'};
 constexpr uint8_t kReadingStatsVersionV1 = 1u;
 constexpr uint8_t kReadingStatsVersionV2 = 2u;
 constexpr uint8_t kReadingStatsVersion = 3u;
+constexpr uint8_t kReadingStatsPctMask = 0x7Fu;
+constexpr uint8_t kReadingStatsFlagSkipStreakBump = 0x80u;
 constexpr size_t kReadingStatsTitleCap = 64u;
 constexpr size_t kReadingStatsV1PayloadSize = 124u;
 constexpr size_t kReadingStatsV1TotalSize = 128u;
@@ -115,7 +117,7 @@ struct ReadingStats {
   // Transient per-instance unique-title tracker to prevent A -> B -> A double-counting.
   // On device, ReaderActivity also reconciles booksStarted against BookLedger::recordCount().
   std::vector<uint32_t> seenBookHashes_;
-  // Transient guard so an unset-RTC -> valid-RTC rollover doesn't double-bump streak on the same session.
+  // Persisted in v3 buf[5] bit 7 so an unset-RTC -> valid-RTC rollover doesn't double-bump streak on the same day.
   bool skipNextSameDayStreakBump_ = false;
 };
 

@@ -98,6 +98,8 @@ class BookLedger {
   bool recordSession(uint32_t bookHash, const char* title, uint32_t pagesRead, uint32_t secondsRead,
                      uint32_t day, uint8_t progressPercent, bool finished);
   bool markFinished(uint32_t bookHash, const char* title, uint32_t day);
+  // Clears finished/countedFinished flags, progressPercent, and omnibusDoneMask;
+  // returns true if any of those fields changed.
   bool markUnread(uint32_t bookHash);
   bool setRating(uint32_t bookHash, const char* title, uint8_t stars, uint32_t day);
   uint8_t rating(uint32_t bookHash) const;
