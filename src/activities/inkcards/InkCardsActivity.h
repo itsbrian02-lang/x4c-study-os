@@ -99,6 +99,7 @@ class InkCardsActivity final : public Activity {
   void sortDecks();
   uint8_t uiThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
   uint8_t lastRenderedThemeId = 0xFFu;
+  uint8_t lastRenderedStatsTab = 0xFFu;
   std::vector<DeckEntry> decks;
   int deckSel = 0;
   std::string deckKey;

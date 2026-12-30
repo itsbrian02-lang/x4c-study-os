@@ -234,15 +234,7 @@ void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const 
     r.drawText(fontSmall, lx, midY + 2, leftMuted, p.ink, EpdFontFamily::REGULAR);
     lx += r.getTextWidth(fontSmall, leftMuted, EpdFontFamily::REGULAR);
   }
-  int minClockX = lx + 12;
-  if (centerBadge && centerBadge[0] != '\0') {
-    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
-    const int pillH = r.getLineHeight(fontSmall) + 4;
-    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
-    const int bx = (width - (tw + 14)) / 2;
-    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 7, 2);
-    minClockX = std::max(minClockX, bx + tw + 14 + 10);
-  }
+  // Draw right cluster first so centerBadge and clock always respect both edges without overlap.
   int rx = width - kEdgeMargin;
   if (rightText && rightText[0] != '\0') {
     const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
@@ -254,6 +246,22 @@ void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const 
     rx -= 36;
     drawBatteryGlyph(r, rx, midY + 5, battPct, p.ink);
     rx -= 8;
+  }
+  const int minLeftX = lx + 10;
+  const int maxRightX = rx - 10;
+  int minClockX = minLeftX;
+  if (centerBadge && centerBadge[0] != '\0') {
+    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
+    const int pillW = tw + 14;
+    const int pillH = r.getLineHeight(fontSmall) + 4;
+    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
+    int bx = (width - pillW) / 2;
+    if (bx < minLeftX) bx = minLeftX;
+    if (bx + pillW > maxRightX) bx = maxRightX - pillW;
+    if (bx >= minLeftX && bx + pillW <= maxRightX) {
+      drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 7, 2);
+      minClockX = bx + pillW + 10;
+    }
   }
   char clkBuf[10];
   if (formatHeaderClock(clkBuf, sizeof(clkBuf), false)) {
@@ -894,6 +902,14 @@ uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outT
   while (e > s && (partBuf[e - 1u] == ' ' || partBuf[e - 1u] == '\t')) --e;
   if (e > s) outTitle = partBuf.substr(s, e - s);
   return subCount;
+}
+
+uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part) {
+  if (parentHash == 0u || part == 0u) return 0u;
+  char key[32] = {};
+  std::snprintf(key, sizeof(key), "#omni:%08lx:p%u",
+                static_cast<unsigned long>(parentHash), static_cast<unsigned>(part));
+  return inkcards::BookLedger::computeBookHash(key, "");
 }
 
 bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,

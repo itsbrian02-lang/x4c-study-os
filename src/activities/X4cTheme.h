@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.1.3";
-constexpr char kVersionUpper[] = "V1.1.3";
+constexpr char kVersionStr[] = "v1.1.4";
+constexpr char kVersionUpper[] = "V1.1.4";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -85,6 +85,8 @@ bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* o
 // Returns subCount (>= 2) when present and valid, else 0. If activePart >= 1 and a non-empty
 // title line exists for that 1-indexed part, writes it to outTitle.
 uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outTitle);
+// Deterministic non-zero BKLD v2 hash for an individual 1-indexed omnibus sub-book rating record.
+uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part);
 
 struct PlateQuadPt {
   int x;

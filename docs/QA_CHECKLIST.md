@@ -1,8 +1,8 @@
-# X4C Study OS v1.1.3 — QA Checklist
+# X4C Study OS v1.1.4 — QA Checklist
 
 ## Automated Pre-Release Gates (CI + Local)
 
-- [ ] `release_manifest.json` updated via `python tools/release.py --version v1.1.3` matching committed `HEAD`.
+- [ ] `release_manifest.json` updated via `python tools/release.py --version v1.1.4` matching committed `HEAD`.
 - [ ] `python -m py_compile scripts/*.py tools/*.py tools/sim/*.py` exits `0`.
 - [ ] `python scripts/test_prune_x4c_deps.py` exits `0`.
 - [ ] All 8 `decks/*.deck` pass byte-exact CSV round-trip and `tools/lint_deck.py --strict` (`0` errors, `0` warnings).
@@ -14,7 +14,7 @@
 ## On-Device Hardware Verification (Xteink X4 Classic)
 
 ### Boot & `01..05` Home Front Page
-- [ ] Boot splash renders `v1.1.3 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
+- [ ] Boot splash renders `v1.1.4 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
 - [ ] Header shows `X4C // OS` left, NO floating center `3D` token, live `HH:MM` + crisp 3-segment battery meter + percentage right.
 - [ ] Hero left (`x=20..170`) shows cover with `1px` border and spine crease; right (`x=186..460`) keeps telemetry strictly inside `x=186..356` with `18px` gutter before the uniform-stroke `60m` goal ring (`x=374..460`).
 - [ ] Home command index shows exactly 5 rows (`01 BOOKS`, `02 NEWS`, `03 STUDY`, `04 STATS`, `05 SYSTEM`) with zero crosshairs, zero empty 6th tile, and flush-right `READY` tag cleanly left of `02` when a valid Morning Edition exists.
@@ -25,7 +25,7 @@
 - [ ] `01 BOOKS` 3D Shelf <-> 5-Tab Index switches in 1 tap; `Back` from either returns straight to Home.
 - [ ] Classic boxed Reader timer pill (`0m` / `12m | ~1h 18m`) sits cleanly at `y=4` with a tight 4px gap (`max(SETTINGS.screenMargin, lineHeight(SMALL_FONT_ID) + 10)`); Focus Mode hides pill and reclaims full book margin; `0` page-turn SD writes.
 - [ ] `04 STATS` cycles `WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS` and returns to caller (`Home` or `STUDY`).
-- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `Diagnostics` shows `V1.1.3`.
+- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `Diagnostics` shows `V1.1.4`.
 - [ ] `05 SYSTEM -> Device & Network` opens `General`, `Library`, and `Network` popups cleanly in both Paper Classic and Night Ink.
 - [ ] Home Quick Command `Sleep Now` enters real deep sleep and preserves `QUICK_RESUME` / `TRANSPARENT_*` sleep frames.
 - [ ] `InkCards -> Tools` highlights rows with `Up`/`Down`, `Back` returns to `Modes`, `ConfirmReset` `Cancel` returns to `Tools`, and cancelling `Deck Settings` reverts `deckShuffle`.

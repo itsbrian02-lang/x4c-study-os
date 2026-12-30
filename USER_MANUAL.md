@@ -1,6 +1,6 @@
-# X4C Study OS v1.1.3 — Owner's Guide
+# X4C Study OS v1.1.4 — Owner's Guide
 
-Welcome to **X4C Study OS v1.1.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v1.1.4** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
 ## Hardware Overview
 
@@ -113,11 +113,11 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — Toggle plates in the 12-bit mask, `PIN` or `CYCLE`, press `Page Forward` to preview full-screen.
 7. **Clock** — Set date and time (`lastKnownEpochDay` continuity).
-8. **Diagnostics** — Firmware version (`V1.1.3`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V1.1.4`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
-12. **Ratings Log** — Rated and finished books cached from `BookLedger` with quick `Open` into Reader.
+12. **Ratings Log** — Rated and finished books (including individual completed omnibus parts) cached from `BookLedger` with inline 1–5★ rating, clear, and quick `Open` into Reader.
 13. **Device & Network** — Submenu opening `General` (language, keyboard, OTA/SD update, About), `Library` (rebuild index, metadata, recents), and `Network` (Wi-Fi, Bluetooth page turner, KOReader sync, OPDS).
 
 ## Night Ink & Paper Classic Polarity

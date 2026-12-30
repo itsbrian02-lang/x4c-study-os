@@ -66,17 +66,22 @@ class GamesActivity final : public Activity {
   // Ratings & Finished Log (cached from BookLedger in onEnter; paths resolved once)
   struct LogEntry {
     uint32_t bookHash = 0u;
+    uint32_t parentHash = 0u;
     std::string title;
     std::string path;
     uint32_t minutes = 0u;
     uint8_t rating = 0u;
     uint8_t progress = 0u;
     bool finished = false;
+    uint8_t omniPart = 0u;
     uint8_t omniDone = 0u;
     uint8_t omniTotal = 0u;
   };
   std::vector<LogEntry> ratingsLog;
   int ratingsSel = 0;
+  bool ratingPickerOpen = false;
+  int ratingPickerSel = 0;
+  void applySelectedRating(uint8_t stars);
 
   // Diagnostics self-test & asset health
   std::string selfTestResult = "Press Test SD to verify CRC32";

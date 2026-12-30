@@ -72,14 +72,6 @@ const char* flipDirectionLabel(int dir) {
   }
 }
 
-const char* rankBadge(uint32_t totalReviews) {
-  if (totalReviews >= 400u) return "GRANDMASTER";
-  if (totalReviews >= 150u) return "SAGE";
-  if (totalReviews >= 50u) return "ALCHEMIST";
-  if (totalReviews >= 10u) return "SCHOLAR";
-  return "FRESHMAN";
-}
-
 uint16_t nextValue(uint16_t cur, const uint16_t* vals, size_t n) {
   for (size_t i = 0; i < n; ++i) {
     if (vals[i] == cur) return vals[(i + 1) % n];
@@ -1305,7 +1297,7 @@ void InkCardsActivity::render(RenderLock&&) {
       const int pulseH = 66;
       if (statsTab == 3u) {
         // BOOKS tab: full Book Ledger breakdown from books_stats.rev (BKLD v2)
-        x4c::drawStatusBar(renderer, screenW, "STATS", "// BOOKS", "4/5", "LEDGER", false, 0u, p,
+        x4c::drawStatusBar(renderer, screenW, "STATS", "// BOOKS", nullptr, "4/5", false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
         uint32_t ratedCount = 0u;
         uint32_t ratingSum = 0u;
@@ -1421,9 +1413,9 @@ void InkCardsActivity::render(RenderLock&&) {
 
         // Tab order: 0=WEEK 1/5, 1=30D 2/5, 2=YEAR 3/5, 3=BOOKS 4/5, 4=CARDS 5/5
         const char* modeHdr = (statsWindowMode == 0u) ? "// WEEK" : (statsWindowMode == 2u ? "// YEAR" : "// 30-DAY");
-        const char* tabLbl = (statsWindowMode == 0u) ? "WEEK 1/5" : (statsWindowMode == 2u ? "YEAR 3/5" : "30D 2/5");
+        const char* tabLbl = (statsWindowMode == 0u) ? "1/5" : (statsWindowMode == 2u ? "3/5" : "2/5");
         const char* nextBtn = (statsWindowMode == 0u) ? "30D" : (statsWindowMode == 1u ? "Year" : "Books");
-        x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, "READ", tabLbl, false, 0u, p,
+        x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, nullptr, tabLbl, false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
 
         x4c::drawCardFrame(renderer, pad, y, innerW, 112, p, false);
@@ -1589,7 +1581,7 @@ void InkCardsActivity::render(RenderLock&&) {
       }
       const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
       const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
-      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "CARDS 5/5", false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", nullptr, "5/5", false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
                          "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
@@ -1916,10 +1908,12 @@ void InkCardsActivity::render(RenderLock&&) {
   const uint16_t cfgCad = inkcards::SystemPrefs::cadenceTurns(refreshCadenceIdx);
   const int refreshEvery = static_cast<int>(cfgCad);
   const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != uiThemeId);
+  const bool statsTabChanged = (screen == Screen::Stats && lastRenderedStatsTab != 0xFFu && lastRenderedStatsTab != statsTab);
   lastRenderedThemeId = uiThemeId;
-  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged) {
+  lastRenderedStatsTab = (screen == Screen::Stats) ? statsTab : 0xFFu;
+  if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged || statsTabChanged) {
     flipsSinceFullRefresh = 0;
-    renderer.displayBuffer(themeChanged ? HalDisplay::HALF_REFRESH : HalDisplay::FULL_REFRESH);
+    renderer.displayBuffer((themeChanged || statsTabChanged) ? HalDisplay::HALF_REFRESH : HalDisplay::FULL_REFRESH);
   } else {
     ++flipsSinceFullRefresh;
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);

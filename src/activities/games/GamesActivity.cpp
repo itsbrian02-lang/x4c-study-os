@@ -184,22 +184,74 @@ void GamesActivity::openSelectedFieldNote() {
 
 void GamesActivity::loadRatingsLog() {
   ratingsLog.clear();
+  ratingPickerOpen = false;
+  ratingPickerSel = 0;
   inkcards::BookLedger ledger;
   if (!x4c::loadBookLedger(ledger)) return;
 
+  std::vector<uint32_t> expandedSubHashes;
+  // Pass 1: expand completed omnibus sub-books into individually rateable rows with real sub-book titles.
   for (const auto& br : ledger.records()) {
-    if (!br.isFinished() && br.rating == 0u && br.completedSubBookCount() == 0u) continue;
+    if (br.omnibusSubCount < 2u) continue;
+    const uint8_t doneCount = br.completedSubBookCount();
+    if (doneCount > 0u) {
+      for (uint8_t partIdx = 0u; partIdx < br.omnibusSubCount; ++partIdx) {
+        if ((br.omnibusDoneMask & static_cast<uint16_t>(1u << static_cast<unsigned>(partIdx))) == 0u) continue;
+        const uint8_t part = static_cast<uint8_t>(partIdx + 1u);
+        const uint32_t subHash = x4c::computeOmnibusPartHash(br.bookHash, part);
+        expandedSubHashes.push_back(subHash);
+        std::string subTitle;
+        (void)x4c::loadOmnibusMeta(br.bookHash, part, subTitle);
+        if (subTitle.empty()) {
+          subTitle = (br.title[0] != '\0' ? std::string(br.title) : std::string("Book")) +
+                     " (Part " + std::to_string(static_cast<unsigned>(part)) + "/" +
+                     std::to_string(static_cast<unsigned>(br.omnibusSubCount)) + ")";
+        }
+        const auto* subRec = ledger.find(subHash);
+        const uint8_t r = (subRec != nullptr) ? subRec->rating : ((part == 1u && br.rating > 0u) ? br.rating : 0u);
+        LogEntry le;
+        le.bookHash = subHash;
+        le.parentHash = br.bookHash;
+        le.title = std::move(subTitle);
+        le.minutes = br.totalMinutes() / static_cast<uint32_t>(doneCount);
+        le.rating = r;
+        le.progress = 100u;
+        le.finished = true;
+        le.omniPart = part;
+        le.omniDone = doneCount;
+        le.omniTotal = br.omnibusSubCount;
+        ratingsLog.push_back(std::move(le));
+      }
+    } else if (br.rating > 0u) {
+      LogEntry le;
+      le.bookHash = br.bookHash;
+      le.parentHash = br.bookHash;
+      le.title = br.title[0] != '\0' ? std::string(br.title) : std::string("Book");
+      le.minutes = br.totalMinutes();
+      le.rating = br.rating;
+      le.progress = br.progressPercent;
+      le.finished = br.isFinished();
+      le.omniDone = doneCount;
+      le.omniTotal = br.omnibusSubCount;
+      ratingsLog.push_back(std::move(le));
+    }
+  }
+
+  // Pass 2: regular finished/rated books (skip synthetic sub-book rating records already expanded above).
+  for (const auto& br : ledger.records()) {
+    if (br.omnibusSubCount >= 2u) continue;
+    if (std::find(expandedSubHashes.begin(), expandedSubHashes.end(), br.bookHash) != expandedSubHashes.end()) {
+      continue;
+    }
+    if (!br.isFinished() && br.rating == 0u) continue;
     LogEntry le;
     le.bookHash = br.bookHash;
+    le.parentHash = br.bookHash;
     le.title = br.title[0] != '\0' ? std::string(br.title) : std::string("Book");
     le.minutes = br.totalMinutes();
     le.rating = br.rating;
     le.progress = br.progressPercent;
     le.finished = br.isFinished();
-    if (br.omnibusSubCount >= 2u) {
-      le.omniDone = br.completedSubBookCount();
-      le.omniTotal = br.omnibusSubCount;
-    }
     ratingsLog.push_back(std::move(le));
   }
   if (ratingsLog.empty()) {
@@ -212,7 +264,7 @@ void GamesActivity::loadRatingsLog() {
     if (RecentBooksStore::isMissing(bk)) continue;
     const uint32_t bh = inkcards::BookLedger::computeBookHash(bk.path, bk.title);
     for (auto& le : ratingsLog) {
-      if (le.path.empty() && le.bookHash == bh) le.path = bk.path;
+      if (le.path.empty() && le.parentHash == bh) le.path = bk.path;
     }
   }
   bool anyMissing = false;
@@ -238,7 +290,7 @@ void GamesActivity::loadRatingsLog() {
         if (!index.readTitle(rec, ttl) || ttl.empty()) index.readName(rec, ttl);
         const uint32_t bh = inkcards::BookLedger::computeBookHash(pth, ttl);
         for (auto& le : ratingsLog) {
-          if (le.path.empty() && le.bookHash == bh) le.path = pth;
+          if (le.path.empty() && le.parentHash == bh) le.path = pth;
         }
       }
       index.close();
@@ -252,6 +304,36 @@ void GamesActivity::loadRatingsLog() {
     return a.title < b.title;
   });
   if (ratingsSel >= static_cast<int>(ratingsLog.size())) ratingsSel = 0;
+}
+
+void GamesActivity::applySelectedRating(uint8_t stars) {
+  if (ratingsSel < 0 || ratingsSel >= static_cast<int>(ratingsLog.size())) return;
+  const LogEntry target = ratingsLog[static_cast<size_t>(ratingsSel)];
+  inkcards::BookLedger ledger;
+  (void)x4c::loadBookLedger(ledger);
+  if (target.omniPart >= 1u) {
+    // day = 0 prevents zero-minute sub-book rating entries from crowding topBooks().
+    (void)ledger.setRating(target.bookHash, target.title.c_str(), stars, 0u);
+    if (target.omniPart == 1u && target.parentHash != 0u) {
+      const auto* pRec = ledger.find(target.parentHash);
+      if (pRec != nullptr && pRec->rating != 0u) {
+        const std::string pTitle = pRec->title;
+        (void)ledger.setRating(target.parentHash, pTitle.c_str(), 0u, 0u);
+      }
+    }
+  } else {
+    (void)ledger.setRating(target.bookHash, target.title.c_str(), stars, x4c::rtcTodayEpochDay());
+  }
+  if (x4c::batteryAllowsWrite()) {
+    (void)x4c::saveBookLedger(ledger);
+  }
+  loadRatingsLog();
+  for (size_t i = 0u; i < ratingsLog.size(); ++i) {
+    if (ratingsLog[i].bookHash == target.bookHash) {
+      ratingsSel = static_cast<int>(i);
+      break;
+    }
+  }
 }
 
 void GamesActivity::loadMorningEditions() {
@@ -618,8 +700,14 @@ void GamesActivity::loop() {
         return;
       case Screen::RatingsLog:
         if (!ratingsLog.empty()) {
-          const int n = static_cast<int>(ratingsLog.size());
-          ratingsSel = (ratingsSel + n - 1) % n;
+          if (ratingPickerOpen) {
+            const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
+            const int optCount = hasPath ? 7 : 6;
+            ratingPickerSel = (ratingPickerSel + optCount - 1) % optCount;
+          } else {
+            const int n = static_cast<int>(ratingsLog.size());
+            ratingsSel = (ratingsSel + n - 1) % n;
+          }
           requestUpdate();
         }
         return;
@@ -656,8 +744,14 @@ void GamesActivity::loop() {
         return;
       case Screen::RatingsLog:
         if (!ratingsLog.empty()) {
-          const int n = static_cast<int>(ratingsLog.size());
-          ratingsSel = (ratingsSel + 1) % n;
+          if (ratingPickerOpen) {
+            const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
+            const int optCount = hasPath ? 7 : 6;
+            ratingPickerSel = (ratingPickerSel + 1) % optCount;
+          } else {
+            const int n = static_cast<int>(ratingsLog.size());
+            ratingsSel = (ratingsSel + 1) % n;
+          }
           requestUpdate();
         }
         return;
@@ -774,12 +868,36 @@ void GamesActivity::loop() {
     }
 
     case Screen::RatingsLog:
+      if (ratingPickerOpen && !ratingsLog.empty()) {
+        const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
+        const int optCount = hasPath ? 7 : 6;
+        if (slot == 0) {
+          ratingPickerOpen = false;
+          return requestUpdate();
+        }
+        if (slot == 1) {
+          if (ratingPickerSel >= 0 && ratingPickerSel <= 4) {
+            applySelectedRating(static_cast<uint8_t>(5 - ratingPickerSel));
+          } else if (ratingPickerSel == 5) {
+            applySelectedRating(0u);
+          } else if (ratingPickerSel == 6 && hasPath) {
+            const std::string pth = ratingsLog[static_cast<size_t>(ratingsSel)].path;
+            ratingPickerOpen = false;
+            activityManager.goToReader(pth);
+            return;
+          }
+          return requestUpdate();
+        }
+        ratingPickerSel = (ratingPickerSel + (slot == 2 ? optCount - 1 : 1)) % optCount;
+        return requestUpdate();
+      }
       if (slot == 0) return returnFromSubScreen();
       if (ratingsLog.empty()) return;
       if (slot == 1) {
-        const auto& le = ratingsLog[static_cast<size_t>(ratingsSel)];
-        if (!le.path.empty()) activityManager.goToReader(le.path);
-        return;
+        const uint8_t cur = ratingsLog[static_cast<size_t>(ratingsSel)].rating;
+        ratingPickerSel = (cur >= 1u && cur <= 5u) ? static_cast<int>(5u - cur) : 0;
+        ratingPickerOpen = true;
+        return requestUpdate();
       }
       {
         const int n = static_cast<int>(ratingsLog.size());
@@ -931,8 +1049,55 @@ void GamesActivity::render(RenderLock&&) {
     }
 
     case Screen::RatingsLog: {
+      if (ratingPickerOpen && ratingsSel >= 0 && ratingsSel < static_cast<int>(ratingsLog.size())) {
+        const auto& le = ratingsLog[static_cast<size_t>(ratingsSel)];
+        const bool hasPath = !le.path.empty();
+        std::string partTag;
+        if (le.omniPart >= 1u && le.omniTotal >= 2u) {
+          partTag = "P" + std::to_string(static_cast<unsigned>(le.omniPart)) + "/" +
+                    std::to_string(static_cast<unsigned>(le.omniTotal));
+        }
+        x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// RATE BOOK", nullptr,
+                           partTag.empty() ? nullptr : partTag.c_str(), false, 0u, p,
+                           UI_10_FONT_ID, SMALL_FONT_ID);
+        x4c::drawCardFrame(renderer, pad, y, innerW, 96, p, false);
+        const auto tLines = renderer.wrappedText(UI_12_FONT_ID, le.title.c_str(), innerW - 28, 2);
+        int ty = y + 14;
+        const int tLh = renderer.getLineHeight(UI_12_FONT_ID);
+        for (const auto& ln : tLines) {
+          renderer.drawText(UI_12_FONT_ID, pad + 14, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
+          ty += tLh;
+        }
+        std::string subTxt;
+        if (le.omniPart >= 1u && le.omniTotal >= 2u) {
+          subTxt = "Omnibus Part " + std::to_string(static_cast<unsigned>(le.omniPart)) + " of " +
+                   std::to_string(static_cast<unsigned>(le.omniTotal));
+        } else if (le.rating >= 1u && le.rating <= 5u) {
+          subTxt = "Current rating: " + std::to_string(static_cast<unsigned>(le.rating)) + "/5 stars";
+        } else {
+          subTxt = "Select a rating (1-5 stars)";
+        }
+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, subTxt.c_str(), p.ink);
+        y += 110;
+
+        static const char* const kRateLabels[7] = {
+            "5 Stars", "4 Stars", "3 Stars", "2 Stars", "1 Star", "Clear Rating", "Open Book",
+        };
+        static const char* const kRateBadges[7] = {
+            "*****", "****", "***", "**", "*", "--", "READ",
+        };
+        const int optCount = hasPath ? 7 : 6;
+        const int rowH = 52;
+        for (int i = 0; i < optCount; ++i) {
+          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kRateLabels[i], kRateBadges[i],
+                            i == ratingPickerSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
+          y += rowH;
+        }
+        set("Back", ratingPickerSel == 6 ? "Open" : "Save", "Up", "Down");
+        break;
+      }
       std::string countTag = std::to_string(ratingsLog.size());
-      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// RATINGS", countTag.c_str(), nullptr, false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// RATINGS", nullptr, countTag.c_str(), false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       if (ratingsLog.empty()) {
         x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);
@@ -947,7 +1112,10 @@ void GamesActivity::render(RenderLock&&) {
         const auto& le = ratingsLog[static_cast<size_t>(i)];
         std::string badge;
         if (le.rating >= 1u && le.rating <= 5u) badge += std::to_string(le.rating) + "* ";
-        if (le.omniTotal >= 2u) {
+        if (le.omniPart >= 1u && le.omniTotal >= 2u) {
+          badge += "P" + std::to_string(static_cast<unsigned>(le.omniPart)) + "/" +
+                   std::to_string(static_cast<unsigned>(le.omniTotal)) + " ";
+        } else if (le.omniTotal >= 2u) {
           badge += std::to_string(le.omniDone) + "/" + std::to_string(le.omniTotal) + " ";
         } else if (le.finished) {
           badge += "DONE ";
@@ -957,8 +1125,7 @@ void GamesActivity::render(RenderLock&&) {
                           i == ratingsSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
         y += rowH;
       }
-      const bool canOpen = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
-      set("Back", canOpen ? "Open" : "", "Up", "Down");
+      set("Back", "Rate", "Up", "Down");
       break;
     }
 
