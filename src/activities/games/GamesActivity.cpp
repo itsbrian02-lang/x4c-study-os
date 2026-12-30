@@ -8,6 +8,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <InkCardsSerialization.h>
+#include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <ReadingStats.h>
 #include <Utf8Util.h>
@@ -279,8 +280,9 @@ void GamesActivity::loadRatingsLog() {
     }
   }
   if (anyMissing) {
+    const char* indexPath = library::libraryIndexPath();
     library::LibraryIndexFile index;
-    if (index.open(library::libraryIndexPath())) {
+    if (indexPath && Storage.exists(indexPath) && index.open(indexPath)) {
       const uint16_t n = index.bookCount();
       std::string pth;
       std::string ttl;
