@@ -350,17 +350,12 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
   const int smallY = std::max(2, (barBottom - smallLh) / 2);
 
   int lx = sidePad;
-  r.drawText(UI_10_FONT_ID, lx, boldY, "X4C", p.ink, EpdFontFamily::BOLD);
-  lx += r.getTextWidth(UI_10_FONT_ID, "X4C", EpdFontFamily::BOLD) + 5;
-  r.drawText(SMALL_FONT_ID, lx, smallY, "// OS", p.ink, EpdFontFamily::REGULAR);
-  lx += r.getTextWidth(SMALL_FONT_ID, "// OS", EpdFontFamily::REGULAR) + 10;
+  r.drawText(UI_10_FONT_ID, lx, boldY, "BOOKWORM", p.ink, EpdFontFamily::BOLD);
+  lx += r.getTextWidth(UI_10_FONT_ID, "BOOKWORM", EpdFontFamily::BOLD) + 6;
+  r.drawText(SMALL_FONT_ID, lx, smallY, x4c::kVersionStr, p.ink, EpdFontFamily::REGULAR);
+  const int minCenterX = lx + r.getTextWidth(SMALL_FONT_ID, x4c::kVersionStr, EpdFontFamily::REGULAR) + 12;
 
-  static constexpr const char* kHomeTag = "[ HOME ]";
-  const int hw = r.getTextWidth(SMALL_FONT_ID, kHomeTag, EpdFontFamily::REGULAR);
-  r.drawText(SMALL_FONT_ID, lx + 3, smallY, kHomeTag, p.ink, EpdFontFamily::REGULAR);
-  const int minCenterX = lx + hw + 14;
-
-  // Right cluster: Clock | Battery | Pct
+  // Right cluster: Clock | Shrinking-joint battery | Pct
   int rx = width - sidePad;
   if (showBattPct && battPctStr && battPctStr[0] != '\0') {
     const int pw = r.getTextWidth(SMALL_FONT_ID, battPctStr, EpdFontFamily::REGULAR);
@@ -368,8 +363,8 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
     r.drawText(SMALL_FONT_ID, rx, smallY, battPctStr, p.ink, EpdFontFamily::REGULAR);
     rx -= 6;
   }
-  rx -= 30;
-  x4c::drawBatteryGlyph(r, rx, std::max(2, (barBottom - 12) / 2), battPct, p.ink);
+  rx -= 36;
+  x4c::drawBatteryGlyph(r, rx, std::max(2, (barBottom - 12) / 2) + 1, battPct, p.ink);
   rx -= 8;
   if (clockStr && clockStr[0] != '\0') {
     const int cw = r.getTextWidth(SMALL_FONT_ID, clockStr, EpdFontFamily::REGULAR);
@@ -517,88 +512,208 @@ void drawHomeIconV2(const GfxRenderer& r, int iconKind, int x, int y, bool fg, b
   }
 }
 
-// Sculpted procedural 1-bit clothbound fallback cover (zero Flash bitmaps, zero overflow).
-// Uses dark cover body with crisp gilt tooling in BOTH themes (never a solid white rectangle in Night Ink).
+struct QuadPt {
+  int x;
+  int y;
+};
+
+void fillHomeQuad(const GfxRenderer& r, const QuadPt pts[4], bool ink) {
+  int yMin = pts[0].y;
+  int yMax = pts[0].y;
+  for (int i = 1; i < 4; ++i) {
+    if (pts[i].y < yMin) yMin = pts[i].y;
+    if (pts[i].y > yMax) yMax = pts[i].y;
+  }
+  for (int py = yMin; py <= yMax; ++py) {
+    bool hasHit = false;
+    float xMin = 0.0f;
+    float xMax = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+      const QuadPt& a = pts[i];
+      const QuadPt& b = pts[(i + 1) & 3];
+      if (a.y == b.y) continue;
+      if ((a.y <= py && py < b.y) || (b.y <= py && py < a.y)) {
+        const float ix = static_cast<float>(a.x) +
+                         (static_cast<float>(py - a.y) * static_cast<float>(b.x - a.x)) /
+                             static_cast<float>(b.y - a.y);
+        if (!hasHit) {
+          xMin = ix;
+          xMax = ix;
+          hasHit = true;
+        } else {
+          if (ix < xMin) xMin = ix;
+          if (ix > xMax) xMax = ix;
+        }
+      }
+    }
+    if (hasHit) {
+      const int xa = static_cast<int>(std::lroundf(xMin));
+      const int xb = static_cast<int>(std::lroundf(xMax));
+      if (xb >= xa) r.fillRect(xa, py, xb - xa + 1, 1, ink);
+    }
+  }
+}
+
+// Sculpted 3D 3/4-perspective clothbound hardcover book tilted back at ~45 deg (zero Flash bitmaps).
+// Shows curved ribbed left spine, fanned top paper edges, angled front board with gilt double border,
+// centered title medallion (wrapped + truncated per line), hanging ribbon & stippled shadow.
 void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
                                   const x4c::Palette& p, bool drawRibbon) {
-  constexpr int kSpineW = 14;
-  constexpr int kEdgeW = 5;
-  constexpr int kSh = 4;
   const bool coverFill = p.night ? p.bg : p.ink;
   const bool tooling = p.night ? p.ink : p.bg;
+  const bool pageBg = p.bg;
+  const bool pageLine = p.ink;
 
-  // Offset stippled drop shadow
-  for (int sy = y + kSh; sy < y + h + kSh; sy += 2) {
-    for (int sx = x + w; sx < x + w + kSh; sx += 2) r.drawPixel(sx, sy, p.ink);
+  const int topPad = y + 8;
+  const int blX = x + 6;
+  const int blY = topPad + 18;
+  const int hlX = x + 32;
+  const int hlY = topPad + 34;
+  const int frX = x + w - 8;
+  const int frY = topPad + 18;
+  const int brX = frX - 24;
+  const int brY = topPad + 4;
+
+  const int frontH = std::max(72, h - 66);
+  const QuadPt spBotL = {blX, blY + frontH - 6};
+  const QuadPt spBotH = {hlX, hlY + frontH};
+  const QuadPt frBotR = {frX, frY + frontH - 10};
+
+  // 1. Grounded stippled contact shadow receding back-right beneath the standing book.
+  const QuadPt shPts[4] = {
+      {spBotL.x + 4, spBotL.y + 6},
+      {spBotH.x + 2, spBotH.y + 7},
+      {frBotR.x + 10, frBotR.y + 5},
+      {frBotR.x - 8, frBotR.y - 4},
+  };
+  int shYMin = shPts[0].y;
+  int shYMax = shPts[0].y;
+  for (int i = 1; i < 4; ++i) {
+    if (shPts[i].y < shYMin) shYMin = shPts[i].y;
+    if (shPts[i].y > shYMax) shYMax = shPts[i].y;
   }
-  for (int sy = y + h; sy < y + h + kSh; ++sy) {
-    for (int sx = x + kSh; sx < x + w + kSh; sx += 2) r.drawPixel(sx + (sy & 1), sy, p.ink);
-  }
-
-  r.fillRect(x, y, w, h, coverFill);
-  // Spine groove + crease
-  r.fillRect(x + kSpineW, y + 2, 2, h - 4, tooling);
-  r.fillRect(x + kSpineW + 2, y + 2, 1, h - 4, coverFill);
-  r.fillRect(x + kSpineW + 3, y + 2, 1, h - 4, tooling);
-
-  // Raised leather cords & diamond ornaments on spine
-  for (int k = 1; k < 5; ++k) {
-    const int cy = y + (h * k) / 5;
-    r.fillRect(x + 2, cy - 2, kSpineW - 4, 2, tooling);
-    r.fillRect(x + 2, cy + 2, kSpineW - 4, 1, tooling);
-    if (k < 4) {
-      const int dy = cy + h / 10;
-      const int cx = x + kSpineW / 2;
-      for (int d = -2; d <= 2; ++d) {
-        const int span = 2 - std::abs(d);
-        r.drawPixel(cx - span, dy + d, tooling);
-        r.drawPixel(cx + span, dy + d, tooling);
+  for (int sy = shYMin; sy <= shYMax; sy += 2) {
+    bool hasHit = false;
+    float xMin = 0.0f;
+    float xMax = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+      const QuadPt& a = shPts[i];
+      const QuadPt& b = shPts[(i + 1) & 3];
+      if (a.y != b.y && ((a.y <= sy && sy < b.y) || (b.y <= sy && sy < a.y))) {
+        const float ix = static_cast<float>(a.x) +
+                         (static_cast<float>(sy - a.y) * static_cast<float>(b.x - a.x)) /
+                             static_cast<float>(b.y - a.y);
+        if (!hasHit) {
+          xMin = ix;
+          xMax = ix;
+          hasHit = true;
+        } else {
+          if (ix < xMin) xMin = ix;
+          if (ix > xMax) xMax = ix;
+        }
+      }
+    }
+    if (hasHit) {
+      const int xa = static_cast<int>(xMin);
+      const int xb = static_cast<int>(xMax);
+      for (int sx = xa + (((sy / 2) & 1) * 2); sx <= xb; sx += 2) {
+        r.drawPixel(sx, sy, p.ink);
       }
     }
   }
 
-  // Right page-edge stack
-  const int edgeX = x + w - kEdgeW;
-  r.fillRect(edgeX, y + 3, kEdgeW - 1, h - 6, tooling);
-  r.fillRect(edgeX + 1, y + 4, 1, h - 8, coverFill);
-  r.fillRect(edgeX + 3, y + 5, 1, h - 10, coverFill);
-  r.drawRect(x, y, w, h, 2, p.ink);
+  // 2. Top fanned paper page block between front and back boards.
+  const QuadPt pageTopPts[4] = {{blX + 2, blY}, {brX, brY + 2}, {frX - 2, frY}, {hlX, hlY}};
+  fillHomeQuad(r, pageTopPts, pageBg);
+  for (int k = 1; k < 5; ++k) {
+    const float t = static_cast<float>(k) / 5.0f;
+    const int lx0 = static_cast<int>(std::lroundf(static_cast<float>(hlX) + static_cast<float>(blX + 2 - hlX) * t));
+    const int ly0 = static_cast<int>(std::lroundf(static_cast<float>(hlY) + static_cast<float>(blY - hlY) * t));
+    const int lx1 = static_cast<int>(std::lroundf(static_cast<float>(frX - 2) + static_cast<float>(brX - (frX - 2)) * t));
+    const int ly1 = static_cast<int>(std::lroundf(static_cast<float>(frY) + static_cast<float>(brY + 2 - frY) * t));
+    r.drawLine(lx0, ly0, lx1, ly1, 1, pageLine);
+  }
+  r.drawLine(blX, blY - 1, brX, brY, 2, p.ink);
+  r.drawLine(brX, brY, frX, frY - 1, 2, p.ink);
 
-  // Double gilt border inside front board
-  const int bx = x + kSpineW + 7;
-  const int by = y + 9;
-  const int bw = std::max(24, edgeX - bx - 5);
-  const int bh = std::max(36, h - 18);
-  r.drawRect(bx, by, bw, bh, 1, tooling);
-  r.drawRect(bx + 3, by + 3, bw - 6, bh - 6, 1, tooling);
-  r.fillRect(bx + 5, by + 5, 2, 2, tooling);
-  r.fillRect(bx + bw - 7, by + 5, 2, 2, tooling);
-  r.fillRect(bx + 5, by + bh - 7, 2, 2, tooling);
-  r.fillRect(bx + bw - 7, by + bh - 7, 2, 2, tooling);
+  // 3. Curved ribbed left spine.
+  const QuadPt spinePts[4] = {{blX, blY}, {hlX, hlY}, spBotH, spBotL};
+  fillHomeQuad(r, spinePts, coverFill);
+  for (int k = 0; k < 2; ++k) {
+    r.drawLine(blX + 4 + k, blY + 4, spBotL.x + 4 + k, spBotL.y - 4, 1, tooling);
+  }
+  for (int k = 1; k < 5; ++k) {
+    const float t = static_cast<float>(k) / 5.0f;
+    const int cy0 = static_cast<int>(std::lroundf(static_cast<float>(blY) + static_cast<float>(spBotL.y - blY) * t));
+    const int cy1 = static_cast<int>(std::lroundf(static_cast<float>(hlY) + static_cast<float>(spBotH.y - hlY) * t));
+    r.drawLine(blX + 2, cy0 - 2, hlX - 2, cy1 - 2, 2, tooling);
+    r.drawLine(blX + 2, cy0 + 2, hlX - 2, cy1 + 2, 1, tooling);
+  }
+  r.drawLine(blX, blY, spBotL.x, spBotL.y, 2, p.ink);
+  r.drawLine(blX, blY, hlX, hlY, 2, p.ink);
+  r.drawLine(spBotL.x, spBotL.y, spBotH.x, spBotH.y, 2, p.ink);
 
-  // Sparse stippled cloth texture behind medallion
-  for (int py = by + 7; py < by + bh - 7; py += 4) {
-    for (int px = bx + 7; px < bx + bw - 7; px += 4) {
-      r.drawPixel(px + (((py / 4) & 1) * 2), py, tooling);
+  // 4. Angled front board.
+  const QuadPt frontPts[4] = {{hlX, hlY}, {frX, frY}, frBotR, spBotH};
+  fillHomeQuad(r, frontPts, coverFill);
+
+  auto fpt = [&](float u, float v) -> QuadPt {
+    const float tx = static_cast<float>(hlX) + static_cast<float>(frX - hlX) * u;
+    const float ty = static_cast<float>(hlY) + static_cast<float>(frY - hlY) * u;
+    const float bxf = static_cast<float>(spBotH.x) + static_cast<float>(frBotR.x - spBotH.x) * u;
+    const float byf = static_cast<float>(spBotH.y) + static_cast<float>(frBotR.y - spBotH.y) * u;
+    return QuadPt{static_cast<int>(std::lroundf(tx + (bxf - tx) * v)),
+                  static_cast<int>(std::lroundf(ty + (byf - ty) * v))};
+  };
+
+  // Double gilt border projected onto the 3D front face.
+  static constexpr float kInsets[2][2] = {{0.08f, 0.055f}, {0.13f, 0.09f}};
+  for (int i = 0; i < 2; ++i) {
+    const float iu = kInsets[i][0];
+    const float iv = kInsets[i][1];
+    const QuadPt c0 = fpt(iu, iv);
+    const QuadPt c1 = fpt(1.0f - iu, iv);
+    const QuadPt c2 = fpt(1.0f - iu, 1.0f - iv);
+    const QuadPt c3 = fpt(iu, 1.0f - iv);
+    r.drawLine(c0.x, c0.y, c1.x, c1.y, 1, tooling);
+    r.drawLine(c1.x, c1.y, c2.x, c2.y, 1, tooling);
+    r.drawLine(c2.x, c2.y, c3.x, c3.y, 1, tooling);
+    r.drawLine(c3.x, c3.y, c0.x, c0.y, 1, tooling);
+  }
+
+  // Sparse stippled cloth texture inside the inner gilt frame.
+  for (int iv = 12; iv <= 88; iv += 5) {
+    const float v = static_cast<float>(iv) / 100.0f;
+    const float uShift = (((iv / 5) & 1) != 0) ? 0.025f : 0.0f;
+    for (int iu = 17; iu <= 83; iu += 6) {
+      const float u = static_cast<float>(iu) / 100.0f + uShift;
+      const QuadPt pt = fpt(u, v);
+      r.drawPixel(pt.x, pt.y, tooling);
     }
   }
 
-  // Centered medallion plate (wrapped + truncated per line so nothing ever clips).
-  const int px0 = bx + 5;
-  const int pw = std::max(20, bw - 10);
-  const int textAvail = std::max(12, pw - 10);
+  r.drawLine(hlX + 2, hlY + 2, spBotH.x + 2, spBotH.y - 2, 1, tooling);
+  r.drawLine(hlX, hlY, frX, frY, 2, p.ink);
+  r.drawLine(frX, frY, frBotR.x, frBotR.y, 2, p.ink);
+  r.drawLine(spBotH.x, spBotH.y, frBotR.x, frBotR.y, 2, p.ink);
+  r.drawLine(hlX, hlY, spBotH.x, spBotH.y, 2, p.ink);
+
+  // 5. Crisp centered title medallion (wider 80% span, truncated cleanly per line).
+  const QuadPt mc = fpt(0.5f, 0.46f);
+  const int pw = std::max(28, static_cast<int>(static_cast<float>(frX - hlX) * 0.80f));
+  const int textAvail = std::max(12, pw - 8);
   const int sLh = r.getLineHeight(SMALL_FONT_ID);
   const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
   const auto lines = r.wrappedText(SMALL_FONT_ID, safeTitle, textAvail, 3);
   const int lineCount = std::max(1, static_cast<int>(lines.size()));
-  const int plateH = std::max(66, lineCount * sLh + 28);
-  const int plateY = y + (h - plateH) / 2 - 6;
-  r.fillRect(px0, plateY, pw, plateH, coverFill);
-  r.drawRect(px0, plateY, pw, plateH, 1, tooling);
-  const int midX = px0 + pw / 2;
-  r.fillRect(midX - 16, plateY + 8, 32, 1, tooling);
-  r.fillRect(midX - 16, plateY + plateH - 9, 32, 1, tooling);
-  int ty = plateY + (plateH - static_cast<int>(lines.size()) * sLh) / 2;
+  const int ph = std::max(56, lineCount * sLh + 22);
+  const int px0 = mc.x - pw / 2;
+  const int py0 = mc.y - ph / 2;
+  r.fillRect(px0, py0, pw, ph, coverFill);
+  r.drawRect(px0, py0, pw, ph, 1, tooling);
+  r.fillRect(mc.x - 14, py0 + 6, 28, 1, tooling);
+  r.fillRect(mc.x - 14, py0 + ph - 7, 28, 1, tooling);
+  int ty = py0 + (ph - static_cast<int>(lines.size()) * sLh) / 2;
   for (const auto& rawLn : lines) {
     const std::string ln = truncateToWidth(r, SMALL_FONT_ID, rawLn, textAvail);
     const int lw = r.getTextWidth(SMALL_FONT_ID, ln.c_str(), EpdFontFamily::BOLD);
@@ -606,24 +721,23 @@ void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int
     ty += sLh;
   }
 
-  // Hanging V-notched bookmark ribbon at bottom edge.
+  // 6. Hanging V-notched bookmark ribbon emerging from bottom hinge edge.
   if (drawRibbon && h >= 120) {
-    constexpr int kRibW = 12;
+    const QuadPt rb = fpt(0.28f, 1.0f);
+    constexpr int kRibW = 10;
     constexpr int kRibH = 15;
-    const int ribX = x + kSpineW + 18;
-    const int ribY = y + h - 1;
     for (int ry = 0; ry < kRibH; ++ry) {
-      const int notch = (ry >= kRibH - 6) ? (ry - (kRibH - 6)) : 0;
+      const int notch = (ry >= kRibH - 5) ? (ry - (kRibH - 5)) : 0;
       if (notch == 0) {
-        r.fillRect(ribX, ribY + ry, kRibW, 1, p.ink);
+        r.fillRect(rb.x, rb.y + ry, kRibW, 1, p.ink);
         if (!p.night) {
-          r.drawPixel(ribX + 1, ribY + ry, tooling);
-          r.drawPixel(ribX + kRibW - 2, ribY + ry, tooling);
+          r.drawPixel(rb.x + 1, rb.y + ry, tooling);
+          r.drawPixel(rb.x + kRibW - 2, rb.y + ry, tooling);
         }
       } else {
         const int sw = std::max(1, (kRibW / 2) - notch);
-        r.fillRect(ribX, ribY + ry, sw, 1, p.ink);
-        r.fillRect(ribX + kRibW - sw, ribY + ry, sw, 1, p.ink);
+        r.fillRect(rb.x, rb.y + ry, sw, 1, p.ink);
+        r.fillRect(rb.x + kRibW - sw, rb.y + ry, sw, 1, p.ink);
       }
     }
   }
@@ -1319,7 +1433,7 @@ void HomeActivity::render(RenderLock&&) {
     firstRenderDone = true;
     return;
   }
-  // X4C OS v14.2 HomeActivity — Grid-locked 480x800 Swiss monograph × woodcut zine front page
+  // BOOKWORM v14.3 HomeActivity — Grid-locked 480x800 Swiss monograph × woodcut zine front page
   const auto p = x4c::makePalette(homeThemeId);
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
@@ -1356,11 +1470,11 @@ void HomeActivity::render(RenderLock&&) {
   drawHomeHeaderV2(renderer, pageWidth, headerBottom, sidePad, homeStreakDays, goalMet,
                    hasHomeClock ? homeClockBuf : nullptr, pctStr.c_str(), showBattPct, battPct, p);
 
-  // 2. Hero Spread (y=44..292): sculpted cover left, monograph copy + upper goal ring + segmented bar right
-  const int coverX = sidePad;  // 20
-  const int coverY = isPortrait ? 58 : (headerBottom + 10);
-  const int maxCoverW = isPortrait ? 148 : 100;
-  const int maxCoverH = isPortrait ? 204 : 146;
+  // 2. Hero Spread (y=44..292): 3D angled book left, monograph copy + upper goal ring + segmented bar right
+  const int coverX = isPortrait ? (sidePad - 2) : sidePad;
+  const int coverY = isPortrait ? 54 : (headerBottom + 10);
+  const int maxCoverW = isPortrait ? 152 : 100;
+  const int maxCoverH = isPortrait ? 224 : 146;
   const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
   const int heroProg = !recentBooks.empty() && continueReadingProgress >= 0
                            ? (continueReadingProgress > 100 ? 100 : continueReadingProgress)
@@ -1388,18 +1502,18 @@ void HomeActivity::render(RenderLock&&) {
   const int infoW = isPortrait ? kHeroRightW : std::max(80, infoRight - infoX);
 
   // Eyebrow: [ RESUME ] > (solid inverted when hero focused, bracketed outline when idle)
+  const int eyY = isPortrait ? 58 : coverY;
   const char* resumeTxt = recentBooks.empty() ? "READING" : "RESUME";
-  const int pillW =
-      drawHomeBracketPill(renderer, infoX, coverY, resumeTxt, cardSelected, p.ink, p.bg);
+  const int pillW = drawHomeBracketPill(renderer, infoX, eyY, resumeTxt, cardSelected, p.ink, p.bg);
   if (!recentBooks.empty()) {
     const int chx = infoX + pillW + 10;
-    const int chy = coverY + (smallLh + 2) / 2;
+    const int chy = eyY + (smallLh + 2) / 2;
     renderer.drawLine(chx, chy - 4, chx + 4, chy, 1, p.ink);
     renderer.drawLine(chx + 4, chy, chx, chy + 4, 1, p.ink);
   }
 
   const int barH = 14;
-  const int barY = coverY + maxCoverH - barH + 2;  // aligned level with cover bottom edge
+  const int barY = isPortrait ? 250 : (coverY + maxCoverH - barH + 2);  // level with standing book base
 
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
@@ -1407,11 +1521,11 @@ void HomeActivity::render(RenderLock&&) {
     // Daily goal ring sits UP beside title & author on portrait (opens full right lane for progress bar).
     constexpr int kRingOuterR = 40;
     const int ringCx = infoRight - kRingOuterR;  // 420
-    const int ringCy = coverY + 70;
+    const int ringCy = eyY + 70;
     const int textW = isPortrait ? ((ringCx - kRingOuterR - 12) - infoX) : infoW;
 
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), textW, 2);
-    int ty = coverY + smallLh + (isPortrait ? 12 : 6);
+    int ty = eyY + smallLh + (isPortrait ? 12 : 6);
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
@@ -1452,7 +1566,7 @@ void HomeActivity::render(RenderLock&&) {
     renderer.drawText(SMALL_FONT_ID, infoRight - pctLblW, barY + (barH - smallLh) / 2 + 1, pctLbl.c_str(), p.ink,
                       EpdFontFamily::BOLD);
   } else {
-    const int ty = coverY + smallLh + 18;
+    const int ty = eyY + smallLh + 18;
     renderer.drawText(UI_12_FONT_ID, infoX, ty, "Open Books", p.ink, EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, infoX, ty + titleLh + 6, "No active book yet", p.ink, EpdFontFamily::REGULAR);
     drawHomeSegmentedProgress(renderer, infoX, barY, infoW, barH, 0, p);
@@ -1461,25 +1575,19 @@ void HomeActivity::render(RenderLock&&) {
   const int heroRuleY = isPortrait ? 292 : (barY + barH + 10);
   renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
 
-  // 3. Five-Item Two-Line Editorial Index (01..05, y=294..534: 5 rows x 48px = 240px).
-  //    Calm instrument descriptors (zero nagging "due" counters), fixed columns, [ READY ] parked left of 02.
+  // 3. Clean Single-Line Editorial Index (01..05, y=294..514: 5 rows x 44px = 220px).
   struct TileSpec {
     const char* label;
-    const char* sub;
     int iconKind;
   };
   static constexpr TileSpec kHomeItems[5] = {
-      {"BOOKS", "Library · Reading Shelf", 0},
-      {"NEWS", "Morning Edition", 1},
-      {"STUDY", "InkCards · Practice", 2},
-      {"STATS", "Reading Logs & Analytics", 3},
-      {"SYSTEM", "Settings · Storage · Tools", 4},
+      {"BOOKS", 0}, {"NEWS", 1}, {"STUDY", 2}, {"STATS", 3}, {"SYSTEM", 4},
   };
 
   const int listTop = heroRuleY + 2;      // 294
-  const int rowH = isPortrait ? 48 : 34;
-  const int listH = 5 * rowH;             // 240
-  const int listRuleY = listTop + listH;  // 534
+  const int rowH = isPortrait ? 44 : 34;
+  const int listH = 5 * rowH;             // 220
+  const int listRuleY = listTop + listH;  // 514
   const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 
   for (int i = 0; i < 5; ++i) {
@@ -1496,15 +1604,8 @@ void HomeActivity::render(RenderLock&&) {
       renderer.fillRect(sidePad, ry, innerW, 1, p.ink);
     }
     drawHomeIconV2(renderer, kHomeItems[i].iconKind, sidePad + 8, ry + (rowH - 24) / 2, fg, bg);
-
-    const int titleX = sidePad + 46;
-    if (isPortrait) {
-      renderer.drawText(UI_10_FONT_ID, titleX, ry + 3, kHomeItems[i].label, fg, EpdFontFamily::BOLD);
-      renderer.drawText(SMALL_FONT_ID, titleX, ry + 24, kHomeItems[i].sub, fg, EpdFontFamily::REGULAR);
-    } else {
-      renderer.drawText(UI_10_FONT_ID, titleX, ry + (rowH - ui10Lh) / 2, kHomeItems[i].label, fg,
-                        EpdFontFamily::BOLD);
-    }
+    renderer.drawText(UI_10_FONT_ID, sidePad + 46, ry + (rowH - ui10Lh) / 2, kHomeItems[i].label, fg,
+                      EpdFontFamily::BOLD);
 
     // Symmetrical flush-right index column (01..05).
     char idxBuf[4] = {'0', static_cast<char>('1' + i), '\0', '\0'};
@@ -1512,7 +1613,7 @@ void HomeActivity::render(RenderLock&&) {
     const int idxX = infoRight - 4 - iw;
     renderer.drawText(UI_10_FONT_ID, idxX, ry + (rowH - ui10Lh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
 
-    // Parked [ READY ] pill centered vertically in its own right-hand slot clear of subtitle & 02.
+    // Parked [ READY ] pill centered vertically in its own right-hand slot clear of 02.
     if (i == 1 && homeMorningEdReady) {
       const int rw = renderer.getTextWidth(SMALL_FONT_ID, "[ READY ]", EpdFontFamily::BOLD);
       const int readyPillW = rw + 12;
@@ -1523,7 +1624,7 @@ void HomeActivity::render(RenderLock&&) {
   }
   renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
 
-  // 4. Printed Bottom Spread (y=536..footY, symmetric 20px outer margins):
+  // 4. Printed Bottom Spread (y=516..footY, 232px generous height, symmetric 20px outer margins):
   //    Left (20..236): ALL-TIME STATS | Center divider (x=249) | Right (262..460): full uncropped leaf.
   const int bandY = listRuleY + 2;
   const int bandH = footY - bandY;
@@ -1533,7 +1634,7 @@ void HomeActivity::render(RenderLock&&) {
     constexpr int divX = 249;
     constexpr int leafBoxX = 262;
     const int leafBoxW = infoRight - leafBoxX;  // 198 (x=262..460)
-    const int rowH2 = bandH >= 204 ? 38 : 34;
+    const int rowH2 = bandH >= 220 ? 40 : 34;
     const int hdrH = smallLh + 6;
     const int ledgerTotalH = hdrH + 4 * rowH2;
     const int hdrY = bandY + (bandH - ledgerTotalH) / 2;

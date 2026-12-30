@@ -98,21 +98,35 @@ int drawPillTag(const GfxRenderer& r, int fontId, int x, int y, const char* text
 }
 
 void drawBatteryGlyph(const GfxRenderer& r, int x, int y, uint16_t pct, bool ink) {
-  // Sharp 3-segment stepped 1-bit battery frame (30x12) readable at arm's length.
+  // Compact 36x12 X4C shrinking-joint battery glyph (filter, shrinking body, roll stripes, lit ember, smoke curl).
   const bool bg = !ink;
+  const int cy = y + 6;
   const uint16_t clamped = pct > 100u ? 100u : pct;
-  const int bodyW = 28;
-  const int bodyH = 12;
-  r.drawRect(x, y, bodyW, bodyH, 2, ink);
-  r.fillRect(x + 2, y + 2, bodyW - 4, bodyH - 4, bg);
-  // Crisp terminal nub on right edge.
-  r.fillRect(x + bodyW, y + 3, 2, 6, ink);
-  const int filledSegs = (clamped == 0u) ? 0 : (clamped <= 33u ? 1 : (clamped <= 66u ? 2 : 3));
-  constexpr int kSegW = 6;
-  constexpr int kSegGap = 2;
-  const int segH = bodyH - 6;  // 6px tall
-  for (int s = 0; s < filledSegs; ++s) {
-    r.fillRect(x + 3 + s * (kSegW + kSegGap), y + 3, kSegW, segH, ink);
+  r.fillRect(x, cy - 2, 7, 5, ink);
+  r.fillRect(x + 2, cy - 1, 1, 3, bg);
+  r.fillRect(x + 4, cy - 1, 1, 3, bg);
+  r.fillRect(x + 7, cy - 3, 1, 7, bg);
+  const int bodyLen = (clamped == 0u)
+                          ? 2
+                          : (clamped <= 10u ? 3 : (3 + ((static_cast<int>(clamped) - 10) * 21 + 45) / 90));
+  const int bx = x + 8;
+  for (int i = 0; i < bodyLen; ++i) {
+    const int halfH = (i < 9) ? 2 : 3;
+    r.fillRect(bx + i, cy - halfH, 1, halfH * 2 + 1, ink);
+  }
+  for (int i = 3; i < bodyLen - 1; i += 6) {
+    r.fillRect(bx + i, cy - 1, 1, 1, bg);
+    if (i + 1 < bodyLen) r.fillRect(bx + i + 1, cy, 1, 1, bg);
+  }
+  if (clamped > 0u) {
+    const int tipX = bx + bodyLen;
+    const int tipHalfH = (bodyLen > 9) ? 3 : 2;
+    r.fillRect(tipX, cy - tipHalfH, 1, tipHalfH * 2 + 1, bg);
+    r.fillRect(tipX + 1, cy - tipHalfH, 2, tipHalfH * 2 + 1, ink);
+    r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
+    r.fillRect(tipX + 2, cy - tipHalfH - 2, 1, 1, ink);
+    r.fillRect(tipX + 3, cy - tipHalfH - 3, 1, 1, ink);
+    r.fillRect(tipX + 2, cy - tipHalfH - 5, 1, 1, ink);
   }
 }
 
