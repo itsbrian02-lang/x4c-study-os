@@ -14185,8 +14185,6 @@ index 783df93..7c10013 100644
    void openSection(SettingsSection section);
  
 -  int listCount() const override { return static_cast<int>(SETTINGS_SECTION_COUNT); }
-+  static constexpr int kSystemMenuCount = 8;
-+
 +  int listCount() const override { return kSystemMenuCount; }
    void buildScreen(UiScreen& screen) override;
    void activateIndex(int index) override;
@@ -14195,6 +14193,8 @@ index 783df93..7c10013 100644
 +  void render(RenderLock&&) override;
  
   public:
++  static constexpr int kSystemMenuCount = 8;
++
    explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
 diff --git a/src/components/CatalogScreens.cpp b/src/components/CatalogScreens.cpp
 index 3cf27bd..2b0be70 100644
