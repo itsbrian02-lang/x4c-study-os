@@ -1189,194 +1189,61 @@ void GamesActivity::render(RenderLock&&) {
         break;
       }
 
-      // BOOKWORM v1.0: SD-streamed antique engraved 3D hero book (shelf_book.bin) + carved oak shelf (shelf_wood.bin)
+      // BOOKWORM v1.0: varied antique engraved 3D books (shelf_book[_1.._3].bin), real matching side previews
+      // (home_book[_1.._3].bin), carved oak shelf (shelf_wood.bin), and engraved woodcut spines (spine_0..3.bin).
       const int totalBooks = static_cast<int>(shelfVisible.size());
       const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
       const bool curDone = cur.progress >= 99;
-      const char* heroPlatePath =
-          p.night ? "/screensavers/shelf_book.bin" : "/screensavers/light/shelf_book.bin";
       const char* woodPlatePath =
           p.night ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
 
-      auto drawBookIn3dFrame = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
-        if (isHero) {
-          constexpr int kShelfBookW = 208;
-          constexpr int kShelfBookH = 304;
-          const int px = bx + (bw - kShelfBookW) / 2;
-          const int py = by + std::max(0, (bh - kShelfBookH) / 2);
-          if (x4c::streamPlateBin(renderer, heroPlatePath, px, py, kShelfBookW, kShelfBookH, p.ink, p.night)) {
-            x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), px + 116, py + 131, 96, 60, -0.195f, true);
-            return;
+      auto drawEngravedBook = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
+        const int plateW = isHero ? 208 : 152;
+        const int plateH = isHero ? 304 : 224;
+        const int px = bx + (bw - plateW) / 2;
+        const int py = by + std::max(0, (bh - plateH) / 2);
+        const uint8_t actPart =
+            bkItem.omniTotal >= 2u
+                ? x4c::computeActiveOmnibusPart(bkItem.omniDone, bkItem.omniTotal,
+                                                static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress))))
+                : 0u;
+        const uint32_t coverHash =
+            (bkItem.omniTotal >= 2u && actPart > 0u)
+                ? (bkItem.bookHash + static_cast<uint32_t>(actPart - 1u))
+                : bkItem.bookHash;
+        const char* varPath = x4c::bookPlatePath(p.night, isHero, coverHash);
+        const char* basePath = isHero
+                                   ? (p.night ? "/screensavers/shelf_book.bin" : "/screensavers/light/shelf_book.bin")
+                                   : (p.night ? "/screensavers/home_book.bin" : "/screensavers/light/home_book.bin");
+        const int tCx = isHero ? (px + 116) : (px + 85);
+        const int tCy = isHero ? (py + 131) : (py + 97);
+        const int tW = isHero ? 96 : 70;
+        const int tH = isHero ? 60 : 44;
+        const int tagCy = isHero ? (py + 206) : (py + 152);
+
+        if (x4c::streamPlateBin(renderer, varPath, px, py, plateW, plateH, p.ink, p.night)) {
+          const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
+          x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), tCx, tCy, tW, tH, -0.195f, true, tInk);
+          if (bkItem.omniTotal >= 2u && actPart > 0u) {
+            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, tInk);
           }
-        }
-        const std::string& bmpPath = bkItem.resolvedCoverPath;
-        if (bmpPath.empty()) {
-          const std::string bdg = bkItem.progress >= 99
-                                      ? std::string("DONE")
-                                      : (bkItem.progress == 0 ? std::string("NEW")
-                                                              : (std::to_string(bkItem.progress) + "%"));
-          x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
-                                 bkItem.author.empty() ? nullptr : bkItem.author.c_str(), bdg.c_str(),
-                                 bkItem.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero, bkItem.progress);
           return;
         }
-        const int spineW = isHero ? 18 : 10;
-        const int depth = isHero ? 12 : 7;
-        const int maxCovW = std::max(16, bw - spineW - depth - 4);
-        const int maxCovH = std::max(24, bh - depth - 4);
-        bool drewBmp = false;
-        HalFile cf;
-        if (Storage.openFileForRead("GAM", bmpPath, cf) && cf) {
-          Bitmap bmp(cf);
-          if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
-            const float fbw = static_cast<float>(bmp.getWidth());
-            const float fbh = static_cast<float>(bmp.getHeight());
-            const float targetAspect = static_cast<float>(maxCovW) / static_cast<float>(maxCovH);
-            const float bmpAspect = fbw / fbh;
-            float cropX = 0.0f;
-            float cropY = 0.0f;
-            if (!bmp.is1Bit()) {
-              if (bmpAspect > targetAspect) {
-                cropX = std::max(0.0f, std::min(0.45f, 1.0f - (targetAspect / bmpAspect)));
-              } else if (bmpAspect < targetAspect) {
-                cropY = std::max(0.0f, std::min(0.45f, 1.0f - (bmpAspect / targetAspect)));
-              }
-            }
-            const float effW = fbw * (1.0f - cropX);
-            const float effH = fbh * (1.0f - cropY);
-            float fit = std::min(static_cast<float>(maxCovW) / effW, static_cast<float>(maxCovH) / effH);
-            if (fit > 1.0f) fit = 1.0f;
-            const int dW = std::max(1, static_cast<int>(std::floor(effW * fit)));
-            const int dH = std::max(1, static_cast<int>(std::floor(effH * fit)));
-            const int frameW = dW + spineW + 4;
-            const int frameH = dH + 4;
-            const int totalW = frameW + depth;
-            const int totalH = frameH + depth;
-            const int fx = bx + (bw - totalW) / 2;
-            const int fy = by + depth + std::max(0, (bh - totalH) / 2);
-            const int frontR = fx + frameW - 1;
-            const int covX = fx + spineW + 2;
-            const int covY = fy + 2;
-
-            for (int d = 1; d <= depth; ++d) {
-              const int colTop = fy - d;
-              const int colBot = fy + frameH - 1 - d;
-              const bool isBackBoard = (d >= depth - 1);
-              renderer.fillRect(frontR + d, colTop, 1, colBot - colTop + 1, isBackBoard ? p.ink : p.bg);
-              renderer.drawPixel(frontR + d, colTop, p.ink);
-              renderer.drawPixel(frontR + d, colBot, p.ink);
-            }
-            for (int d = 1; d <= depth; ++d) {
-              const int xL = fx + d;
-              const int xR = frontR + d;
-              const bool isBackBoard = (d >= depth - 1);
-              renderer.fillRect(xL, fy - d, xR - xL + 1, 1, isBackBoard ? p.ink : p.bg);
-              renderer.drawPixel(xL, fy - d, p.ink);
-              renderer.drawPixel(xR, fy - d, p.ink);
-            }
-            for (int pg = 3; pg < depth - 1; pg += 3) {
-              const int py = fy - pg;
-              const int pxCorner = frontR + pg;
-              const int topLeft = fx + spineW + pg;
-              if (pxCorner >= topLeft) renderer.fillRect(topLeft, py, pxCorner - topLeft + 1, 1, p.ink);
-              const int yEnd = fy + frameH - 2 - pg;
-              if (yEnd >= py) renderer.fillRect(pxCorner, py, 1, yEnd - py + 1, p.ink);
-            }
-            for (int d = 1; d <= depth; ++d) {
-              const int xL = fx + d;
-              if (d < depth - 1) {
-                renderer.fillRect(xL, fy - d, spineW, 1, p.bg);
-                if (isHero && (d == 1 || d == 2)) renderer.drawPixel(xL + 2, fy - d, p.ink);
-                renderer.drawPixel(xL, fy - d, p.ink);
-                renderer.drawPixel(xL + spineW, fy - d, p.ink);
-              } else {
-                renderer.fillRect(xL, fy - d, spineW, 1, p.ink);
-              }
-            }
-
-            renderer.fillRect(fx, fy, frameW, frameH, p.bg);
-            const auto prevClip = renderer.getClipRect();
-            const int cL = std::max(covX, prevClip[0]);
-            const int cT = std::max(covY, prevClip[1]);
-            const int cW = std::max(0, std::min(covX + dW, prevClip[0] + prevClip[2]) - cL);
-            const int cH = std::max(0, std::min(covY + dH, prevClip[1] + prevClip[3]) - cT);
-            renderer.setClipRect(cL, cT, cW, cH);
-            // Physical white canvas under cover bitmap so non-Night cover art never double-inverts.
-            renderer.fillRect(covX, covY, dW, dH, false);
-            drewBmp = renderer.drawBitmap(bmp, covX, covY, dW, dH, cropX, cropY);
-            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
-            if (drewBmp) {
-              renderer.fillRect(fx, fy, spineW, frameH, p.bg);
-              if (isHero) {
-                for (int sy = fy + 2; sy < fy + frameH - 2; ++sy) {
-                  for (int dx = 0; dx < spineW; ++dx) {
-                    if (dx <= 2) {
-                      renderer.drawPixel(fx + dx, sy, p.ink);
-                    } else if (dx <= 6) {
-                      if (((dx + sy) & 1) == 0) renderer.drawPixel(fx + dx, sy, p.ink);
-                    } else if (dx <= 10) {
-                      if ((dx & 1) == 0 && (sy & 1) == 0) renderer.drawPixel(fx + dx, sy, p.ink);
-                    } else if (dx == 15) {
-                      renderer.drawPixel(fx + dx, sy, p.ink);
-                    }
-                  }
-                }
-                for (int rIdx = 0; rIdx < 5; ++rIdx) {
-                  const int ribY = fy + ((frameH * (rIdx + 1)) / 6);
-                  renderer.fillRect(fx + 1, ribY - 1, spineW - 2, 1, p.ink);
-                  renderer.fillRect(fx + 1, ribY, spineW - 2, 1, p.bg);
-                  renderer.fillRect(fx + 1, ribY + 1, spineW - 2, 1, p.ink);
-                }
-              } else {
-                for (int sy = fy + 2; sy < fy + frameH - 2; ++sy) {
-                  for (int dx = 0; dx < spineW; ++dx) {
-                    if (dx <= 1 || (dx <= 5 && ((dx + sy) & 1) == 0) || dx == spineW - 2) {
-                      renderer.drawPixel(fx + dx, sy, p.ink);
-                    }
-                  }
-                }
-              }
-              renderer.drawRect(fx, fy, frameW, frameH, 2, p.ink);
-              renderer.fillRect(covX - 1, fy + 2, 1, frameH - 4, p.ink);
-
-              if (isHero) {
-                renderer.fillRect(fx + 3, fy + frameH, frameW - 1, 3, p.ink);
-                for (int d = 1; d <= depth; ++d) {
-                  renderer.fillRect(frontR + d, fy + frameH - d, 1, 2, p.ink);
-                }
-                if (bkItem.progress > 0 && bkItem.progress < 100) {
-                  const int ribX = fx + spineW + 2;
-                  const int ribY = fy + frameH - 1;
-                  constexpr int kRibW = 14;
-                  constexpr int kRibH = 22;
-                  constexpr int kNotchH = 7;
-                  for (int ry = 0; ry < kRibH; ++ry) {
-                    if (ry < kRibH - kNotchH) {
-                      renderer.fillRect(ribX, ribY + ry, kRibW, 1, p.ink);
-                    } else {
-                      const int cut = ry - (kRibH - kNotchH) + 1;
-                      const int sideW = std::max(1, (kRibW / 2) - cut);
-                      renderer.fillRect(ribX, ribY + ry, sideW, 1, p.ink);
-                      renderer.fillRect(ribX + kRibW - sideW, ribY + ry, sideW, 1, p.ink);
-                    }
-                  }
-                  renderer.fillRect(ribX + 2, ribY + 1, 1, kRibH - kNotchH - 2, p.bg);
-                  renderer.fillRect(ribX + kRibW - 3, ribY + 1, 1, kRibH - kNotchH - 2, p.bg);
-                }
-              }
-            }
+        if ((coverHash % 4u) != 0u &&
+            x4c::streamPlateBin(renderer, basePath, px, py, plateW, plateH, p.ink, p.night)) {
+          x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), tCx, tCy, tW, tH, -0.195f, true, false);
+          if (bkItem.omniTotal >= 2u && actPart > 0u) {
+            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, false);
           }
+          return;
         }
-        x4c::safeClose(cf);
-        if (!drewBmp) {
-          const std::string bdg = bkItem.progress >= 99
-                                      ? std::string("DONE")
-                                      : (bkItem.progress == 0 ? std::string("NEW")
-                                                              : (std::to_string(bkItem.progress) + "%"));
-          x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
-                                 bkItem.author.empty() ? nullptr : bkItem.author.c_str(), bdg.c_str(),
-                                 bkItem.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero, bkItem.progress);
-        }
+        const std::string bdg = bkItem.progress >= 99
+                                    ? std::string("DONE")
+                                    : (bkItem.progress == 0 ? std::string("NEW")
+                                                            : (std::to_string(bkItem.progress) + "%"));
+        x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
+                               bkItem.author.empty() ? nullptr : bkItem.author.c_str(), bdg.c_str(),
+                               coverHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero, bkItem.progress);
       };
 
       const int heroW = 228;
@@ -1384,18 +1251,21 @@ void GamesActivity::render(RenderLock&&) {
       const int heroX = (screenW - heroW) / 2;
       const int heroY = 50;
       if (totalBooks > 1) {
+        // Real peeking previews of the actual previous and next volumes (no cover BMPs).
         const auto savedClip = renderer.getClipRect();
-        const int peekW = std::max(40, heroX - 14);
+        const int heroPlateL = heroX + (heroW - 208) / 2;   // 136
+        const int heroPlateR = heroPlateL + 208;            // 344
         const auto& prevBk = shelfVisible[static_cast<size_t>((shelfSel + totalBooks - 1) % totalBooks)];
-        renderer.setClipRect(0, 68, peekW, 296);
-        drawBookIn3dFrame(prevBk, heroX - 230, 80, 212, 272, false);
+        renderer.setClipRect(0, 74, std::max(1, heroPlateL - 10), 252);
+        drawEngravedBook(prevBk, -34, 92, 152, 224, false);
         renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
+
         const auto& nextBk = shelfVisible[static_cast<size_t>((shelfSel + 1) % totalBooks)];
-        renderer.setClipRect(screenW - peekW, 68, peekW, 296);
-        drawBookIn3dFrame(nextBk, heroX + heroW + 18, 80, 212, 272, false);
+        renderer.setClipRect(heroPlateR + 10, 74, std::max(1, screenW - (heroPlateR + 10)), 252);
+        drawEngravedBook(nextBk, heroPlateR + 12, 92, 152, 224, false);
         renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
       }
-      drawBookIn3dFrame(cur, heroX, heroY, heroW, heroH, true);
+      drawEngravedBook(cur, heroX, heroY, heroW, heroH, true);
 
       // Active book title, quiet metadata, and crisp segmented tick progress bar matching BOOKWORM Home.
       const std::string shownHeroTitle =
@@ -1452,7 +1322,8 @@ void GamesActivity::render(RenderLock&&) {
       constexpr int kPlankFaceH = 22;
       constexpr int kPlankBottomY = kPlankFrontTopY + kPlankFaceH;
       constexpr int kActiveLift = 14;
-      constexpr int kSpineGap = 2;
+      constexpr int kSpineW = 48;
+      constexpr int kSpineGap = 4;
       constexpr int kMaxSpines = 7;
 
       const int winCount = std::min(totalBooks, kMaxSpines);
@@ -1460,12 +1331,7 @@ void GamesActivity::render(RenderLock&&) {
       if (winStart < 0) winStart = 0;
       if (winStart + winCount > totalBooks) winStart = totalBooks - winCount;
 
-      int totalShelfW = 0;
-      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
-        const auto& sp = shelfVisible[static_cast<size_t>(winStart + sIdx)];
-        totalShelfW += 38 + static_cast<int>(sp.bookHash % 13u);
-        if (sIdx + 1 < winCount) totalShelfW += kSpineGap;
-      }
+      const int totalShelfW = winCount * kSpineW + std::max(0, winCount - 1) * kSpineGap;
       const int shelfStartX = (screenW - totalShelfW) / 2;
 
       const bool drewWoodPlate =
@@ -1495,7 +1361,6 @@ void GamesActivity::render(RenderLock&&) {
         }
       }
 
-      const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
       struct SpineLayout {
         int bkIdx = 0;
         int x = 0;
@@ -1511,48 +1376,14 @@ void GamesActivity::render(RenderLock&&) {
         const int bkIdx = winStart + sIdx;
         const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
         const bool isActive = (bkIdx == shelfSel);
-        const int spW = 38 + static_cast<int>(sp.bookHash % 13u);
-        const int spH = 112 + static_cast<int>((sp.bookHash >> 4) % 35u);
+        const int spH = 122 + static_cast<int>((sp.bookHash >> 4) % 31u);
         const int bottomY = isActive ? (kPlankSeatY - kActiveLift) : kPlankSeatY;
-        layouts[sIdx] = SpineLayout{bkIdx, curSpX, spW, spH, bottomY, bottomY - spH, isActive};
-        curSpX += spW + kSpineGap;
+        layouts[sIdx] = SpineLayout{bkIdx, curSpX, kSpineW, spH, bottomY, bottomY - spH, isActive};
+        curSpX += kSpineW + kSpineGap;
       }
 
-      auto drawTopCap = [&](int spX, int spY, int spW, int spH, bool showRightFace, bool isActiveBook) {
-        constexpr int kDepth = 9;
-        const int frontR = spX + spW - 1;
-        if (showRightFace) {
-          for (int d = 1; d <= kDepth; ++d) {
-            const int colTop = spY - d;
-            const int colBot = spY + spH - 1 - d;
-            const bool isBack = (d >= kDepth - 1);
-            renderer.fillRect(frontR + d, colTop, 1, colBot - colTop + 1, (isBack || isActiveBook) ? p.ink : p.bg);
-            renderer.drawPixel(frontR + d, colTop, p.ink);
-            renderer.drawPixel(frontR + d, colBot, p.ink);
-          }
-        }
-        for (int d = 1; d <= kDepth; ++d) {
-          const int xL = spX + d;
-          const int xR = frontR + d;
-          const bool isBack = (d >= kDepth - 1);
-          renderer.fillRect(xL, spY - d, xR - xL + 1, 1, isBack ? p.ink : p.bg);
-          renderer.drawPixel(xL, spY - d, p.ink);
-          renderer.drawPixel(xR, spY - d, p.ink);
-        }
-        for (int pg = 3; pg < kDepth - 1; pg += 3) {
-          const int py = spY - pg;
-          const int pxCorner = frontR + pg;
-          const int xStart = spX + pg + 2;
-          if (pxCorner >= xStart) renderer.fillRect(xStart, py, pxCorner - xStart + 1, 1, p.ink);
-          if (showRightFace && !isActiveBook) {
-            const int yEnd = spY + spH - 2 - pg;
-            if (yEnd >= py) renderer.fillRect(pxCorner, py, 1, yEnd - py + 1, p.ink);
-          }
-        }
-        renderer.fillRect(spX + 1, spY - 1, std::max(1, spW - 2), 1, p.ink);
-      };
-
       auto drawSpine = [&](const SpineLayout& lay, int listIdx) {
+        (void)listIdx;
         const auto& sp = shelfVisible[static_cast<size_t>(lay.bkIdx)];
         const int spX = lay.x;
         const int spY = lay.topY;
@@ -1560,134 +1391,51 @@ void GamesActivity::render(RenderLock&&) {
         const int spH = lay.h;
         const int spBot = lay.bottomY;
         const bool isActive = lay.active;
-        const uint32_t style = sp.bookHash % 4u;
-        const bool isRightmost = (listIdx == winCount - 1);
-        const bool showFullRight = isActive || isRightmost;
 
-        // Extend active spine cast shadow cleanly down to spBot (not spBot - 5).
+        // Subtle cast shadow along right edge when active spine is pulled up off the oak shelf.
         if (isActive) {
-          for (int sy = spY - 7; sy <= spBot; ++sy) {
-            renderer.fillRect(spX + spW + 9, sy, 2, 1, p.ink);
-            if ((sy & 1) == 0) renderer.drawPixel(spX + spW + 11, sy, p.ink);
-          }
-        } else if (!isRightmost) {
-          renderer.fillRect(spX + spW, spY, 2, spH, p.ink);
-        }
-
-        drawTopCap(spX, spY, spW, spH, showFullRight, isActive);
-
-        const bool textInk = isActive ? p.bg : p.ink;
-        if (isActive) {
-          renderer.fillRect(spX, spY, spW, spH, p.ink);
-          renderer.drawRect(spX, spY, spW, spH, 2, p.ink);
-          renderer.fillRect(spX + 3, spY + 6, spW - 6, 1, p.bg);
-          renderer.fillRect(spX + 3, spY + 9, spW - 6, 1, p.bg);
-          renderer.fillRect(spX + 3, spBot - 9, spW - 6, 1, p.bg);
-          renderer.fillRect(spX + 3, spBot - 7, spW - 6, 1, p.bg);
-        } else if (style == 0u) {
-          renderer.fillRect(spX, spY, spW, spH, p.bg);
-          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-          renderer.fillRect(spX + 3, spY + 2, 1, spH - 4, p.ink);
-          renderer.fillRect(spX + 4, spY + 2, 1, spH - 4, p.bg);
-          renderer.fillRect(spX + 2, spY + 6, spW - 4, 1, p.ink);
-          renderer.fillRect(spX + 2, spY + 7, spW - 4, 1, p.bg);
-          renderer.fillRect(spX + 2, spY + 8, spW - 4, 1, p.ink);
-          renderer.fillRect(spX + 2, spBot - 9, spW - 4, 1, p.ink);
-          renderer.fillRect(spX + 2, spBot - 8, spW - 4, 1, p.bg);
-          renderer.fillRect(spX + 2, spBot - 7, spW - 4, 1, p.ink);
-        } else if (style == 1u) {
-          renderer.fillRect(spX, spY, spW, spH, p.bg);
-          for (int sy = spY + 2; sy < spBot - 2; ++sy) {
-            for (int sx = spX + 2; sx < spX + spW - 2; ++sx) {
-              if (((sx + sy) & 1) == 0) renderer.drawPixel(sx, sy, p.ink);
-            }
-          }
-          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-          const int plateX = spX + 4;
-          const int plateY = spY + 11;
-          const int plateW = spW - 8;
-          const int plateH = std::max(28, (spBot - 9) - plateY);
-          renderer.fillRect(plateX, plateY, plateW, plateH, p.bg);
-          renderer.drawRect(plateX, plateY, plateW, plateH, 1, p.ink);
-        } else if (style == 2u) {
-          renderer.fillRect(spX, spY, spW, spH, p.bg);
-          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-          renderer.drawRect(spX + 3, spY + 2, spW - 6, spH - 4, 1, p.ink);
-          renderer.fillRect(spX + 3, spY + 5, spW - 6, 1, p.ink);
-          renderer.fillRect(spX + 3, spY + 7, spW - 6, 1, p.ink);
-          renderer.fillRect(spX + 3, spY + 9, spW - 6, 1, p.ink);
-          renderer.fillRect(spX + 3, spBot - 10, spW - 6, 1, p.ink);
-          renderer.fillRect(spX + 3, spBot - 8, spW - 6, 1, p.ink);
-          renderer.fillRect(spX + 3, spBot - 6, spW - 6, 1, p.ink);
-          renderer.drawRect(spX + 6, spBot - 37, spW - 12, 16, 1, p.ink);
-        } else {
-          renderer.fillRect(spX, spY, spW, spH, p.bg);
-          for (int sy = spY + 8; sy < spBot - 8; sy += 2) {
-            for (int sx = spX + 2; sx < spX + spW - 2; sx += 2) renderer.drawPixel(sx, sy, p.ink);
-          }
-          renderer.fillRect(spX, spY, spW, 7, p.ink);
-          renderer.fillRect(spX + 2, spY + 7, spW - 4, 1, p.bg);
-          renderer.fillRect(spX, spBot - 7, spW, 7, p.ink);
-          renderer.fillRect(spX + 2, spBot - 8, spW - 4, 1, p.bg);
-          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-          const int stripW = std::min(spW - 10, smallLh + 2);
-          const int stripX = spX + (spW - stripW) / 2;
-          renderer.fillRect(stripX, spY + 11, stripW, std::max(24, (spBot - 10) - (spY + 11)), p.bg);
-        }
-
-        if (!isActive) {
-          for (int sy = spY + 2; sy < spBot - 2; ++sy) {
+          for (int sy = spY + 6; sy <= spBot; ++sy) {
             if ((sy & 1) == 0) {
-              renderer.drawPixel(spX + 1, sy, p.ink);
-              renderer.drawPixel(spX + 2, sy, p.ink);
-              renderer.drawPixel(spX + spW - 2, sy, p.ink);
-              renderer.drawPixel(spX + spW - 3, sy, p.ink);
+              renderer.drawPixel(spX + spW + 1, sy, p.ink);
+              renderer.drawPixel(spX + spW + 3, sy, p.ink);
             } else {
-              renderer.drawPixel(spX + 1, sy, p.ink);
-              renderer.drawPixel(spX + spW - 2, sy, p.ink);
+              renderer.drawPixel(spX + spW + 2, sy, p.ink);
             }
           }
         }
 
-        // Proven v12.14 drawTextRotated90CW centering anchor math.
-        const int titleTopY = spY + 15;
-        const int titleBottomY = spBot - 41;
-        const int titleAvailH = titleBottomY - titleTopY;
-        if (titleAvailH >= 12) {
-          const std::string spTitle = formatSpineTitle(sp.title);
-          const std::string shownTitle =
-              renderer.truncatedText(SMALL_FONT_ID, spTitle.c_str(), titleAvailH, EpdFontFamily::REGULAR);
-          if (!shownTitle.empty()) {
-            const int tx = spX + (spW - smallLh) / 2;
-            const int tw = renderer.getTextWidth(SMALL_FONT_ID, shownTitle.c_str(), EpdFontFamily::REGULAR);
-            const int ty = titleBottomY - std::max(0, (titleAvailH - tw) / 2);
-            const auto sClip = renderer.getClipRect();
-            renderer.setClipRect(spX + 4, titleTopY - 1, std::max(1, spW - 8), titleAvailH + 2);
-            renderer.drawTextRotated90CW(SMALL_FONT_ID, tx, ty, shownTitle.c_str(), textInk, EpdFontFamily::REGULAR);
-            renderer.setClipRect(sClip[0], sClip[1], sClip[2], sClip[3]);
-          }
+        const char* spPath = x4c::spinePlatePath(p.night, sp.bookHash);
+        const bool drewPlate = x4c::streamSpinePlateBin(renderer, spPath, spX, spY, spH, p.ink, p.night);
+        if (!drewPlate) {
+          // Minimal fallback spine if SD plate files are missing.
+          const bool fFill = isActive ? p.ink : p.bg;
+          renderer.fillRect(spX, spY, spW, spH, fFill);
+          renderer.drawRect(spX, spY, spW, spH, isActive ? 2 : 1, p.ink);
         }
 
-        char mono[3] = {'B', 'K', '\0'};
-        x4c::formatArticleStrippedMonogram(sp.title, mono);
-        const int mw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
-        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, spBot - 39, mono, textInk, EpdFontFamily::BOLD);
+        // Physical text polarity inside the spotless middle cartouche of each engraved spine edition:
+        // Ivory vellum (variant 1) uses black ink; dark editions (0/2/3) use white ink.
+        const bool textInk = drewPlate ? x4c::bookPlateUsesBlackTitle(sp.bookHash) : (isActive ? p.bg : p.ink);
 
-        char idxStr[6];
-        const int shownNum = std::min(999, lay.bkIdx + 1);
-        std::snprintf(idxStr, sizeof(idxStr), "%02d", shownNum);
-        const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxStr, EpdFontFamily::REGULAR);
-        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, spBot - 25, idxStr, textInk, EpdFontFamily::REGULAR);
+        const int titleTopY = spY + 30;
+        const int titleBottomY = spBot - 52;
+        if (titleBottomY - titleTopY >= 14) {
+          const std::string spTitle = formatSpineTitle(sp.title);
+          x4c::drawVerticalTitleOnSpine(renderer, spTitle.c_str(), spX + (spW / 2), titleTopY, titleBottomY,
+                                        textInk);
+        }
 
+        // Quiet progress hairline right along the bottom tail band of each standing book.
         if (sp.progress > 0) {
-          const int barX = spX + 4;
-          const int barW = std::max(6, spW - 8);
-          const int barY = spBot - 5;
-          renderer.drawRect(barX, barY, barW, 3, 1, textInk);
-          const int pfw = std::max(1, ((barW - 2) * std::min(100, sp.progress)) / 100);
+          const int barX = spX + 8;
+          const int barW = spW - 16;
+          const int barY = spBot - 6;
+          renderer.fillRect(barX, barY, barW, 3, textInk ? false : true);
+          const int pfw = std::max(2, ((barW - 2) * std::min(100, sp.progress)) / 100);
           renderer.fillRect(barX + 1, barY + 1, pfw, 1, textInk);
         }
 
+        // Clear pointer notch seated on the carved oak front edge under the active book.
         if (isActive) {
           const int triCx = spX + spW / 2;
           for (int row = 0; row < 8; ++row) {

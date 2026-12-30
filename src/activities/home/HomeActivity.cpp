@@ -424,27 +424,43 @@ void drawHomeIconV2(const GfxRenderer& r, int iconKind, int x, int y, bool fg, b
   }
 }
 
-// Streams SD-authored antique engraved 3D book plate (home_book.bin / light/home_book.bin, 152x224 = 4,256 B)
-// and sets the clean perspective-tilted title straight inside the dark leather title bed.
-// Falls back cleanly to x4c::drawHardcoverBook() if the SD plate is missing or wrong size.
+// Streams SD-authored antique engraved 3D book plate (home_book[_1.._3].bin, 152x224 = 4,256 B)
+// chosen deterministically by (bookHash + activeOmniPart - 1) % 4 so each omnibus partition gets its own
+// engraved edition and Home matches the Bookshelf volume identically.
 void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNull, int x, int y, int maxW, int maxH,
-                                 const char* fallbackTitle, int heroProg, const x4c::Palette& p) {
+                                 const char* fallbackTitle, int heroProg, const x4c::Palette& p,
+                                 uint8_t activeOmniPart = 0u, uint8_t omniTotal = 0u) {
+  const uint32_t fHash = (bkOrNull == nullptr)
+                             ? 2166136261u
+                             : inkcards::BookLedger::computeBookHash(bkOrNull->path, bkOrNull->title);
+  const uint32_t coverHash =
+      (omniTotal >= 2u && activeOmniPart > 0u) ? (fHash + static_cast<uint32_t>(activeOmniPart - 1u)) : fHash;
   constexpr int kPlateW = 152;
   constexpr int kPlateH = 224;
   if (maxW >= kPlateW && maxH >= kPlateH) {
     const bool isNight = p.night;
-    const char* platePath = isNight ? "/screensavers/home_book.bin" : "/screensavers/light/home_book.bin";
-    if (x4c::streamPlateBin(r, platePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
-      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true);
+    const char* varPath = x4c::bookPlatePath(isNight, false, coverHash);
+    const char* basePath = isNight ? "/screensavers/home_book.bin" : "/screensavers/light/home_book.bin";
+    const bool ok = x4c::streamPlateBin(r, varPath, x, y, kPlateW, kPlateH, p.ink, isNight);
+    if (ok) {
+      const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
+      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, tInk);
+      if (omniTotal >= 2u && activeOmniPart > 0u) {
+        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, tInk);
+      }
+      return;
+    }
+    if ((coverHash % 4u) != 0u && x4c::streamPlateBin(r, basePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
+      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, false);
+      if (omniTotal >= 2u && activeOmniPart > 0u) {
+        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, false);
+      }
       return;
     }
   }
-  const uint32_t fHash = (bkOrNull == nullptr)
-                             ? 2166136261u
-                             : inkcards::BookLedger::computeBookHash(bkOrNull->path, bkOrNull->title);
   const char* fAuth = (bkOrNull == nullptr || bkOrNull->author.empty()) ? nullptr : bkOrNull->author.c_str();
-  x4c::drawHardcoverBook(r, x, y, maxW, maxH, fallbackTitle, fAuth, nullptr, fHash, p, SMALL_FONT_ID, SMALL_FONT_ID,
-                         true, heroProg);
+  x4c::drawHardcoverBook(r, x, y, maxW, maxH, fallbackTitle, fAuth, nullptr, coverHash, p, SMALL_FONT_ID,
+                         SMALL_FONT_ID, true, heroProg);
 }
 
 }  // namespace
@@ -1185,9 +1201,13 @@ void HomeActivity::render(RenderLock&&) {
                            : 0;
   int coverW = maxCoverW;
   int coverH = maxCoverH;
+  const uint8_t heroOmniPart =
+      homeLastBookOmniTotal >= 2u
+          ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
+          : 0u;
   const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
   drawHomeBookPlateOrFallback(renderer, recentBooks.empty() ? nullptr : &recentBooks.front(), coverX, coverY,
-                              coverW, coverH, fTitle, heroProg, p);
+                              coverW, coverH, fTitle, heroProg, p, heroOmniPart, homeLastBookOmniTotal);
 
   constexpr int kHeroRightX = 186;
   constexpr int kHeroRightEdge = 460;

@@ -1095,6 +1095,9 @@ uint32_t plateGlyphBits(char ch, int& outW) {
     case ':':
       outW = 1;
       return 0x01000200u;
+    case '/':
+      outW = 5;
+      return 0x02221110u;
     default:
       outW = 0;
       return 0u;
@@ -1245,7 +1248,7 @@ bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int max
 }  // namespace
 
 void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, int centerY, int bedW, int bedH,
-                          float slope, bool allowScale2) {
+                          float slope, bool allowScale2, bool titleInk) {
   char cleaned[96] = {};
   plateCleanUpper(title, cleaned, sizeof(cleaned));
 
@@ -1306,9 +1309,8 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
   const int totalH = lineCount * charH + (lineCount - 1) * chosen.gapY;
   const int topY = centerY - (totalH / 2);
 
-  // Dark leather bed inside home_book.bin / shelf_book.bin is always physical black in both themes;
-  // GfxRenderer state false is always physical white ink.
-  constexpr bool kWhiteInk = false;
+  // Physical polarity in GfxRenderer: false = white ink (dark editions 0/2/3), true = black ink (ivory edition 1).
+  const bool glyphInk = titleInk;
   for (int li = 0; li < lineCount; ++li) {
     const char* text = lines[li];
     const int lw = plateLineWidth(text, chosen.scale, chosen.track, chosen.boldX);
@@ -1332,13 +1334,263 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
               const int px = cursorX + rx * chosen.scale + sx;
               const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
               const int py = lyBase + ry * chosen.scale + sy + tiltDy;
-              r.drawPixel(px, py, kWhiteInk);
+              r.drawPixel(px, py, glyphInk);
             }
           }
         }
       }
       cursorX += gw * chosen.scale + chosen.boldX + chosen.track;
     }
+  }
+}
+
+const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
+  const uint32_t v = bookHash % 4u;
+  if (isShelf) {
+    if (isNight) {
+      switch (v) {
+        case 1u:
+          return "/screensavers/shelf_book_1.bin";
+        case 2u:
+          return "/screensavers/shelf_book_2.bin";
+        case 3u:
+          return "/screensavers/shelf_book_3.bin";
+        default:
+          return "/screensavers/shelf_book.bin";
+      }
+    }
+    switch (v) {
+      case 1u:
+        return "/screensavers/light/shelf_book_1.bin";
+      case 2u:
+        return "/screensavers/light/shelf_book_2.bin";
+      case 3u:
+        return "/screensavers/light/shelf_book_3.bin";
+      default:
+        return "/screensavers/light/shelf_book.bin";
+    }
+  }
+  if (isNight) {
+    switch (v) {
+      case 1u:
+        return "/screensavers/home_book_1.bin";
+      case 2u:
+        return "/screensavers/home_book_2.bin";
+      case 3u:
+        return "/screensavers/home_book_3.bin";
+      default:
+        return "/screensavers/home_book.bin";
+    }
+  }
+  switch (v) {
+    case 1u:
+      return "/screensavers/light/home_book_1.bin";
+    case 2u:
+      return "/screensavers/light/home_book_2.bin";
+    case 3u:
+      return "/screensavers/light/home_book_3.bin";
+    default:
+      return "/screensavers/light/home_book.bin";
+  }
+}
+
+const char* spinePlatePath(bool isNight, uint32_t bookHash) {
+  const uint32_t v = bookHash % 4u;
+  if (isNight) {
+    switch (v) {
+      case 1u:
+        return "/screensavers/spine_1.bin";
+      case 2u:
+        return "/screensavers/spine_2.bin";
+      case 3u:
+        return "/screensavers/spine_3.bin";
+      default:
+        return "/screensavers/spine_0.bin";
+    }
+  }
+  switch (v) {
+    case 1u:
+      return "/screensavers/light/spine_1.bin";
+    case 2u:
+      return "/screensavers/light/spine_2.bin";
+    case 3u:
+      return "/screensavers/light/spine_3.bin";
+    default:
+      return "/screensavers/light/spine_0.bin";
+  }
+}
+
+bool bookPlateUsesBlackTitle(uint32_t bookHash) { return (bookHash % 4u) == 1u; }
+
+bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int targetH, bool ink,
+                         bool drawBit) {
+  constexpr int kWidth = 48;
+  constexpr int kSrcH = 152;
+  constexpr uint32_t kRowBytes = 6u;  // 48 / 8
+  constexpr uint32_t kExpectedBytes = kRowBytes * static_cast<uint32_t>(kSrcH);
+  if (!path || targetH < 88) return false;
+  if (targetH > kSrcH) targetH = kSrcH;
+
+  HalFile f;
+  if (!Storage.openFileForRead("X4C", path, f) || !f) {
+    x4c::safeClose(f);
+    return false;
+  }
+  if (f.size() != kExpectedBytes) {
+    x4c::safeClose(f);
+    return false;
+  }
+
+  // Keep rounded arch cap (rows 0..28) and bottom cords/rosette (rows 100..151) intact;
+  // trim only from the uniform middle title panel (rows 29..99) for crisp varied heights.
+  constexpr int kTopKeep = 29;
+  constexpr int kBotStart = 100;
+  constexpr int kBotKeep = kSrcH - kBotStart;  // 52
+  const int midKeep = targetH - kTopKeep - kBotKeep;
+  const int midSkip = (kBotStart - kTopKeep) - midKeep;
+  const int skipStart = kTopKeep + (midKeep / 2);
+  const int skipEnd = skipStart + midSkip;
+
+  uint8_t rowBuf[kRowBytes] = {};
+  int outRow = 0;
+  for (int srcRow = 0; srcRow < kSrcH; ++srcRow) {
+    if (f.read(rowBuf, kRowBytes) != static_cast<int>(kRowBytes)) {
+      x4c::safeClose(f);
+      return false;
+    }
+    if (srcRow >= skipStart && srcRow < skipEnd) continue;
+    const int dy = destY + outRow;
+    ++outRow;
+    int runStart = -1;
+    for (int col = 0; col < kWidth; ++col) {
+      const bool bitOn = ((rowBuf[col >> 3] >> (7 - (col & 7))) & 1u) != 0u;
+      if (bitOn == drawBit) {
+        if (runStart < 0) runStart = col;
+      } else if (runStart >= 0) {
+        r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      r.fillRect(destX + runStart, dy, kWidth - runStart, 1, ink);
+    }
+  }
+  x4c::safeClose(f);
+  return true;
+}
+
+void drawVerticalTitleOnSpine(const GfxRenderer& r, const char* title, int centerX, int topY, int botY,
+                              bool titleInk) {
+  const int availH = botY - topY;
+  if (availH < 12) return;
+
+  char cleaned[64] = {};
+  plateCleanUpper(title, cleaned, sizeof(cleaned));
+
+  // Choose the crispest scale/tracking that keeps the full title legible vertically inside the spine label.
+  int scale = 1;
+  int track = 1;
+  if (plateLineWidth(cleaned, 1, 2, 0) <= availH) {
+    track = 2;
+  }
+  char shown[64] = {};
+  std::memcpy(shown, cleaned, sizeof(shown));
+  if (plateLineWidth(shown, scale, track, 0) > availH) {
+    size_t len = std::strlen(shown);
+    while (len > 1u) {
+      char probe[64] = {};
+      std::memcpy(probe, shown, len);
+      if (len + 2u < sizeof(probe)) {
+        probe[len] = '.';
+        probe[len + 1u] = '.';
+        probe[len + 2u] = '\0';
+      } else {
+        probe[len] = '\0';
+      }
+      if (plateLineWidth(probe, scale, track, 0) <= availH) {
+        std::memcpy(shown, probe, std::strlen(probe) + 1u);
+        break;
+      }
+      --len;
+    }
+  }
+
+  const int totalLen = plateLineWidth(shown, scale, track, 0);
+  const int startY = botY - std::max(0, (availH - totalLen) / 2);
+  const int leftX = centerX - (6 * scale) / 2;
+
+  // Rotate each 5x6 glyph 90 deg CCW so titles read cleanly bottom-to-top up the spine.
+  int cursorY = startY;
+  for (size_t i = 0u; shown[i] != '\0'; ++i) {
+    const char ch = shown[i];
+    if (ch == ' ') {
+      cursorY -= 3 * scale + track;
+      continue;
+    }
+    int gw = 0;
+    const uint32_t bits = plateGlyphBits(ch, gw);
+    if (gw <= 0) continue;
+    for (int ry = 0; ry < 6; ++ry) {
+      for (int rx = 0; rx < gw; ++rx) {
+        const int bitIdx = 29 - (ry * 5 + rx);
+        if (((bits >> bitIdx) & 1u) == 0u) continue;
+        const int px = leftX + ry * scale;
+        const int py = cursorY - rx * scale;
+        if (py >= topY && py <= botY) r.drawPixel(px, py, titleInk);
+      }
+    }
+    cursorY -= gw * scale + track;
+  }
+}
+
+void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t totalParts, int centerX,
+                               int centerY, float slope, bool titleInk) {
+  if (totalParts < 2u || activePart == 0u) return;
+  char tag[24] = {};
+  const unsigned shownPart = activePart > totalParts ? totalParts : activePart;
+  std::snprintf(tag, sizeof(tag), "BOOK %u/%u", shownPart, static_cast<unsigned>(totalParts));
+
+  const int track = 1;
+  const int tw = plateLineWidth(tag, 1, track, 0);
+  const int padX = 5;
+  const int padY = 3;
+  const int halfW = (tw / 2) + padX;
+  const int halfH = 3 + padY;
+  const bool bgFill = !titleInk;  // Dark plate for white text (0/2/3), ivory plate for black text (1).
+
+  // Tilted clean cartouche strip + 1px border so stippled leather never interferes with lettering.
+  for (int dx = -halfW; dx <= halfW; ++dx) {
+    const int px = centerX + dx;
+    const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(dx) * slope));
+    const int y0 = centerY - halfH + tiltDy;
+    const int y1 = centerY + halfH + tiltDy;
+    for (int py = y0; py <= y1; ++py) {
+      const bool onEdge = (dx == -halfW || dx == halfW || py == y0 || py == y1);
+      r.drawPixel(px, py, onEdge ? titleInk : bgFill);
+    }
+  }
+
+  int cursorX = centerX - (tw / 2);
+  const int lyBase = centerY - 3;
+  for (size_t i = 0u; tag[i] != '\0'; ++i) {
+    const char ch = tag[i];
+    if (ch == ' ') {
+      cursorX += 3 + track;
+      continue;
+    }
+    int gw = 0;
+    const uint32_t bits = plateGlyphBits(ch, gw);
+    if (gw <= 0) continue;
+    for (int ry = 0; ry < 6; ++ry) {
+      for (int rx = 0; rx < gw; ++rx) {
+        const int bitIdx = 29 - (ry * 5 + rx);
+        if (((bits >> bitIdx) & 1u) == 0u) continue;
+        const int px = cursorX + rx;
+        const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
+        r.drawPixel(px, lyBase + ry + tiltDy, titleInk);
+      }
+    }
+    cursorX += gw + track;
   }
 }
 

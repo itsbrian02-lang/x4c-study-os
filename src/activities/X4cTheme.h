@@ -98,8 +98,24 @@ bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const Plate
 void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const PlateQuadPt quad[4], const Palette& p,
                              int fontSmall);
 // Renders an antique uppercase title (perspective-tilted to match the engraved 3D leather cover)
-// directly inside the dark leather title bed of home_book.bin / shelf_book.bin in pure white ink.
+// directly inside the title bed of home_book/shelf_book plates.
+// titleInk=false is physical white ink (dark editions 0/2/3); titleInk=true is physical black ink (ivory edition 1).
 void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, int centerY, int bedW, int bedH,
-                          float slope = -0.195f, bool allowScale2 = true);
+                          float slope = -0.195f, bool allowScale2 = true, bool titleInk = false);
+// Deterministic antique book edition helpers (0=baroque dark, 1=ivory vellum, 2=quarter-bound cloth, 3=obsidian).
+const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash);
+const char* spinePlatePath(bool isNight, uint32_t bookHash);
+bool bookPlateUsesBlackTitle(uint32_t bookHash);
+// Streams a 48x152 MSB-first 1bpp antique woodcut standing spine (6 B/row stack buffer, zero heap, safeClose only),
+// preserving top arch cap & bottom medallion verbatim while cleanly trimming the flat middle panel to targetH.
+bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int targetH, bool ink,
+                         bool drawBit);
+// Draws a crisp bottom-to-top antique uppercase spine title reusing the 144 B 5x6 glyph set (zero extra Flash).
+void drawVerticalTitleOnSpine(const GfxRenderer& r, const char* title, int centerX, int topY, int botY,
+                              bool titleInk);
+// Draws a tilted engraved omnibus partition nameplate (e.g., "BOOK 2/4") directly below the bottom scroll
+// on home_book/shelf_book plates using the matching 5x6 uppercase script.
+void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t totalParts, int centerX,
+                               int centerY, float slope = -0.195f, bool titleInk = false);
 
 }  // namespace x4c
