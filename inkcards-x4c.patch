@@ -3883,7 +3883,7 @@ new file mode 100644
 index 0000000..8ac3816
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,1017 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -4773,6 +4773,133 @@ index 0000000..8ac3816
 +  }
 +}
 +
++// Reusable Bookworm-style procedural hardcover book renderer (Night Ink safe).
++// Shared by SHELF carousel (compact=false) and Home RESUME thumbnail (compact=true).
++inline void drawHardcoverBook(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
++                              const char* author, const char* badge, uint32_t bookHash, const Palette& p,
++                              int fontTitle, int fontSmall, bool compact = false) {
++  if (w < 40 || h < 56) return;
++  // 1. Offset 50%-dithered drop shadow (+6px full, +3px compact).
++  const int shOff = compact ? 3 : 6;
++  for (int sy = y + shOff; sy < y + h + shOff; sy += 2) {
++    for (int sx = x + w; sx < x + w + shOff; sx += 2) {
++      r.drawPixel(sx, sy, p.ink);
++    }
++  }
++  for (int sy = y + h; sy < y + h + shOff; ++sy) {
++    for (int sx = x + shOff; sx < x + w + shOff; sx += 2) {
++      r.drawPixel(sx + (sy & 1), sy, p.ink);
++    }
++  }
++
++  // 2. Outer cover fill & 2px border + left spine band with crease and groove.
++  r.fillRect(x, y, w, h, p.bg);
++  const int spineW = compact ? std::max(8, w / 9) : 14;
++  r.fillRect(x + 2, y + 2, spineW - 2, h - 4, p.ink);
++  // Subtle horizontal spine bands on the dark spine strip
++  const int topBand = y + (compact ? 12 : 24);
++  const int botBand = y + h - (compact ? 14 : 26);
++  r.fillRect(x + 3, topBand, std::max(2, spineW - 4), 2, p.bg);
++  r.fillRect(x + 3, botBand, std::max(2, spineW - 4), 2, p.bg);
++  // 1px vertical crease + 1px inner groove
++  r.fillRect(x + spineW, y + 2, 1, h - 4, p.ink);
++  r.fillRect(x + spineW + 2, y + 2, 1, h - 4, p.ink);
++  r.drawRect(x, y, w, h, 2, p.ink);
++
++  // 3. Cover interior 1-bit geometric Bookworm pattern (selected by bookHash % 4).
++  const int covX = x + spineW + 3;
++  const int covY = y + 3;
++  const int covW = std::max(8, x + w - 3 - covX);
++  const int covH = std::max(8, y + h - 3 - covY);
++  const uint32_t pat = bookHash % 4u;
++  if (pat == 0u) {
++    // Bold checkerboard (12x12 full, 8x8 compact)
++    const int cellSz = compact ? 8 : 12;
++    for (int py = 0; py < covH; py += cellSz) {
++      for (int px = 0; px < covW; px += cellSz) {
++        if (((px / cellSz) + (py / cellSz)) % 2 == 0) {
++          r.fillRect(covX + px, covY + py, std::min(cellSz, covW - px), std::min(cellSz, covH - py), p.ink);
++        }
++      }
++    }
++  } else if (pat == 1u) {
++    // Bold 45-degree diagonal stripes (6px black / 6px white)
++    for (int py = 0; py < covH; ++py) {
++      for (int px = 0; px < covW; ++px) {
++        if (((px + py) / 6) % 2 == 0) {
++          r.drawPixel(covX + px, covY + py, p.ink);
++        }
++      }
++    }
++  } else if (pat == 2u) {
++    // Fine 25% stipple dots
++    for (int py = 0; py < covH; py += 2) {
++      for (int px = 0; px < covW; px += 2) {
++        r.drawPixel(covX + px, covY + py, p.ink);
++      }
++    }
++  } else {
++    // Classic linen crosshatch
++    const int step = compact ? 5 : 6;
++    for (int px = 0; px < covW; px += step) {
++      r.fillRect(covX + px, covY, 1, covH, p.ink);
++    }
++    for (int py = 0; py < covH; py += step) {
++      r.fillRect(covX, covY + py, covW, 1, p.ink);
++    }
++  }
++
++  // 4. Centered white inset title plate with double border.
++  const int plateM = compact ? 10 : 18;
++  const int plX = covX + plateM;
++  const int plY = covY + (compact ? 18 : 34);
++  const int plW = std::max(16, covW - 2 * plateM);
++  const int plH = std::max(28, covH - (compact ? 36 : 68));
++  r.fillRect(plX, plY, plW, plH, p.bg);
++  r.drawRect(plX, plY, plW, plH, 2, p.ink);
++  r.drawRect(plX + 4, plY + 4, std::max(4, plW - 8), std::max(4, plH - 8), 1, p.ink);
++
++  const int innerPad = compact ? 6 : 10;
++  const int twAvail = std::max(12, plW - 2 * innerPad);
++  const int tLh = r.getLineHeight(fontTitle);
++  const int sLh = r.getLineHeight(fontSmall);
++  int curY = plY + (compact ? 10 : 18);
++  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
++  const auto tLines = r.wrappedText(fontTitle, safeTitle, twAvail, compact ? 2 : 3);
++  for (const auto& ln : tLines) {
++    if (curY + tLh > plY + plH - (compact ? 10 : 46)) break;
++    const int lw = r.getTextWidth(fontTitle, ln.c_str(), EpdFontFamily::BOLD);
++    const int lx = plX + std::max(4, (plW - lw) / 2);
++    r.drawText(fontTitle, lx, curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++    curY += tLh;
++  }
++
++  if (!compact) {
++    curY += 6;
++    const int ruleW = std::max(24, plW / 2);
++    r.fillRect(plX + (plW - ruleW) / 2, curY, ruleW, 1, p.ink);
++    curY += 10;
++    if (author && author[0] != '\0' && curY + sLh <= plY + plH - 36) {
++      std::string aStr = author;
++      if (r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR) > twAvail) {
++        while (aStr.size() > 3u &&
++               r.getTextWidth(fontSmall, (aStr + "...").c_str(), EpdFontFamily::REGULAR) > twAvail) {
++          aStr.pop_back();
++        }
++        aStr += "...";
++      }
++      const int aw = r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR);
++      r.drawText(fontSmall, plX + std::max(4, (plW - aw) / 2), curY, aStr.c_str(), p.ink, EpdFontFamily::REGULAR);
++    }
++    if (badge && badge[0] != '\0') {
++      const int bw = r.getTextWidth(fontSmall, badge, EpdFontFamily::BOLD);
++      const int bx = plX + std::max(4, (plW - (bw + 14)) / 2);
++      const int by = plY + plH - sLh - 14;
++      drawPillTag(r, fontSmall, bx, by, badge, p.ink, p.bg, 7, 2);
++    }
++  }
++}
++
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
 index 9e59ed5..7316eee 100644
@@ -4903,7 +5030,7 @@ index 9e59ed5..7316eee 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.5 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.6 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5186,7 +5313,7 @@ new file mode 100644
 index 0000000..09cd97f
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1825 @@
+@@ -0,0 +1,1999 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -5674,14 +5801,24 @@ index 0000000..09cd97f
 +    const std::string& lg = na.size() < nb.size() ? nb : na;
 +    return sh.size() >= 4u && lg.compare(0u, sh.size(), sh) == 0 && isSep(lg[sh.size()]);
 +  };
++  auto fnvHash = [](const std::string& s) -> uint32_t {
++    uint32_t h = 2166136261u;
++    for (unsigned char ch : s) {
++      h ^= static_cast<uint32_t>(ch);
++      h *= 16777619u;
++    }
++    return h == 0u ? 1u : h;
++  };
 +  for (const auto& bk : RECENT_BOOKS.getBooks()) {
 +    if (RecentBooksStore::isMissing(bk)) continue;
 +    ShelfItem it;
 +    it.path = bk.path;
 +    it.title = bk.title.empty() ? bk.path : bk.title;
++    it.author = bk.author;
 +    const int p = loadBookProgress(bk.path);
 +    it.progress = p > 0 ? std::min(100, p) : 0;
 +    it.minutes = (!lastTitle.empty() && titlesMatch(bk.title, lastTitle)) ? lastMins : 0u;
++    it.bookHash = fnvHash(bk.path);
 +    shelfItems.push_back(std::move(it));
 +  }
 +  sortReadShelf();
@@ -6056,8 +6193,11 @@ index 0000000..09cd97f
 +      return requestUpdate();
 +    }
 +    if (screen == Screen::ReadShelf) {
-+      shelfFilterMode = static_cast<uint8_t>((shelfFilterMode + 1u) % 3u);
-+      rebuildShelfView();
++      if (!shelfVisible.empty()) {
++        const int n = static_cast<int>(shelfVisible.size());
++        shelfSel = (shelfSel + 1) % n;
++        s_lastShelfSel = shelfSel;
++      }
 +      return requestUpdate();
 +    }
 +    if (screen == Screen::ReadHub) {
@@ -6153,23 +6293,18 @@ index 0000000..09cd97f
 +    case Screen::ReadShelf:
 +      if (slot == 0) return show(Screen::ReadHub);
 +      if (slot == 2) {
-+        if (shelfVisible.size() <= 1u) return;
-+        shelfSortMode = static_cast<uint8_t>(shelfSortMode == 0u ? 1u : 0u);
-+        sortReadShelf();
-+        shelfSel = 0;
-+        s_lastShelfSel = 0;
++        shelfFilterMode = static_cast<uint8_t>((shelfFilterMode + 1u) % 3u);
++        rebuildShelfView();
++        return requestUpdate();
++      }
++      if (slot == 3) {
++        shelfListView = !shelfListView;
 +        return requestUpdate();
 +      }
 +      if (shelfVisible.empty()) return;
-+      if (slot == 1) {
-+        s_lastShelfSel = shelfSel;
-+        activityManager.goToReader(shelfVisible[shelfSel].path);
-+        return;
-+      }
-+      if (shelfVisible.size() <= 1u) return;
-+      shelfSel = (shelfSel + 1) % static_cast<int>(shelfVisible.size());
 +      s_lastShelfSel = shelfSel;
-+      return requestUpdate();
++      activityManager.goToReader(shelfVisible[static_cast<size_t>(shelfSel)].path);
++      return;
 +    case Screen::HighlightsView: {
 +      const size_t step = 420u;
 +      if (slot == 0 || slot == 1) return show(Screen::ReadHub);
@@ -6509,14 +6644,50 @@ index 0000000..09cd97f
 +        set("Back", "", "", "");
 +      } else {
 +        const int rowH = 50;
-+        const int start = morningSel >= 8 ? morningSel - 7 : 0;
-+        for (int i = start; i < static_cast<int>(morningEditions.size()) && i < start + 8; ++i) {
++        const int maxRows = 3;
++        const int start = morningSel >= maxRows ? (morningSel - maxRows + 1) : 0;
++        for (int i = start; i < static_cast<int>(morningEditions.size()) && i < start + maxRows; ++i) {
 +          const auto& ed = morningEditions[static_cast<size_t>(i)];
 +          const char* badge = (i == 0) ? "LATEST" : (ed.archived ? "ARCH" : "ISSUE");
 +          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, ed.label.c_str(), badge, i == morningSel, p,
 +                            UI_10_FONT_ID, SMALL_FONT_ID);
 +          y += rowH;
 +        }
++        // Procedural miniature newspaper front-page card (y = 230..728)
++        const auto& selEd = morningEditions[static_cast<size_t>(morningSel)];
++        const int cardX = 36;
++        const int cardY = 230;
++        const int cardW = screenW - 72;
++        const int cardH = 498;
++        // 4px drop shadow
++        renderer.fillRect(cardX + 4, cardY + 4, cardW, cardH, p.ink);
++        renderer.fillRect(cardX, cardY, cardW, cardH, p.bg);
++        renderer.drawRect(cardX, cardY, cardW, cardH, 2, p.ink);
++        // Double top rule
++        renderer.fillRect(cardX + 14, cardY + 18, cardW - 28, 2, p.ink);
++        renderer.fillRect(cardX + 14, cardY + 23, cardW - 28, 1, p.ink);
++        renderer.drawCenteredText(UI_12_FONT_ID, cardY + 34, "THE MORNING EDITION", p.ink, EpdFontFamily::BOLD);
++        const std::string subLine = selEd.label + "  |  TUCSON, AZ - DAILY BRIEFING";
++        renderer.drawCenteredText(SMALL_FONT_ID, cardY + 68, subLine.c_str(), p.ink, EpdFontFamily::REGULAR);
++        renderer.fillRect(cardX + 14, cardY + 92, cardW - 28, 2, p.ink);
++        // Lead headline placeholder block + 2-column hairline article preview lines
++        const int colGap = 20;
++        const int colW = (cardW - 48 - colGap) / 2;
++        const int col1X = cardX + 24;
++        const int col2X = col1X + colW + colGap;
++        renderer.fillRect(col1X, cardY + 114, cardW - 48, 18, p.ink);
++        renderer.fillRect(col1X, cardY + 140, (cardW - 48) * 3 / 4, 8, p.ink);
++        renderer.fillRect(col1X + colW + colGap / 2, cardY + 168, 1, 250, p.ink);
++        for (int lineIdx = 0; lineIdx < 16; ++lineIdx) {
++          const int ly = cardY + 174 + lineIdx * 15;
++          const int w1 = (lineIdx % 5 == 4) ? (colW * 2 / 3) : colW;
++          const int w2 = (lineIdx % 4 == 3) ? (colW * 3 / 5) : colW;
++          renderer.fillRect(col1X, ly, w1, (lineIdx == 0) ? 2 : 1, p.ink);
++          renderer.fillRect(col2X, ly, w2, (lineIdx == 0) ? 2 : 1, p.ink);
++        }
++        renderer.fillRect(cardX + 14, cardY + cardH - 46, cardW - 28, 1, p.ink);
++        renderer.drawCenteredText(SMALL_FONT_ID, cardY + cardH - 34, "Press Read to open issue", p.ink,
++                                  EpdFontFamily::BOLD);
 +        set("Back", "Read", "Up", "Down");
 +      }
 +      break;
@@ -6711,7 +6882,7 @@ index 0000000..09cd97f
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.5",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.6",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 54;
@@ -6726,14 +6897,23 @@ index 0000000..09cd97f
 +      break;
 +    }
 +    case Screen::ReadShelf: {
-+      const char* sTag = shelfSortMode == 1u ? "TIME" : "PCT%";
-+      const char* fTag = shelfFilterMode == 1u ? "ACTIVE" : (shelfFilterMode == 2u ? "DONE" : "ALL");
-+      x4c::drawStatusBar(renderer, screenW, "SHELF", fTag, sTag, nullptr, false, 0u, p, UI_10_FONT_ID,
-+                         SMALL_FONT_ID);
++      const char* fTag = shelfFilterMode == 1u ? "// READING" : (shelfFilterMode == 2u ? "// READ" : "// ALL");
++      const char* fWord = shelfFilterMode == 1u ? "READING" : (shelfFilterMode == 2u ? "READ" : "ALL");
++      std::string countBadge;
++      if (!shelfVisible.empty()) {
++        countBadge = std::to_string(shelfSel + 1) + "/" + std::to_string(shelfVisible.size());
++      }
++      x4c::drawStatusBar(renderer, screenW, "SHELF", fTag, countBadge.empty() ? nullptr : countBadge.c_str(),
++                         nullptr, true, powerManager.getBatteryPercentage(), p, UI_10_FONT_ID, SMALL_FONT_ID);
 +      if (shelfVisible.empty()) {
-+        x4c::drawCardFrame(renderer, pad, y + 12, innerW, 100, p, false);
-+        renderer.drawCenteredText(SMALL_FONT_ID, y + 52, "No matching books in shelf", p.ink);
-+      } else {
++        const std::string emptyTitle = std::string("No books in ") + fWord;
++        x4c::drawCardFrame(renderer, pad, 240, innerW, 112, p, false);
++        renderer.drawCenteredText(UI_10_FONT_ID, 272, emptyTitle.c_str(), p.ink, EpdFontFamily::BOLD);
++        renderer.drawCenteredText(SMALL_FONT_ID, 308, "Press Filter to switch", p.ink);
++        set("Back", "", "Filter", shelfListView ? "Shelf" : "List");
++        break;
++      }
++      if (shelfListView) {
 +        const int first = (shelfSel / 9) * 9;
 +        const int rowH = 54;
 +        bool drewDivider = false;
@@ -6753,8 +6933,129 @@ index 0000000..09cd97f
 +                            static_cast<int>(i) == shelfSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +          y += rowH;
 +        }
++        set("Back", "Open", "Filter", "Shelf");
++        break;
 +      }
-+      set("Back", "Open", "Sort", "Next");
++
++      // Bookworm Carousel View (480x800 exact layout budget)
++      const int totalBooks = static_cast<int>(shelfVisible.size());
++      const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
++      const bool curDone = cur.progress >= 99;
++      const std::string curBadge = curDone ? std::string("DONE")
++                                           : (cur.progress == 0 ? std::string("NEW")
++                                                                : (std::to_string(cur.progress) + "%"));
++
++      // Peeking neighbor strips (omitted when only 1 book)
++      if (totalBooks > 1) {
++        // Left peek: x=0..34, y=92..370
++        renderer.fillRect(0, 92, 34, 278, p.bg);
++        for (int py = 94; py < 368; py += 4) {
++          for (int px = 2; px < 32; px += 4) renderer.drawPixel(px, py, p.ink);
++        }
++        renderer.drawRect(0, 92, 34, 278, 1, p.ink);
++        // Right peek: x=446..480, y=92..370
++        renderer.fillRect(446, 92, 34, 278, p.bg);
++        for (int py = 94; py < 368; py += 4) {
++          for (int px = 448; px < 478; px += 4) renderer.drawPixel(px, py, p.ink);
++        }
++        renderer.drawRect(446, 92, 34, 278, 1, p.ink);
++      }
++
++      // Center hero hardcover: w=230, h=330 at x=125, y=66
++      x4c::drawHardcoverBook(renderer, 125, 66, 230, 330, cur.title.c_str(),
++                             cur.author.empty() ? nullptr : cur.author.c_str(),
++                             curBadge.c_str(), cur.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, false);
++
++      // Metadata Band (y = 440..547)
++      const int mTitleLh = renderer.getLineHeight(UI_10_FONT_ID);
++      const auto mLines = renderer.wrappedText(UI_10_FONT_ID, cur.title.c_str(), screenW - 48, 2);
++      int mY = 444;
++      for (const auto& ln : mLines) {
++        renderer.drawCenteredText(UI_10_FONT_ID, mY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++        mY += mTitleLh;
++      }
++      std::string metaLine;
++      if (!cur.author.empty()) metaLine = cur.author;
++      if (cur.minutes > 0u) {
++        if (!metaLine.empty()) metaLine += "  |  ";
++        metaLine += inkcards::ReadingStats::formatDuration(cur.minutes);
++      } else if (metaLine.empty()) {
++        metaLine = curBadge;
++      }
++      renderer.drawCenteredText(SMALL_FONT_ID, 496, metaLine.c_str(), p.ink, EpdFontFamily::REGULAR);
++
++      // Slim centered progress bar (w=280, h=8 at x=100) + right-aligned percentage
++      const int pbY = 524;
++      renderer.drawRect(100, pbY, 280, 8, 1, p.ink);
++      if (cur.progress > 0) {
++        const int fw = std::max(4, (276 * std::min(100, cur.progress)) / 100);
++        renderer.fillRect(102, pbY + 2, fw, 4, p.ink);
++      }
++      const std::string pctLbl = std::to_string(cur.progress) + "%";
++      renderer.drawText(SMALL_FONT_ID, 388, pbY - 4, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
++
++      // Spine Bookshelf Band (y = 548..747)
++      constexpr int kLedgeY = 720;
++      constexpr int kSpineW = 44;
++      constexpr int kSpineGap = 6;
++      constexpr int kMaxSpines = 8;
++      const int winCount = std::min(totalBooks, kMaxSpines);
++      int winStart = shelfSel - (winCount / 2);
++      if (winStart < 0) winStart = 0;
++      if (winStart + winCount > totalBooks) winStart = totalBooks - winCount;
++      const int totalShelfW = winCount * kSpineW + (winCount - 1) * kSpineGap;
++      const int shelfStartX = (screenW - totalShelfW) / 2;
++
++      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
++        const int bkIdx = winStart + sIdx;
++        const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
++        const bool isActive = (bkIdx == shelfSel);
++        const int spH = 115 + static_cast<int>(sp.bookHash % 36u);
++        const int spX = shelfStartX + sIdx * (kSpineW + kSpineGap);
++        const int spY = kLedgeY - spH;
++        const bool spInk = isActive ? p.bg : p.ink;
++        const bool spFill = isActive ? p.ink : p.bg;
++        renderer.fillRect(spX, spY, kSpineW, spH, spFill);
++        renderer.drawRect(spX, spY, kSpineW, spH, isActive ? 2 : 1, p.ink);
++        // Classic hardcover spine bands (+14px top, -18px bottom)
++        renderer.fillRect(spX + 3, spY + 14, kSpineW - 6, 2, spInk);
++        renderer.fillRect(spX + 3, kLedgeY - 18, kSpineW - 6, 2, spInk);
++        // Centered 2-char monogram (ASCII-safe uppercase, no <cctype> dep)
++        char mono[3] = {'B', 'K', '\0'};
++        if (!sp.title.empty()) {
++          const char c0 = sp.title[0];
++          mono[0] = static_cast<char>((c0 >= 'a' && c0 <= 'z') ? (c0 - 'a' + 'A') : c0);
++          if (sp.title.size() > 1u) {
++            const char c1 = sp.title[1];
++            mono[1] = static_cast<char>((c1 >= 'a' && c1 <= 'z') ? (c1 - 'a' + 'A') : c1);
++          } else {
++            mono[1] = ' ';
++          }
++        }
++        const int mw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, spX + (kSpineW - mw) / 2, spY + spH / 2 - 8, mono, spInk,
++                          EpdFontFamily::BOLD);
++        // 2-digit index at bottom
++        char idxStr[4];
++        const int shownNum = (bkIdx + 1) % 100;
++        idxStr[0] = static_cast<char>('0' + (shownNum / 10));
++        idxStr[1] = static_cast<char>('0' + (shownNum % 10));
++        idxStr[2] = '\0';
++        const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxStr, EpdFontFamily::REGULAR);
++        renderer.drawText(SMALL_FONT_ID, spX + (kSpineW - iw) / 2, kLedgeY - 38, idxStr, spInk,
++                          EpdFontFamily::REGULAR);
++        // Upward pointer triangle under active spine at y=724
++        if (isActive) {
++          const int triCx = spX + kSpineW / 2;
++          for (int row = 0; row < 8; ++row) {
++            renderer.fillRect(triCx - row, kLedgeY + 4 + row, row * 2 + 1, 1, p.ink);
++          }
++        }
++      }
++      // Solid 3px bookshelf ledge at y=720 (x=24..456)
++      renderer.fillRect(24, kLedgeY, 432, 3, p.ink);
++
++      set("Back", "Open", "Filter", "List");
 +      break;
 +    }
 +    case Screen::HighlightsView: {
@@ -7017,7 +7318,7 @@ new file mode 100644
 index 0000000..3d64ada
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,180 @@
 +#pragma once
 +#include <ChessPuzzleCore.h>
 +#include <Game2048Core.h>
@@ -7128,11 +7429,14 @@ index 0000000..3d64ada
 +  struct ShelfItem {
 +    std::string path;
 +    std::string title;
++    std::string author;
 +    int progress = 0;
 +    uint32_t minutes = 0u;
++    uint32_t bookHash = 0u;
 +  };
 +  std::vector<ShelfItem> shelfItems;
 +  int shelfSel = 0;
++  bool shelfListView = false;    // false=Carousel (default), true=List
 +  uint8_t shelfSortMode = 0u;    // 0=PROGRESS%, 1=TIME READ
 +  uint8_t shelfFilterMode = 0u;  // 0=ALL, 1=ACTIVE (<99%), 2=DONE (>=99%)
 +  std::vector<ShelfItem> shelfVisible;
@@ -7984,7 +8288,7 @@ index 2d8d7d5..4cfa567 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1183,286 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1183,295 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8064,14 +8368,23 @@ index 2d8d7d5..4cfa567 100644
 +                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, maxCoverW, maxCoverH,
 +                                              coverW, coverH);
 +  if (!coverDrawn) {
-+    renderer.fillRect(thumbX, thumbY, coverW, coverH, p.bg);
-+    renderer.fillRect(thumbX + 16, thumbY, 2, coverH, p.ink);
-+    renderer.fillRect(thumbX + 30, thumbY + 32, coverW - 46, 3, p.ink);
-+    renderer.fillRect(thumbX + 30, thumbY + 46, (coverW - 46) / 2, 1, p.ink);
-+    renderer.fillRect(thumbX + 30, thumbY + coverH - 30, coverW - 46, 1, p.ink);
++    const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
++    const char* fAuth = (recentBooks.empty() || recentBooks.front().author.empty())
++                            ? nullptr
++                            : recentBooks.front().author.c_str();
++    uint32_t fHash = 2166136261u;
++    if (!recentBooks.empty()) {
++      for (unsigned char ch : recentBooks.front().path) {
++        fHash ^= static_cast<uint32_t>(ch);
++        fHash *= 16777619u;
++      }
++    }
++    x4c::drawHardcoverBook(renderer, thumbX, thumbY, coverW, coverH, fTitle, fAuth, nullptr, fHash, p,
++                           SMALL_FONT_ID, SMALL_FONT_ID, true);
++  } else {
++    // Tight 1px border, 0px inner margin for real cover bitmap.
++    renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
 +  }
-+  // Tight 1px border, 0px inner margin (x=20..174, y=60..286 for full 154x226 cover).
-+  renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
 +
 +  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 176 for 136px cover
 +  const int infoRight = pageWidth - sidePad;                   // 460
@@ -8383,7 +8696,7 @@ new file mode 100644
 index 0000000..44b2477
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1797 @@
+@@ -0,0 +1,1830 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -9448,8 +9761,19 @@ index 0000000..44b2477
 +    }
 +    case Screen::Stats:
 +      if (slot == 0) return show(Screen::Decks);
-+      if (slot == 1 && statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
-+      else statsShowReading = !statsShowReading;
++      if (slot == 1 && statsShowReading) {
++        statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++      } else if (slot == 2) {
++        statsShowReading = !statsShowReading;
++      } else if (slot == 3) {
++        if (statsShowReading) {
++          statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
++        } else {
++          statsShowReading = true;
++        }
++      } else {
++        statsShowReading = !statsShowReading;
++      }
 +      return requestUpdate();
 +    case Screen::Modes: {
 +      RenderLock lock(*this);
@@ -9669,8 +9993,24 @@ index 0000000..44b2477
 +            readingStats.bestStreakDays > readingStats.streakDays ? readingStats.bestStreakDays : readingStats.streakDays;
 +        const uint32_t roll30Mins = readingStats.rollingMonthlyMinutes();
 +        const uint32_t roll30Pages = readingStats.monthlyPages();
-+        const uint32_t wkMins = readingStats.weeklyMinutes();
-+        const uint32_t wkPages = readingStats.weeklyPages();
++        // Sun-Sat calendar-week alignment from 30-day rolling history (1970-01-01 = Thursday (4)).
++        uint16_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
++        uint32_t wkMins = 0u;
++        uint32_t wkPages = 0u;
++        int todayDow = -1;
++        if (readingStats.lastReadDay > 0u) {
++          todayDow = static_cast<int>((readingStats.lastReadDay + 4u) % 7u);
++          for (int wSlot = 0; wSlot <= todayDow; ++wSlot) {
++            const int daysAgo = todayDow - wSlot;
++            const int histIdx = 29 - daysAgo;
++            const uint16_t wm = readingStats.minsForDaysAgo(static_cast<uint32_t>(daysAgo));
++            weekMins[wSlot] = wm;
++            wkMins += static_cast<uint32_t>(wm);
++            if (histIdx >= 0 && histIdx < 30) {
++              wkPages += static_cast<uint32_t>(readingStats.pagesPerDay30[static_cast<size_t>(histIdx)]);
++            }
++          }
++        }
 +        const uint32_t yrMins = readingStats.yearlyMinutesSum();
 +        const uint32_t yrPages = readingStats.yearlyPagesSum();
 +
@@ -9728,25 +10068,31 @@ index 0000000..44b2477
 +        const int cY = y + 38;
 +        const int cH = 98;
 +        if (statsWindowMode == 1u) {
-+          // WEEK (Sun-Sat calendar week)
++          // WEEK (Sun-Sat calendar week aligned strictly to todayDow; future slots remain 0)
 +          static const char* kDow[7] = {"S", "M", "T", "W", "T", "F", "S"};
 +          x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "SUN-SAT WEEK (MIN)", p.ink, p.bg, 6, 2);
 +          uint32_t peakM = effGoal;
-+          for (int i = 0; i < 7; ++i) {
-+            if (readingStats.minsPerDay[i] > peakM) peakM = readingStats.minsPerDay[i];
++          for (int wIdx = 0; wIdx < 7; ++wIdx) {
++            if (static_cast<uint32_t>(weekMins[wIdx]) > peakM) peakM = static_cast<uint32_t>(weekMins[wIdx]);
 +          }
 +          const int goalY = cY + cH - static_cast<int>((static_cast<uint64_t>(cH) * effGoal) / peakM);
 +          for (int gx = cX; gx < cX + cW; gx += 6) renderer.fillRect(gx, goalY, 3, 1, p.ink);
 +          const int slotW = cW / 7;
 +          const int barW = std::max(14, slotW - 12);
-+          for (int i = 0; i < 7; ++i) {
-+            const uint32_t mv = readingStats.minsPerDay[i];
-+            const int bx = cX + i * slotW + (slotW - barW) / 2;
++          const int lblLh = renderer.getLineHeight(SMALL_FONT_ID);
++          for (int wIdx = 0; wIdx < 7; ++wIdx) {
++            const uint32_t mv = static_cast<uint32_t>(weekMins[wIdx]);
++            const int bx = cX + wIdx * slotW + (slotW - barW) / 2;
 +            const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
 +            if (bh > 0) renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
 +            else renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
-+            const int lw = renderer.getTextWidth(SMALL_FONT_ID, kDow[i]);
-+            renderer.drawText(SMALL_FONT_ID, bx + (barW - lw) / 2, cY + cH + 6, kDow[i], p.ink, EpdFontFamily::BOLD);
++            const int lw = renderer.getTextWidth(SMALL_FONT_ID, kDow[wIdx]);
++            const int lx = bx + (barW - lw) / 2;
++            const int ly = cY + cH + 6;
++            renderer.drawText(SMALL_FONT_ID, lx, ly, kDow[wIdx], p.ink, EpdFontFamily::BOLD);
++            if (wIdx == todayDow) {
++              renderer.fillRect(lx - 2, ly + lblLh + 1, lw + 4, 2, p.ink);
++            }
 +          }
 +        } else if (statsWindowMode == 2u) {
 +          // YEAR (Jan-Dec calendar months)
@@ -9855,7 +10201,7 @@ index 0000000..44b2477
 +            y += 42;
 +          }
 +        }
-+        set("Back", nextBtn, "Cards", "Cards");
++        set("Back", nextBtn, "Cards", "Window");
 +        break;
 +      }
 +      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;

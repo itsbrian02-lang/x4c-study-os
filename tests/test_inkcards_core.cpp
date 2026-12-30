@@ -1076,6 +1076,34 @@ void testNormalStudyRespectsDueAndNewCap() {
   assert(sess2.stats().remaining == 0u);
 }
 
+void testWeekStatsSunSatAlignment() {
+  // v12.6: Sun-Sat calendar week alignment (1970-01-01 = Thursday (4)).
+  // Dec 29, 2026 (epochDay = 20816) is Tuesday -> dow = (20816 + 4) % 7 = 2.
+  inkcards::ReadingStats rs;
+  const uint32_t tuesday = 20816u;
+  rs.recordSessionSeconds(tuesday - 3u, 5u, 10u * 60u, "Prev Sat", 10u, false);   // prior week (excluded)
+  rs.recordSessionSeconds(tuesday - 2u, 20u, 120u * 60u, "Sun Book", 20u, false);  // Sun
+  rs.recordSessionSeconds(tuesday - 1u, 30u, 150u * 60u, "Mon Book", 30u, false);  // Mon
+  rs.recordSessionSeconds(tuesday, 8u, 27u * 60u, "Tue Book", 40u, false);         // Tue (today)
+  assert(rs.lastReadDay == tuesday);
+
+  uint16_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
+  uint32_t weekTotal = 0u;
+  const int dow = static_cast<int>((rs.lastReadDay + 4u) % 7u);
+  assert(dow == 2);
+  for (int slot = 0; slot <= dow; ++slot) {
+    const uint32_t daysAgo = static_cast<uint32_t>(dow - slot);
+    const uint16_t wm = rs.minsForDaysAgo(daysAgo);
+    weekMins[slot] = wm;
+    weekTotal += static_cast<uint32_t>(wm);
+  }
+  assert(weekMins[0] == 120u);
+  assert(weekMins[1] == 150u);
+  assert(weekMins[2] == 27u);
+  assert(weekMins[3] == 0u && weekMins[4] == 0u && weekMins[5] == 0u && weekMins[6] == 0u);
+  assert(weekTotal == 297u);  // strictly excludes -3d (10m)
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1093,6 +1121,7 @@ int main(int argc, char** argv) {
   testBookLedger();
   testSeededDeckShuffle();
   testNormalStudyRespectsDueAndNewCap();
+  testWeekStatsSunSatAlignment();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
