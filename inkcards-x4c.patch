@@ -5197,7 +5197,7 @@ index 0000000..715ccdc
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..566862b 100644
+index 9e59ed5..d6bcf62 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5325,7 +5325,7 @@ index 9e59ed5..566862b 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.9 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.10 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5605,10 +5605,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..0dcc430
+index 0000000..e6f828a
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2292 @@
+@@ -0,0 +1,2326 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -6966,29 +6966,57 @@ index 0000000..0dcc430
 +                            UI_10_FONT_ID, SMALL_FONT_ID);
 +          y += rowH;
 +        }
-+        // Procedural miniature newspaper front-page card (y = 230..728) with real EPUB headlines
++        // Procedural miniature newspaper front-page card (y = 230..728) with up to 5 real EPUB headlines
 +        const auto& selEd = morningEditions[static_cast<size_t>(morningSel)];
++        static constexpr int kMaxHeadlines = 5;
 +        static char cachedEpubPath[128] = {};
-+        static char cachedHeadlines[3][68] = {};
++        static char cachedHeadlines[kMaxHeadlines][96] = {};
 +        static int cachedHeadlineCount = 0;
 +        if (std::strcmp(cachedEpubPath, selEd.fullPath.c_str()) != 0) {
 +          std::strncpy(cachedEpubPath, selEd.fullPath.c_str(), sizeof(cachedEpubPath) - 1u);
 +          cachedEpubPath[sizeof(cachedEpubPath) - 1u] = '\0';
 +          cachedHeadlineCount = 0;
-+          for (int hi = 0; hi < 3; ++hi) cachedHeadlines[hi][0] = '\0';
++          for (int hi = 0; hi < kMaxHeadlines; ++hi) cachedHeadlines[hi][0] = '\0';
++          static const char* const kRomanPrefixes[10] = {
++              "I. ", "II. ", "III. ", "IV. ", "V. ", "VI. ", "VII. ", "VIII. ", "IX. ", "X. ",
++          };
++          static const char* const kBoilerplate[13] = {
++              "cover", "table of contents", "front page", "corroborated wire",
++              "the morning edition", "daily briefing", "weather", "local",
++              "sports", "markets", "editorial", "masthead", "index",
++          };
++          auto isBoilerplateTitle = [&](const std::string& rawTitle) -> bool {
++            size_t a = 0u;
++            size_t b = rawTitle.size();
++            while (a < b && (rawTitle[a] == ' ' || rawTitle[a] == '\t' || rawTitle[a] == '\r' || rawTitle[a] == '\n')) ++a;
++            while (b > a && (rawTitle[b - 1u] == ' ' || rawTitle[b - 1u] == '\t' || rawTitle[b - 1u] == '\r' || rawTitle[b - 1u] == '\n')) --b;
++            if (b - a < 18u) return true;
++            const std::string trimmed = rawTitle.substr(a, b - a);
++            for (const char* rp : kRomanPrefixes) {
++              const size_t rLen = std::strlen(rp);
++              if (trimmed.size() >= rLen && trimmed.compare(0u, rLen, rp) == 0) return true;
++            }
++            std::string low = trimmed;
++            for (char& ch : low) {
++              if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
++            }
++            for (const char* bp : kBoilerplate) {
++              if (low.find(bp) != std::string::npos) return true;
++            }
++            return false;
++          };
 +          Epub edEpub(selEd.fullPath, "/.crosspoint");
 +          if (edEpub.load(false, true)) {
 +            const int tocN = edEpub.getTocItemsCount();
-+            for (int ti = 0; ti < tocN && cachedHeadlineCount < 3; ++ti) {
++            for (int ti = 0; ti < tocN && cachedHeadlineCount < kMaxHeadlines; ++ti) {
 +              const auto entry = edEpub.getTocItem(ti);
-+              if (entry.title.empty()) continue;
-+              std::string low = entry.title;
-+              for (char& ch : low) {
-+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-+              }
-+              if (low == "cover" || low == "table of contents" || low == "contents" || low == "toc") continue;
-+              const size_t copyLen = std::min<size_t>(64u, entry.title.size());
-+              std::memcpy(cachedHeadlines[cachedHeadlineCount], entry.title.c_str(), copyLen);
++              if (entry.title.empty() || isBoilerplateTitle(entry.title)) continue;
++              size_t a = 0u;
++              size_t b = entry.title.size();
++              while (a < b && (entry.title[a] == ' ' || entry.title[a] == '\t' || entry.title[a] == '\r' || entry.title[a] == '\n')) ++a;
++              while (b > a && (entry.title[b - 1u] == ' ' || entry.title[b - 1u] == '\t' || entry.title[b - 1u] == '\r' || entry.title[b - 1u] == '\n')) --b;
++              const size_t copyLen = std::min<size_t>(95u, b - a);
++              std::memcpy(cachedHeadlines[cachedHeadlineCount], entry.title.c_str() + a, copyLen);
 +              cachedHeadlines[cachedHeadlineCount][copyLen] = '\0';
 +              ++cachedHeadlineCount;
 +            }
@@ -7010,20 +7038,26 @@ index 0000000..0dcc430
 +        renderer.drawCenteredText(SMALL_FONT_ID, cardY + 68, subLine.c_str(), p.ink, EpdFontFamily::REGULAR);
 +        renderer.fillRect(cardX + 14, cardY + 92, cardW - 28, 2, p.ink);
 +        if (cachedHeadlineCount > 0) {
-+          int hy = cardY + 112;
-+          const int hLh = renderer.getLineHeight(UI_10_FONT_ID);
++          const int hBottomLimit = cardY + cardH - 54;
++          const int hAreaH = hBottomLimit - (cardY + 106);
++          const int hLh = renderer.getLineHeight(SMALL_FONT_ID);
++          const int slotGap = std::max(6, (hAreaH - cachedHeadlineCount * (hLh * 2)) / (cachedHeadlineCount + 1));
++          int hy = cardY + 106 + slotGap / 2;
 +          for (int hi = 0; hi < cachedHeadlineCount; ++hi) {
-+            if (hy + hLh * 2 > cardY + cardH - 60) break;
-+            const auto hLines = renderer.wrappedText(UI_10_FONT_ID, cachedHeadlines[hi], cardW - 48, 2);
++            if (hy + hLh > hBottomLimit) break;
++            const auto hLines = renderer.wrappedText(SMALL_FONT_ID, cachedHeadlines[hi], cardW - 44, 2);
 +            for (const auto& hln : hLines) {
-+              renderer.drawText(UI_10_FONT_ID, cardX + 24, hy, hln.c_str(), p.ink,
++              if (hy + hLh > hBottomLimit) break;
++              renderer.drawText(SMALL_FONT_ID, cardX + 22, hy, hln.c_str(), p.ink,
 +                                hi == 0 ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
 +              hy += hLh;
 +            }
-+            hy += 10;
 +            if (hi + 1 < cachedHeadlineCount) {
-+              renderer.fillRect(cardX + 24, hy, cardW - 48, 1, p.ink);
-+              hy += 14;
++              hy += slotGap / 2;
++              if (hy + 2 < hBottomLimit) {
++                renderer.fillRect(cardX + 22, hy, cardW - 44, 1, p.ink);
++              }
++              hy += slotGap - slotGap / 2;
 +            }
 +          }
 +        } else {
@@ -7240,7 +7274,7 @@ index 0000000..0dcc430
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.9",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.10",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
