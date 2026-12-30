@@ -99,6 +99,8 @@ struct ReadingStats {
   uint32_t yearlyPagesSum() const;
   uint32_t yearlyMinutesSum() const;
   void sanitizeYearlyBuckets();
+  uint32_t effectiveDailyGoalMinutes() const;
+  bool goalMetToday() const;
   uint8_t goalProgressPercent() const;
 
   static std::string formatDuration(uint32_t totalMinutes);

@@ -15,6 +15,7 @@ The X4 Classic is a **buttons-only** e-reader (no touchscreen, no frontlight). E
 - Reading progress, flashcard state, ratings, and preferences use **CRC32-guarded atomic writes** (`.tmp` -> read-back verify -> `.bak` -> replace).
 - When battery drops below **10%**, non-essential SD writes pause automatically to prevent FAT32 corruption.
 - Keep your device clock accurate via **06 SYSTEM -> Date & Time** so streaks, daily goals, and 7-day / 30-day / yearly charts align to real calendar days.
+- Reading streaks are tied to your **daily reading goal** (default `60` minutes): a day only starts or extends your streak once you hit `60` minutes, and missing the goal resets the streak on the next day rollover.
 
 ## Home Screen (`01..06` Command Grid)
 

@@ -211,8 +211,14 @@ void ReadingStats::sanitizeYearlyBuckets() {
   }
 }
 
+uint32_t ReadingStats::effectiveDailyGoalMinutes() const {
+  return std::max<uint32_t>(kMinDailyGoalMinutes, static_cast<uint32_t>(dailyGoalMinutes));
+}
+
+bool ReadingStats::goalMetToday() const { return todayMinutes >= effectiveDailyGoalMinutes(); }
+
 uint8_t ReadingStats::goalProgressPercent() const {
-  const uint32_t effGoal = std::max<uint32_t>(kMinDailyGoalMinutes, static_cast<uint32_t>(dailyGoalMinutes));
+  const uint32_t effGoal = effectiveDailyGoalMinutes();
   const uint64_t pct = (static_cast<uint64_t>(todayMinutes) * 100ULL) / static_cast<uint64_t>(effGoal);
   return static_cast<uint8_t>(std::min<uint64_t>(100ULL, pct));
 }
@@ -306,7 +312,8 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
     }
   }
 
-  if (delta > 1u) {
+  // Streak only survives into the next day if yesterday met the daily reading goal.
+  if (delta > 1u || !goalMetToday()) {
     streakDays = 0u;
   }
   skipNextSameDayStreakBump_ = false;
@@ -318,9 +325,9 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
 uint32_t ReadingStats::advanceManualDay() {
   const uint32_t base = std::max(lastKnownEpochDay, lastReadDay);
   const uint32_t nextDay = base + 1u;
-  const bool hadReadingOnCurrentDay = (todayPages > 0u || todayMinutes > 0u);
+  const bool metGoalOnCurrentDay = goalMetToday();
   rolloverToDay(nextDay);
-  if (!hadReadingOnCurrentDay) {
+  if (!metGoalOnCurrentDay) {
     streakDays = 0u;
   }
   if (nextDay >= 10000u) lastKnownEpochDay = nextDay;
@@ -380,24 +387,7 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
 
   const bool backwardClock = (todayDay != 0u && lastReadDay != 0u && todayDay < lastReadDay);
   if (todayDay != 0u) {
-    const uint32_t prevDay = lastReadDay;
-    const uint32_t prevTodayPages = todayPages;
-    const uint32_t prevTodayMinutes = todayMinutes;
-    const bool jumpedFromUnsetRtc = (prevDay != 0u && prevDay < 10000u && todayDay >= 10000u);
     rolloverToDay(todayDay);
-    const bool firstReadOfNewDay = (prevDay == todayDay && prevTodayPages == 0u &&
-                                    prevTodayMinutes == 0u && !skipNextSameDayStreakBump_);
-    if (prevDay == 0u || (todayDay > prevDay && (todayDay - prevDay) > 1u && !jumpedFromUnsetRtc)) {
-      streakDays = 1u;
-    } else if (jumpedFromUnsetRtc && streakDays == 0u) {
-      streakDays = 1u;
-    } else if (todayDay > prevDay && (todayDay - prevDay) == 1u) {
-      if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
-    } else if (firstReadOfNewDay) {
-      if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
-    }
-    skipNextSameDayStreakBump_ = false;
-    if (streakDays > bestStreakDays) bestStreakDays = streakDays;
   }
 
   // On backward clock jumps, keep lifetime totals accurate without corrupting recent ring/week/year buckets.
@@ -409,12 +399,18 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
   const uint32_t effDay = todayDay != 0u ? todayDay : lastReadDay;
   const size_t wb = weekBucket(effDay);
   const size_t yb = effDay != 0u ? yearBucket(effDay) : 0u;
+  const bool wasGoalMet = goalMetToday();
   if (deltaMins > 0u) {
     todayMinutes = satAddU32(todayMinutes, deltaMins);
     minsPerDay[wb] = satAddU16(minsPerDay[wb], deltaMins);
     minsPerDay30[static_cast<size_t>(effDay % 30u)] = satAddU16(minsPerDay30[static_cast<size_t>(effDay % 30u)], deltaMins);
     monthlyMinutes = rollingMonthlyMinutes();
     yearlyMinutes[yb] = satAddU16(yearlyMinutes[yb], deltaMins);
+    if (!skipNextSameDayStreakBump_ && !wasGoalMet && goalMetToday()) {
+      if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
+      if (streakDays > bestStreakDays) bestStreakDays = streakDays;
+    }
+    skipNextSameDayStreakBump_ = false;
   }
   if (pagesRead > 0u) {
     totalPages = satAddU32(totalPages, pagesRead);

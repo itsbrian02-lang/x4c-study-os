@@ -625,17 +625,17 @@ void testReadingStats() {
   rs.recordSession(500u, 12u, 18u, "Dune", 15u, false);
   TEST_CHECK(rs.booksStarted == 1u && rs.booksFinished == 0u);
   TEST_CHECK(rs.totalPages == 12u && rs.todayPages == 12u && rs.totalMinutes == 18u);
-  // Day 500: (500 + 4) % 7 = 0 (Sunday bucket).
-  TEST_CHECK(rs.streakDays == 1u && rs.pagesPerDay[0] == 12u && rs.lastBookPercent == 15u);
+  // Day 500: (500 + 4) % 7 = 0 (Sunday bucket). Sub-goal (18m < 60m) must NOT start streak.
+  TEST_CHECK(rs.streakDays == 0u && rs.pagesPerDay[0] == 12u && rs.lastBookPercent == 15u);
 
-  // Next consecutive day (501 = Monday, bucket 1) increments streak inside same calendar week.
+  // Next consecutive day (501 = Monday, bucket 1) accumulates weekly pages; sub-goal stays 0d.
   rs.recordSession(501u, 20u, 25u, "Dune", 25u, false);
-  TEST_CHECK(rs.streakDays == 2u && rs.pagesPerDay[0] == 12u && rs.pagesPerDay[1] == 20u);
+  TEST_CHECK(rs.streakDays == 0u && rs.pagesPerDay[0] == 12u && rs.pagesPerDay[1] == 20u);
   TEST_CHECK(rs.totalPages == 32u && rs.todayPages == 20u && rs.booksStarted == 1u);
 
-  // Skip 2 days (504 = Thursday, bucket 4) -> streak resets to 1, Tuesday/Wednesday remain 0.
+  // Skip 2 days (504 = Thursday, bucket 4) -> Tuesday/Wednesday remain 0; sub-goal stays 0d.
   rs.recordSession(504u, 7u, 10u, "Dune", 100u, true);
-  TEST_CHECK(rs.streakDays == 1u && rs.booksFinished == 1u);
+  TEST_CHECK(rs.streakDays == 0u && rs.booksFinished == 1u);
   TEST_CHECK(rs.pagesPerDay[0] == 12u && rs.pagesPerDay[1] == 20u && rs.pagesPerDay[2] == 0u &&
          rs.pagesPerDay[3] == 0u && rs.pagesPerDay[4] == 7u);
 
@@ -835,23 +835,25 @@ void testReadingStats() {
   {
     inkcards::ReadingStats r3;
     r3.recordSession(20800u, 20u, 30u, "Dune", 10u, false);
-    TEST_CHECK(r3.lastKnownEpochDay == 20800u && r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 30u);
-    // Manual NEW DAY (+1) preserves streak and resets daily ring without wiping 30d history.
+    TEST_CHECK(r3.lastKnownEpochDay == 20800u && r3.streakDays == 0u && r3.rollingMonthlyMinutes() == 30u);
+    r3.recordSession(20800u, 10u, 30u, "Dune", 15u, false);  // crosses 60m daily goal -> 1d streak
+    TEST_CHECK(r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 60u);
+    // Manual NEW DAY (+1) preserves earned streak and resets daily ring without wiping 30d history.
     const uint32_t nextDay = r3.advanceManualDay();
     TEST_CHECK(nextDay == 20801u && r3.lastReadDay == 20801u && r3.lastKnownEpochDay == 20801u);
-    TEST_CHECK(r3.todayMinutes == 0u && r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 30u);
-    TEST_CHECK(r3.minsForDaysAgo(1u) == 30u && r3.minsForDaysAgo(0u) == 0u);
+    TEST_CHECK(r3.todayMinutes == 0u && r3.streakDays == 1u && r3.rollingMonthlyMinutes() == 60u);
+    TEST_CHECK(r3.minsForDaysAgo(1u) == 60u && r3.minsForDaysAgo(0u) == 0u);
     TEST_CHECK(r3.resolveEffectiveDay(0u) == 20801u);
     TEST_CHECK(r3.resolveEffectiveDay(20810u) == 20810u);
     // Advance +29 days (day 20830): day 20800 wraps out of the 30-day ring buffer.
     r3.recordSession(20829u, 10u, 20u, "Dune", 25u, false);
-    TEST_CHECK(r3.rollingMonthlyMinutes() == 50u);
+    TEST_CHECK(r3.rollingMonthlyMinutes() == 80u);
     r3.rolloverToDay(20830u);
     TEST_CHECK(r3.rollingMonthlyMinutes() == 20u);
     TEST_CHECK(r3.averagePagesPerHour30d() == 30u);  // 10 pages * 60 / 20 mins = 30 p/hr
   }
 
-  // Gregorian calendar month & year rollover (2026-12-31 -> 2027-01-01 resets yearly, keeps streak).
+  // Gregorian calendar month & year rollover (2026-12-31 -> 2027-01-01 resets yearly, keeps goal-earned streak).
   {
     inkcards::ReadingStats cal;
     constexpr uint32_t k2026Dec31 = 20818u;
@@ -859,20 +861,20 @@ void testReadingStats() {
     constexpr uint32_t k2027Feb01 = 20850u;
     cal.recordSession(k2026Dec31, 40u, 60u, "Dune", 10u, false);
     TEST_CHECK(cal.yearlyPages[11] == 40u && cal.yearlyMinutes[11] == 60u && cal.streakDays == 1u);
-    cal.recordSession(k2027Jan01, 15u, 20u, "Dune", 15u, false);
-    TEST_CHECK(cal.streakDays == 2u);  // streak survives year rollover!
+    cal.recordSession(k2027Jan01, 15u, 60u, "Dune", 15u, false);
+    TEST_CHECK(cal.streakDays == 2u);  // streak survives year rollover when meeting 60m goal!
     TEST_CHECK(cal.yearlyPages[11] == 0u && cal.yearlyMinutes[11] == 0u);  // 2026 cleared!
-    TEST_CHECK(cal.yearlyPages[0] == 15u && cal.yearlyMinutes[0] == 20u);   // Jan 2027 bucket
+    TEST_CHECK(cal.yearlyPages[0] == 15u && cal.yearlyMinutes[0] == 60u);   // Jan 2027 bucket
     cal.recordSession(k2027Feb01, 25u, 30u, "Dune", 20u, false);
     TEST_CHECK(cal.yearlyPages[0] == 15u && cal.yearlyPages[1] == 25u);  // Jan & Feb distinct
-    TEST_CHECK(cal.yearlyPagesSum() == 40u && cal.yearlyMinutesSum() == 50u);
+    TEST_CHECK(cal.yearlyPagesSum() == 40u && cal.yearlyMinutesSum() == 90u);
 
-    // Sunday-Saturday calendar week rollover (2027-01-02 Sat -> 2027-01-03 Sun resets week, keeps streak).
+    // Sunday-Saturday calendar week rollover (2027-01-02 Sat -> 2027-01-03 Sun resets week, keeps goal-earned streak).
     inkcards::ReadingStats wk;
-    wk.recordSession(20820u, 18u, 25u, "Dune", 10u, false);  // Sat (bucket 6)
+    wk.recordSession(20820u, 18u, 60u, "Dune", 10u, false);  // Sat (bucket 6)
     TEST_CHECK(wk.pagesPerDay[6] == 18u && wk.weeklyPages() == 18u && wk.streakDays == 1u);
-    wk.recordSession(20821u, 12u, 15u, "Dune", 15u, false);  // Sun (bucket 0, new week)
-    TEST_CHECK(wk.streakDays == 2u);  // streak survives Sunday rollover!
+    wk.recordSession(20821u, 12u, 60u, "Dune", 15u, false);  // Sun (bucket 0, new week)
+    TEST_CHECK(wk.streakDays == 2u);  // streak survives Sunday rollover when meeting 60m goal!
     TEST_CHECK(wk.pagesPerDay[6] == 0u && wk.pagesPerDay[0] == 12u && wk.weeklyPages() == 12u);
   }
 }
@@ -1409,18 +1411,19 @@ void testV13CoreRegressions() {
     TEST_CHECK(!rejected.load(zr));
   }
 
-  // 6. ReadingStats: epochDay < 3 rollover safety, unset RTC jump, backward clock, A->B->A, advanceManualDay.
+  // 6. ReadingStats: epochDay < 3 rollover safety, goal-gated streak, unset RTC jump, backward clock, A->B->A, advanceManualDay.
   {
     inkcards::ReadingStats rs;
-    rs.recordSession(1u, 5u, 10u, "A", 10u, false);
+    rs.recordSession(1u, 5u, 60u, "A", 10u, false);
     rs.rolloverToDay(2u);
-    rs.recordSession(2u, 6u, 10u, "B", 10u, false);
-    rs.recordSession(2u, 7u, 10u, "A", 20u, false);
+    rs.recordSession(2u, 6u, 30u, "B", 10u, false);
+    TEST_CHECK(rs.streakDays == 1u);  // 30m < 60m goal must not extend streak
+    rs.recordSession(2u, 7u, 30u, "A", 20u, false);
     TEST_CHECK(rs.booksStarted == 2u);
-    TEST_CHECK(rs.streakDays == 2u);
+    TEST_CHECK(rs.streakDays == 2u);  // 30m + 30m == 60m crosses goal once
     rs.rolloverToDay(20820u);
     TEST_CHECK(rs.streakDays == 2u && rs.todayPages == 0u && rs.monthlyPages() == 0u);
-    rs.recordSession(20820u, 10u, 20u, "A", 30u, false);
+    rs.recordSession(20820u, 10u, 60u, "A", 30u, false);
     TEST_CHECK(rs.streakDays == 2u);
     const uint32_t pagesBefore = rs.todayPages;
     rs.recordSession(20810u, 4u, 5u, "A", 30u, false);
@@ -1429,6 +1432,23 @@ void testV13CoreRegressions() {
     TEST_CHECK(rs.streakDays == 2u);
     (void)rs.advanceManualDay();
     TEST_CHECK(rs.streakDays == 0u);
+  }
+  // 6b. Exact 5m / 153m / 163m / 63m daily-goal streak sequence (day 1 < 60m => 3d streak, best 3d).
+  {
+    inkcards::ReadingStats gs;
+    gs.recordSession(20813u, 10u, 5u, "Book", 5u, false);
+    TEST_CHECK(gs.streakDays == 0u && gs.bestStreakDays == 0u);
+    gs.recordSession(20814u, 100u, 153u, "Book", 15u, false);
+    TEST_CHECK(gs.streakDays == 1u && gs.bestStreakDays == 1u);
+    gs.recordSession(20815u, 120u, 163u, "Book", 25u, false);
+    TEST_CHECK(gs.streakDays == 2u && gs.bestStreakDays == 2u);
+    gs.recordSession(20816u, 50u, 63u, "Book", 28u, false);
+    TEST_CHECK(gs.streakDays == 3u && gs.bestStreakDays == 3u);
+    // Partial day (59m) neither extends nor immediately drops today's 3d streak, then resets on next rollover.
+    gs.recordSession(20817u, 20u, 59u, "Book", 30u, false);
+    TEST_CHECK(gs.streakDays == 3u && gs.bestStreakDays == 3u);
+    gs.rolloverToDay(20818u);
+    TEST_CHECK(gs.streakDays == 0u && gs.bestStreakDays == 3u);
   }
 
   // 7. DeckReader 16 KB field cap & ReviewStore::verifyCrc trailing-byte rejection.
