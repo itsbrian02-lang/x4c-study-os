@@ -858,6 +858,7 @@ void GamesActivity::loop() {
         runSelfTest();
       } else if (slot == 2) {
         prefs.themeId = (prefs.themeId == 1u) ? 0u : 1u;
+        SETTINGS.screenInverted = (prefs.themeId == 1u) ? 1 : 0;
         savePrefs();
         forceFullRefreshNext = true;
       } else {

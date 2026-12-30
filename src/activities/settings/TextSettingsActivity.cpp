@@ -317,7 +317,7 @@ void TextSettingsActivity::drawFooter() {
 }
 
 void TextSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup_.processRender(renderer, mappedInput)) return;  // picker draws over everything
+  if (optionPopup_.processRender(renderer, mappedInput, isNightInk())) return;  // picker draws over everything
   UiListActivity::render(std::move(lock));
 }
 

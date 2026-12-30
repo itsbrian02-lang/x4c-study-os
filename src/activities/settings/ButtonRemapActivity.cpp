@@ -49,7 +49,7 @@ void ButtonRemapActivity::loop() {
   }
 
   // Clear any temporary warning after its timeout.
-  if (errorUntil > 0 && millis() > errorUntil) {
+  if (errorUntil > 0 && static_cast<int32_t>(millis() - errorUntil) > 0) {
     errorMessage.clear();
     errorUntil = 0;
     requestUpdate();
@@ -205,6 +205,7 @@ bool ButtonRemapActivity::validateUnassigned(const uint8_t pressedButton) {
     if (tempMapping[i] == pressedButton && i != currentStep) {
       errorMessage = tr(STR_ALREADY_ASSIGNED);
       errorUntil = millis() + kErrorDisplayMs;
+      if (errorUntil == 0) errorUntil = 1;
       return false;
     }
   }

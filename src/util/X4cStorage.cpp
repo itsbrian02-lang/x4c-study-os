@@ -131,6 +131,15 @@ bool saveSystemPrefs(const inkcards::SystemPrefs& prefs) {
   return ok;
 }
 
+bool setActiveThemeId(uint8_t themeId) {
+  const uint8_t norm = (themeId == 0u) ? 0u : 1u;
+  inkcards::SystemPrefs prefs;
+  (void)loadSystemPrefs(prefs);
+  prefs.themeId = norm;
+  g_cachedThemeId = norm;
+  return saveSystemPrefs(prefs);
+}
+
 uint8_t loadActiveThemeId() {
   inkcards::SystemPrefs prefs;
   if (loadSystemPrefs(prefs)) return prefs.themeId;

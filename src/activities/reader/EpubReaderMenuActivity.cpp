@@ -13,6 +13,7 @@
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -163,8 +164,13 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
   }
 
   if (selectedAction == MenuAction::NIGHT_MODE) {
-    SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;
+    const uint8_t nextTheme = (x4c::cachedThemeId() == 1u) ? 0u : 1u;
+    SETTINGS.screenInverted = nextTheme;
+    (void)x4c::setActiveThemeId(nextTheme);
+    extern void x4cSyncReaderThemeId(uint8_t);
+    x4cSyncReaderThemeId(nextTheme);
     SETTINGS.saveToFile();
+    renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
     requestUpdate();
     return;
   }
@@ -234,7 +240,7 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
     } else if (action == MenuAction::AUTO_PAGE_TURN) {
       menuRowItems[i].value = pageTurnLabels[selectedPageTurnOption];
     } else if (action == MenuAction::NIGHT_MODE) {
-      GUI.setCheckboxRow(menuRowItems[i], SETTINGS.screenInverted);
+      GUI.setCheckboxRow(menuRowItems[i], x4c::cachedThemeId() == 1u);
     } else if (action == MenuAction::BLUETOOTH) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.ble.enabled);
     } else if (action == MenuAction::FRONTLIGHT) {
@@ -262,7 +268,7 @@ void EpubReaderMenuActivity::drawChrome() {
 }
 
 void EpubReaderMenuActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
 
   UiListActivity::render(std::move(lock));
 }

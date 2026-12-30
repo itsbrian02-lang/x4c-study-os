@@ -66,6 +66,7 @@
 #include "util/SlideSwitch.h"
 #include "util/TaskWatchdog.h"
 #include "util/Timezones.h"
+#include "util/X4cStorage.h"
 
 #if CROSSPOINT_VECTOR_FONTS
 // Rendering (incl. FreeType TTF rasterization) runs on the Arduino loop task.
@@ -84,6 +85,7 @@ FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
 FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
+static bool sleepAllowed = false;
 
 // Debug hook: CMD:WIFI:<ssid>:<password> over serial joins WiFi and starts
 // the web server directly, bypassing on-device button navigation. Useful for
@@ -261,10 +263,15 @@ void handleSlideSwitch() {
   appliedAction = SETTINGS.slideSwitchAction;
   appliedOn = on;
   switch (SETTINGS.slideSwitchAction) {
-    case CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE:
-      if ((SETTINGS.screenInverted != 0) == on) return;
-      SETTINGS.screenInverted = on ? 1 : 0;
+    case CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE: {
+      if ((x4c::cachedThemeId() == 1u) == on) return;
+      const uint8_t nextTheme = on ? 1u : 0u;
+      SETTINGS.screenInverted = nextTheme;
+      (void)x4c::setActiveThemeId(nextTheme);
+      extern void x4cSyncReaderThemeId(uint8_t);
+      x4cSyncReaderThemeId(nextTheme);
       break;
+    }
     case CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS:
       if ((SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF) == on) return;
       SETTINGS.touchReaderControls = on ? CrossPointSettings::TOUCH_READER_ON : CrossPointSettings::TOUCH_READER_OFF;
@@ -454,7 +461,7 @@ static bool joinWifiForSleep(const bool showPopup) {
     delay(100);
     WiFi.begin(network.ssid.c_str(), network.password.c_str());
     const unsigned long joinDeadline = millis() + 10000;
-    while (WiFi.status() != WL_CONNECTED && millis() < joinDeadline) {
+    while (WiFi.status() != WL_CONNECTED && static_cast<int32_t>(joinDeadline - millis()) > 0) {
       delay(100);
     }
     if (WiFi.status() == WL_CONNECTED) break;
@@ -799,6 +806,10 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+  {
+    const uint8_t bootThemeId = x4c::loadActiveThemeId();
+    SETTINGS.screenInverted = (bootThemeId == 1u) ? 1 : 0;
+  }
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
   timezones::applyToClock();
@@ -994,6 +1005,7 @@ void setup() {
 
   mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
   allowSleepAt = millis() + (isSilentReboot ? 0 : 2000);
+  sleepAllowed = isSilentReboot;
 }
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
@@ -1246,7 +1258,11 @@ void loop() {
     if (!mappedInputManager.powerSleepRequested()) return;
   }
 
-  if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
+  if (!sleepAllowed && static_cast<int32_t>(loopStartTime - allowSleepAt) >= 0) {
+    sleepAllowed = true;
+  }
+
+  if (!sleepAllowed && BoardConfig::isPaperMono()) {
     // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
     mappedInputManager.resetPowerButtonInput();
   } else if (mappedInputManager.powerSleepClick()) {
@@ -1276,7 +1292,7 @@ void loop() {
                                    SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
                                    gpio.getPowerButtonHeldTime() <= PowerButtonClickInput::MAX_CLICK_HOLD_MS;
 
-  if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
+  if (!awaitingClickWindow && sleepAllowed && mappedInputManager.powerSleepRequested()) {
     // If the screenshot combination is potentially being pressed, don't sleep
     if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
       return;
@@ -1296,7 +1312,7 @@ void loop() {
   // power-button meaning and shut down; explicit alternate bindings still win.
   if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP ||
        SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
-      loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
+      sleepAllowed && mappedInputManager.wasPowerSingleClick()) {
     enterDeepSleep();
     return;
   }

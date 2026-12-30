@@ -223,6 +223,6 @@ void KOReaderSettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 void KOReaderSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
   UiListActivity::render(std::move(lock));
 }

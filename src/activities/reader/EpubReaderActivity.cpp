@@ -69,6 +69,7 @@
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
+#include "util/X4cStorage.h"
 
 namespace {
 // The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
@@ -621,7 +622,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
 
   int marginTop, marginRight, marginBottom, marginLeft;
   renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
+  extern int x4cReaderHeaderReservedPx(const GfxRenderer& renderer);
+  marginTop += std::max<int>(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer));
   marginLeft += SETTINGS.screenMargin;
 
   std::string chapterTitle;
@@ -690,9 +692,11 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.series = vocabularyMetadata->series;
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
+      extern int x4cReaderHeaderReservedPx(const GfxRenderer& renderer);
       auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
-          clipping.text, std::move(vocabulary));
+          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin,
+          top + std::max<int>(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer)), clipping.text,
+          std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -2381,7 +2385,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   // B/W pass and text keeps its usual anti-aliasing. Night Mode does the same on
   // panels that skip the gray pass after an inverted page: an image would keep
   // only its B/W base, where both grays are black.
-  const bool nightWithoutGray = display.isInverted() && !renderer.grayscaleCapabilities().supported();
+  extern bool x4cIsReaderNightInk();
+  const bool nightWithoutGray = (display.isInverted() || x4cIsReaderNightInk()) &&
+                                !renderer.grayscaleCapabilities().supported();
   const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW && !nightWithoutGray;
   struct DitherScope {
     GfxRenderer& renderer;
@@ -2445,7 +2451,6 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     // Smart Night Ink: temporarily signal inverted polarity around renderPage() so
     // GfxRenderer::preserveImagePolarity() counter-inverts embedded covers/illustrations
     // before x4cDrawReaderHudPill() inverts the full framebuffer (zero extra strobes).
-    extern bool x4cIsReaderNightInk();
     const bool smartNight = x4cIsReaderNightInk() && !display.isInverted();
     if (smartNight) display.setInverted(true);
     EpubReaderUtils::renderPage(renderer, *page, fontId, orientedMarginLeft, orientedMarginTop);
@@ -2817,6 +2822,8 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int y) const {
   int top, right, bottom, left;
   renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  extern int x4cReaderHeaderReservedPx(const GfxRenderer& renderer);
+  const int contentTop = top + std::max<int>(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer));
   const int fontId = SETTINGS.getReaderFontId();
   const uint32_t signature =
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
@@ -2834,8 +2841,7 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
                                                  style, block->getBlockStyle().characterSpacing);
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
+      const Rect rect = clippingWordRect(renderer, fontId, line, i, contentTop, left + SETTINGS.screenMargin, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
@@ -3090,6 +3096,7 @@ void EpubReaderActivity::discardOverlayPage() {
 // the chrome answers taps and buttons the moment it is visible instead of only
 // after a blocking displayBuffer() returns. Caller must hold the RenderLock.
 void EpubReaderActivity::pushOverlayRefresh() {
+  display.setInverted(x4c::cachedThemeId() == 1u);
   if (renderer.supportsAsyncRefresh()) {
     renderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
     overlayRefreshPending = true;
@@ -3205,6 +3212,7 @@ void EpubReaderActivity::closeOverlayToPage() {
     // the differential to keep diffing against the last pushed frame.
     renderer.restoreBwBuffer(/*resyncPanelBaseline=*/false);
     overlayPageStored = false;
+    display.setInverted(x4c::cachedThemeId() == 1u);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
@@ -3271,7 +3279,7 @@ void EpubReaderActivity::renderOverlay() {
       const auto* self = static_cast<EpubReaderActivity*>(ctx);
       using MA = EpubReaderMenuActivity::MenuAction;
       const auto action = self->moreItems[i].action;
-      if (action == MA::NIGHT_MODE) GUI.setCheckboxRow(item, SETTINGS.screenInverted);
+      if (action == MA::NIGHT_MODE) GUI.setCheckboxRow(item, x4c::cachedThemeId() == 1u);
       if (action == MA::BLUETOOTH) GUI.setCheckboxRow(item, SETTINGS.ble.enabled);
       if (action == MA::FRONTLIGHT) GUI.setCheckboxRow(item, Frontlight.isOn());
     };
@@ -3669,12 +3677,18 @@ void EpubReaderActivity::activateMoreRow(int row) {
         pushOverlayRefresh();
       }
       return;
-    case MA::NIGHT_MODE:
-      SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;
+    case MA::NIGHT_MODE: {
+      const uint8_t nextTheme = (x4c::cachedThemeId() == 1u) ? 0u : 1u;
+      SETTINGS.screenInverted = nextTheme;
+      (void)x4c::setActiveThemeId(nextTheme);
+      extern void x4cSyncReaderThemeId(uint8_t);
+      x4cSyncReaderThemeId(nextTheme);
       SETTINGS.saveToFile();
       discardOverlayPage();
+      renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
       requestUpdate();
       return;
+    }
     case MA::FRONTLIGHT: {
       const bool lightOn = !Frontlight.isOn();
       Frontlight.setOn(lightOn);
@@ -3682,6 +3696,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
       SETTINGS.saveToFile();
       {
         RenderLock lock;  // the render task shares the framebuffer
+        display.setInverted(x4c::cachedThemeId() == 1u);
         renderOverlay();
         renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       }

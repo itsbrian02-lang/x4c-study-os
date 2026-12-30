@@ -55,6 +55,7 @@ void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
   prefs.themeId = (newThemeId == 0u) ? 0u : 1u;
   prefs.sleepPolarityMode = (newSleepMode == inkcards::kSleepModePin) ? inkcards::kSleepModePin : inkcards::kSleepModeCycle;
   prefs.sanitize();
+  SETTINGS.screenInverted = (prefs.themeId == 1u) ? 1 : 0;
   (void)x4c::saveSystemPrefs(prefs);
 }
 

@@ -201,7 +201,7 @@ void EpubReaderClippingListActivity::buildScreen(UiScreen& screen) {
 }
 
 void EpubReaderClippingListActivity::render(RenderLock&& lock) {
-  if (confirmPopup.processRender(renderer, mappedInput)) return;
+  if (confirmPopup.processRender(renderer, mappedInput, isNightInk())) return;
   if (initialListRender && listCount() > 0) {
     renderer.clearScreen();
     GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));

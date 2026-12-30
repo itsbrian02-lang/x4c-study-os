@@ -19,6 +19,7 @@
 #include "components/icons/listIcons.h"
 #include "components/icons/readerToolbarIcons.h"
 #include "util/SlideSwitch.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -145,14 +146,19 @@ void FrontlightPanelActivity::onTileEvent(const fui::ActionEvent& event, void* u
 
 void FrontlightPanelActivity::runTile(const int idx) {
   switch (idx) {
-    case 0:  // Night mode (inverted output polarity, applied to the whole UI)
-      SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
+    case 0: {  // Night mode (inverted output polarity, applied to the whole UI)
+      const uint8_t nextTheme = (x4c::cachedThemeId() == 1u) ? 0u : 1u;
+      SETTINGS.screenInverted = nextTheme;
+      (void)x4c::setActiveThemeId(nextTheme);
+      extern void x4cSyncReaderThemeId(uint8_t);
+      x4cSyncReaderThemeId(nextTheme);
       SETTINGS.saveToFile();
       // Inversion rewrites every pixel; take the clean waveform so the panel
       // does not keep a ghost of the old polarity.
       cleanRefreshPending = true;
       requestUpdate();
       break;
+    }
     case 1:  // Ghost-cleanup refresh of the whole frame
       // Refreshing with the panel still up would clean a frame the user is
       // about to dismiss anyway: drop the panel first and let the repaint of
@@ -392,7 +398,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
         fui::bitmapFromIcon(icon_moon_32), fui::bitmapFromIcon(icon_refresh_cw_32),
         fui::bitmapFromIcon(icon_reader_text_24), fui::bitmapFromIcon(icon_pointer_32),
         fui::bitmapFromIcon(SETTINGS.ble.enabled ? icon_bluetooth_32 : icon_bluetooth_off_32)};
-    const bool enabled[kTileCount] = {SETTINGS.screenInverted != 0, false, false,
+    const bool enabled[kTileCount] = {x4c::cachedThemeId() == 1u, false, false,
                                       SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF,
                                       SETTINGS.ble.enabled != 0};
     static constexpr fui::Rotation rotations[] = {fui::Rotation::None, fui::Rotation::CCW90, fui::Rotation::R180,

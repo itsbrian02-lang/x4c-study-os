@@ -48,6 +48,7 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -113,6 +114,7 @@ constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
+  SETTINGS.screenInverted = (x4c::cachedThemeId() == 1u) ? 1 : 0;
   // Pick up any fonts uploaded/deleted over the web server since the last
   // reader activity ran — otherwise the font-family picker shows stale list.
   sdFontSystem.refreshIfDirty();
@@ -302,6 +304,14 @@ void SettingsActivity::activateIndex(const int index) {
 }
 
 void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
+  if (valuePtr == &CrossPointSettings::screenInverted) {
+    const uint8_t nextTheme = SETTINGS.screenInverted ? 1u : 0u;
+    (void)x4c::setActiveThemeId(nextTheme);
+    extern void x4cSyncReaderThemeId(uint8_t);
+    x4cSyncReaderThemeId(nextTheme);
+    renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+    return;
+  }
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
   if (valuePtr != &CrossPointSettings::uiTheme) {
@@ -808,10 +818,12 @@ void SettingsActivity::drawFooter() {
 
 void SettingsActivity::render(RenderLock&& lock) {
   if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
+    display.setInverted(false);
     renderer.clearScreen();
     drawChrome();
     renderUi();
+    if (isNightInk()) renderer.invertScreen();
   }
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
   UiListActivity::render(std::move(lock));
 }

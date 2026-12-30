@@ -2,6 +2,8 @@
 
 #if FREEINK_CAP_TOUCH
 
+#include <HalDisplay.h>
+
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -85,11 +87,13 @@ void TapZonesSettingsActivity::activateIndex(const int index) {
 
 void TapZonesSettingsActivity::render(RenderLock&& lock) {
   if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
+    display.setInverted(false);
     renderer.clearScreen();
     drawChrome();
     renderUi();
+    if (isNightInk()) renderer.invertScreen();
   }
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
   UiListActivity::render(std::move(lock));
 }
 

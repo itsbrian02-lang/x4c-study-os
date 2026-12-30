@@ -92,7 +92,10 @@ bool KOReaderSyncActivity::smartSyncEnabled() const {
   return KOREADER_STORE.getSyncBehavior() == KOReaderSyncBehavior::SMART;
 }
 
-void KOReaderSyncActivity::markAutoReturn() { autoReturnAt = millis() + AUTO_RETURN_DELAY_MS; }
+void KOReaderSyncActivity::markAutoReturn() {
+  autoReturnAt = millis() + AUTO_RETURN_DELAY_MS;
+  if (autoReturnAt == 0) autoReturnAt = 1;
+}
 
 void KOReaderSyncActivity::completeAlreadySynced() {
   {
@@ -616,7 +619,7 @@ void KOReaderSyncActivity::render(RenderLock&&) {
 
 void KOReaderSyncActivity::loop() {
   if (state == NO_CREDENTIALS || state == SYNC_FAILED || state == UPLOAD_COMPLETE || state == SYNC_COMPLETE) {
-    if (autoReturnAt != 0 && millis() >= autoReturnAt) {
+    if (autoReturnAt != 0 && static_cast<int32_t>(millis() - autoReturnAt) >= 0) {
       returnToReader();
       return;
     }

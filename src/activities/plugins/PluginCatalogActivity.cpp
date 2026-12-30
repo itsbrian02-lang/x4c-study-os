@@ -1910,7 +1910,7 @@ void PluginCatalogActivity::drawFooter() {
 }
 
 void PluginCatalogActivity::render(RenderLock&& lock) {
-  if (pluginHubPopup.processRender(renderer, mappedInput)) return;
+  if (pluginHubPopup.processRender(renderer, mappedInput, isNightInk())) return;
   CatalogActivity::render(std::move(lock));
 }
 

@@ -83,9 +83,12 @@ bool isSystemDocPath(const std::string& path) {
   return startsWithCi(path, "/inkcards/docs/") || startsWithCi(path, "/morningedition/");
 }
 
+bool s_readSessionActive = false;
 uint32_t s_readStartMs = 0u;
 uint32_t s_readSessionPages = 0u;
-int32_t s_readStartBp = -1;
+int32_t s_etaStartBp = -1;
+uint32_t s_etaStartMs = 0u;
+uint32_t s_etaStartPages = 0u;
 bool s_focusMode = false;
 uint32_t s_hlBannerUntilMs = 0u;
 uint32_t s_focusBannerUntilMs = 0u;
@@ -94,6 +97,11 @@ const char* s_hlPillText = "SAVED";
 std::string s_lastHlEntry;
 uint8_t s_readerThemeId = 1u;
 uint8_t s_readerLastThemeId = 0xFFu;
+
+uint32_t nextNonZeroDeadlineMs(uint32_t durationMs) {
+  const uint32_t until = static_cast<uint32_t>(millis()) + durationMs;
+  return (until == 0u) ? 1u : until;
+}
 
 bool undoLastQuickHighlight() {
   const char* readPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
@@ -144,9 +152,22 @@ bool undoLastQuickHighlight() {
     Storage.remove(kHighlightsTmp);
     return false;
   }
+  {
+    HalFile vf;
+    const bool sizeOk = Storage.openFileForRead("HL", kHighlightsTmp, vf) && vf && (vf.size() == keepSz);
+    x4c::safeClose(vf);
+    if (!sizeOk) {
+      Storage.remove(kHighlightsTmp);
+      return false;
+    }
+  }
   bool rotatedBak = false;
   if (Storage.exists(kHighlightsPath)) {
     rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
+    if (!rotatedBak) {
+      Storage.remove(kHighlightsTmp);
+      return false;
+    }
   }
   if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
     if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
@@ -156,14 +177,14 @@ bool undoLastQuickHighlight() {
   s_lastHlEntry.clear();
   s_lastHlUndoUntilMs = 0u;
   s_hlPillText = "HL UNDONE";
-  s_hlBannerUntilMs = millis() + 2200u;
+  s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
   return true;
 }
 
 bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
   if (!x4c::batteryAllowsWrite()) {
     s_hlPillText = "LOW BATT";
-    s_hlBannerUntilMs = millis() + 2200u;
+    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
     return false;
   }
   Storage.mkdir("/sync");
@@ -189,7 +210,7 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
   }
   if (existingSz + entry.size() > 32768u) {
     s_hlPillText = "HL FULL";
-    s_hlBannerUntilMs = millis() + 2200u;
+    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
     LOG_ERR("HL", "highlights.md would exceed 32KB cap; skipping write");
     return false;
   }
@@ -232,11 +253,12 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
     return false;
   }
   const bool needNl = (existingSz > 0u && lastByte != '\n');
-  if (existingSz + (needNl ? 1u : 0u) + entry.size() > 32768u) {
+  const size_t expectedSz = existingSz + (needNl ? 1u : 0u) + entry.size();
+  if (expectedSz > 32768u) {
     x4c::safeClose(wf);
     Storage.remove(kHighlightsTmp);
     s_hlPillText = "HL FULL";
-    s_hlBannerUntilMs = millis() + 2200u;
+    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
     return false;
   }
   bool writeOk = true;
@@ -250,9 +272,22 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
     Storage.remove(kHighlightsTmp);
     return false;
   }
+  {
+    HalFile vf;
+    const bool sizeOk = Storage.openFileForRead("HL", kHighlightsTmp, vf) && vf && (vf.size() == expectedSz);
+    x4c::safeClose(vf);
+    if (!sizeOk) {
+      Storage.remove(kHighlightsTmp);
+      return false;
+    }
+  }
   bool rotatedBak = false;
   if (Storage.exists(kHighlightsPath)) {
     rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
+    if (!rotatedBak) {
+      Storage.remove(kHighlightsTmp);
+      return false;
+    }
   }
   if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
     if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
@@ -260,9 +295,9 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
     return false;
   }
   s_lastHlEntry = entry;
-  s_lastHlUndoUntilMs = millis() + 4000u;
+  s_lastHlUndoUntilMs = nextNonZeroDeadlineMs(4000u);
   s_hlPillText = "SAVED";
-  s_hlBannerUntilMs = millis() + 2500u;
+  s_hlBannerUntilMs = nextNonZeroDeadlineMs(2500u);
   return true;
 }
 
@@ -305,10 +340,14 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
   // Check battery BEFORE zeroing session counters so low-battery deferral never discards pages/time.
   if (!x4c::batteryAllowsWrite()) return 0u;
   const uint32_t pages = s_readSessionPages;
-  const uint32_t elapsedMs = s_readStartMs > 0u ? (millis() - s_readStartMs) : 0u;
+  const uint32_t elapsedMs = s_readSessionActive ? (static_cast<uint32_t>(millis()) - s_readStartMs) : 0u;
   const uint32_t seconds = elapsedMs / 1000u;
+  s_readSessionActive = false;
   s_readSessionPages = 0u;
   s_readStartMs = 0u;
+  s_etaStartBp = -1;
+  s_etaStartMs = 0u;
+  s_etaStartPages = 0u;
   if (pages == 0u && seconds < 15u) return 0u;
 
   inkcards::ReadingStats st;
@@ -369,6 +408,12 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
 
 bool x4cIsReaderNightInk() { return s_readerThemeId == 1u; }
 
+void x4cSyncReaderThemeId(uint8_t themeId) {
+  const uint8_t norm = (themeId == 0u) ? 0u : 1u;
+  s_readerThemeId = norm;
+  s_readerLastThemeId = norm;
+}
+
 int x4cReaderHeaderReservedPx(const GfxRenderer& renderer) {
   if (s_focusMode) return 0;
   return renderer.getLineHeight(SMALL_FONT_ID) + 10;
@@ -379,15 +424,16 @@ int x4cReaderHeaderReservedPx(const GfxRenderer& renderer) {
 // max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx()) so glyphs keep a tight 4px gap
 // below the pill without double-stacking screenMargin.
 void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
-  if (curBpRaw >= 0 && (s_readStartBp < 0 || curBpRaw < s_readStartBp)) {
-    s_readStartBp = curBpRaw;
-    s_readStartMs = millis();
-    s_readSessionPages = 0u;
+  const uint32_t nowMs = static_cast<uint32_t>(millis());
+  // Backward jumps only re-anchor the remaining-time ETA baseline; never wipe session totals.
+  if (curBpRaw >= 0 && (s_etaStartBp < 0 || curBpRaw < s_etaStartBp)) {
+    s_etaStartBp = curBpRaw;
+    s_etaStartMs = nowMs;
+    s_etaStartPages = s_readSessionPages;
   }
-  const uint32_t nowMs = millis();
   const bool showFocusAck = s_focusBannerUntilMs != 0u && static_cast<int32_t>(s_focusBannerUntilMs - nowMs) > 0;
   const bool showHlAck = s_hlBannerUntilMs != 0u && static_cast<int32_t>(s_hlBannerUntilMs - nowMs) > 0;
-  if (showFocusAck || showHlAck || (!s_focusMode && s_readStartMs != 0u)) {
+  if (showFocusAck || showHlAck || (!s_focusMode && s_readSessionActive)) {
     std::string pill;
     if (showFocusAck) {
       pill = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
@@ -401,13 +447,14 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
     }
     // Append remaining-book estimate only after meaningful progress (>=3 turns, >=120s, >=1.0% moved)
     // using a clean middot + `left` label (no stray `+` or `~` that looks like `-` on 1-bit e-ink).
-    if (!showFocusAck && !showHlAck && s_readStartMs > 0u && s_readSessionPages >= 3u &&
-        ((nowMs - s_readStartMs) / 1000u) >= 120u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 100) {
-      const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
-      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
+    const uint32_t etaPages = (s_readSessionPages >= s_etaStartPages) ? (s_readSessionPages - s_etaStartPages) : 0u;
+    const uint32_t etaElapsedSec = (nowMs - s_etaStartMs) / 1000u;
+    if (!showFocusAck && !showHlAck && s_readSessionActive && etaPages >= 3u && etaElapsedSec >= 120u &&
+        s_etaStartBp >= 0 && curBpRaw > s_etaStartBp + 100) {
+      const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_etaStartBp);
       const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
       const uint32_t estMin = static_cast<uint32_t>(
-          (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
+          (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(etaElapsedSec)) /
           (static_cast<uint64_t>(deltaBp) * 60u));
       const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
       if (!estDur.empty()) pill += " \xC2\xB7 " + estDur + " left";
@@ -458,9 +505,12 @@ void ReaderActivity::onEnter() {
     if (!handleLoadFailure()) finish();
     return;
   }
-  s_readStartMs = millis();
+  s_readStartMs = static_cast<uint32_t>(millis());
+  s_readSessionActive = true;
   s_readSessionPages = 0u;
-  s_readStartBp = -1;
+  s_etaStartBp = -1;
+  s_etaStartMs = s_readStartMs;
+  s_etaStartPages = 0u;
   s_focusMode = false;
   s_hlBannerUntilMs = 0u;
   s_focusBannerUntilMs = 0u;
@@ -502,15 +552,19 @@ void ReaderActivity::onExit() {
 
   if (isSystemDocPath(bookPath)) {
     readerSession.reset();
+    s_readSessionActive = false;
     s_readSessionPages = 0u;
     s_readStartMs = 0u;
+    s_etaStartBp = -1;
+    s_etaStartMs = 0u;
+    s_etaStartPages = 0u;
   } else {
     // Flush BEFORE the ReaderExit event: the session's final progress must be
     // durable before a subscriber can act on the exit notification.
     flushReaderSession();
     const ScreenshotInfo rsInfo = getScreenshotInfo();
     const uint32_t rsPages = s_readSessionPages;
-    const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
+    const uint32_t rsMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
     inkcards::ReadingStats rsSnap;
     bool rsOk = false;
     const uint32_t rsStreak = flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
@@ -552,13 +606,17 @@ void ReaderActivity::onExit() {
 void ReaderActivity::prepareForSleep(const bool preserveFrame) {
   if (isSystemDocPath(bookPath)) {
     readerSession.reset();
+    s_readSessionActive = false;
     s_readSessionPages = 0u;
     s_readStartMs = 0u;
+    s_etaStartBp = -1;
+    s_etaStartMs = 0u;
+    s_etaStartPages = 0u;
     return;
   }
   flushReaderSession();
   const ScreenshotInfo rsInfo = getScreenshotInfo();
-  const uint32_t rsMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
+  const uint32_t rsMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
   inkcards::ReadingStats rsSnap;
   bool rsOk = false;
   (void)flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
@@ -568,7 +626,11 @@ void ReaderActivity::prepareForSleep(const bool preserveFrame) {
     delay(1700u);
   }
   // Re-arm reading session clock so time spent reading after wake is tracked.
-  s_readStartMs = millis();
+  s_readStartMs = static_cast<uint32_t>(millis());
+  s_readSessionActive = true;
+  s_etaStartBp = -1;
+  s_etaStartMs = s_readStartMs;
+  s_etaStartPages = 0u;
 }
 
 void ReaderActivity::flushReaderSession() {
@@ -732,12 +794,12 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 
 bool ReaderActivity::handleQuickHighlightLongPress() {
   if (!mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) return false;
-  if (s_lastHlUndoUntilMs != 0u && static_cast<int32_t>(s_lastHlUndoUntilMs - millis()) > 0 &&
-      !s_lastHlEntry.empty()) {
+  if (s_lastHlUndoUntilMs != 0u &&
+      static_cast<int32_t>(s_lastHlUndoUntilMs - static_cast<uint32_t>(millis())) > 0 && !s_lastHlEntry.empty()) {
     (void)undoLastQuickHighlight();
   } else {
     const ScreenshotInfo hi = getScreenshotInfo();
-    const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
+    const uint32_t sMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
     (void)appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
   }
   requestUpdate();
@@ -747,7 +809,7 @@ bool ReaderActivity::handleQuickHighlightLongPress() {
 bool ReaderActivity::handleFocusModeLongPress() {
   if (!mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) return false;
   s_focusMode = !s_focusMode;
-  s_focusBannerUntilMs = millis() + 2000u;
+  s_focusBannerUntilMs = nextNonZeroDeadlineMs(2000u);
   onFocusModeToggled();
   requestUpdate();
   return true;

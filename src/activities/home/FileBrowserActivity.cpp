@@ -662,7 +662,7 @@ bool FileBrowserActivity::handleButtons() {
 
 void FileBrowserActivity::render(RenderLock&& lock) {
   display.setInverted(false);
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
   UiListActivity::render(std::move(lock));
 }
 
@@ -742,7 +742,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 
 void FileBrowserActivity::drawChrome() {
   const auto pageWidth = renderer.getScreenWidth();
-  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  const x4c::Palette p = x4c::makePalette(0u);
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};

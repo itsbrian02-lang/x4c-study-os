@@ -63,6 +63,7 @@ bool writeAtomicVerified(const char* tag, const char* path, const char* bakPath,
 
 bool loadSystemPrefs(inkcards::SystemPrefs& out, bool* outUsedBackup = nullptr);
 bool saveSystemPrefs(const inkcards::SystemPrefs& prefs);
+bool setActiveThemeId(uint8_t themeId);
 uint8_t loadActiveThemeId();
 uint8_t cachedThemeId();
 

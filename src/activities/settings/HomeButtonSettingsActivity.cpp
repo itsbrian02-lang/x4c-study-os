@@ -26,7 +26,7 @@ void HomeButtonSettingsActivity::activateIndex(int index) {
 }
 
 void HomeButtonSettingsActivity::render(RenderLock&& lock) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
   UiListActivity::render(std::move(lock));
 }
 

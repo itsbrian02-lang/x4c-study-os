@@ -1,4 +1,5 @@
 #pragma once
+#include <HalDisplay.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -159,11 +160,19 @@ class OptionPopup {
     return true;
   }
 
-  bool processRender(GfxRenderer& renderer, const MappedInputManager& input) const {
+  bool processRender(GfxRenderer& renderer, const MappedInputManager& input,
+                     bool bgAlreadyInverted = false) const {
     if (!active) return false;
+    if (bgAlreadyInverted) {
+      display.setInverted(false);
+      renderer.invertScreen();
+    }
     const auto popupLabels = input.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
     GUI.drawButtonHints(renderer, popupLabels.btn1, popupLabels.btn2, popupLabels.btn3, popupLabels.btn4);
     render(renderer);
+    if (bgAlreadyInverted) {
+      renderer.invertScreen();
+    }
     renderer.displayBuffer();
     return true;
   }

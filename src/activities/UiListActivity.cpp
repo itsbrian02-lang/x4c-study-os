@@ -248,6 +248,8 @@ void UiListActivity::drawFooter() {
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
+bool UiListActivity::isNightInk() { return x4c::cachedThemeId() == 1u; }
+
 void UiListActivity::render(RenderLock&&) {
   display.setInverted(false);
   renderer.clearScreen();
