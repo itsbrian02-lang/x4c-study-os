@@ -1292,6 +1292,26 @@ void testSanitizeYearlyBucketsPreservesHistory() {
                rs.yearlyPages[6] == 500u && rs.yearlyPages[9] == 500u &&
                rs.yearlyPages[11] == 25u);
   }
+  // 4. When excess remains after trimming dist > 1 and current month, finish trimming dist == 1
+  //    while keeping totalMinutes / totalPages authoritative.
+  {
+    inkcards::ReadingStats rs;
+    const uint32_t dec29 = 20816u;
+    rs.recordSessionSeconds(dec29, 20u, 30u * 60u, "Adjacent Book", 10u, false);
+    rs.totalMinutes = 100u;
+    rs.totalPages = 200u;
+    rs.yearlyMinutes[8] = 40u;   // dist > 1: dropped first (remaining excess 160)
+    rs.yearlyMinutes[10] = 200u; // dist == 1: trimmed last after Dec (160 - 60 = 100 dropped)
+    rs.yearlyMinutes[11] = 60u;  // curMonth: dropped second (remaining excess 100)
+    rs.yearlyPages[8] = 50u;     // dist > 1: dropped first (remaining excess 250)
+    rs.yearlyPages[10] = 300u;   // dist == 1: trimmed last after Dec (250 - 100 = 150 dropped)
+    rs.yearlyPages[11] = 100u;   // curMonth: dropped second (remaining excess 150)
+    rs.sanitizeYearlyBuckets();
+    TEST_CHECK(rs.totalMinutes == 100u && rs.yearlyMinutesSum() == 100u);
+    TEST_CHECK(rs.yearlyMinutes[8] == 0u && rs.yearlyMinutes[11] == 0u && rs.yearlyMinutes[10] == 100u);
+    TEST_CHECK(rs.totalPages == 200u && rs.yearlyPagesSum() == 200u);
+    TEST_CHECK(rs.yearlyPages[8] == 0u && rs.yearlyPages[11] == 0u && rs.yearlyPages[10] == 150u);
+  }
 }
 
 void testOmnibusActivePartAndHash() {

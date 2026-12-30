@@ -130,13 +130,40 @@ def main() -> int:
     assert prune(_FakeSourceNode("/workspace/dessen/vm/rv32im.cpp")) is None
     assert prune(_FakeSourceNode(".pio/libdeps/x4c/Dessen/freeink/dessen_app.cpp")) is None
 
-    # 8. Plural /drivers/ path must NOT accidentally match real singular /driver/.
+    # 8. Mixed keep/drop fixtures (NodeList and multi-source Object nodes).
+    keep_drv = _FakeSourceNode(f"{base_dir}/Uc8279X4Driver.cpp")
+    drop_drv = _FakeSourceNode(f"{base_dir}/Ed2208M5Driver.cpp")
+    keep_bus = _FakeSourceNode("freeink-sdk/libs/display/FreeInkDisplay/src/bus/EpdBus.cpp")
+    mixed_nl = _FakeNodeList([keep_drv, drop_drv, keep_bus])
+    filtered = prune(mixed_nl)
+    assert filtered is not None and len(filtered) == 2
+    assert filtered[0] is keep_drv and filtered[1] is keep_bus
+
+    # Single Object node whose second source (index 1, not 0) is dropped.
+    multi_src_obj_drop = _FakeObjectNode([keep_bus, drop_drv])
+    assert prune(multi_src_obj_drop) is None
+    mixed_obj_nl = _FakeNodeList([
+        _FakeObjectNode([keep_bus, keep_drv]),
+        _FakeObjectNode([keep_bus, drop_drv]),
+    ])
+    filtered_obj_nl = prune(mixed_obj_nl)
+    assert filtered_obj_nl is not None and len(filtered_obj_nl) == 1
+    assert filtered_obj_nl[0].sources == [keep_bus, keep_drv]
+
+    # All-dropped multi-entry NodeList returns None.
+    all_drop_nl = _FakeNodeList([
+        _FakeSourceNode(f"{base_dir}/Ed2208M5Driver.cpp"),
+        _FakeSourceNode("/workspace/dessen/vm/rv32im.cpp"),
+    ])
+    assert prune(all_drop_nl) is None
+
+    # 9. Plural /drivers/ path must NOT accidentally match real singular /driver/.
     plural_node = _FakeSourceNode("freeink-sdk/libs/display/FreeInkDisplay/src/drivers/Ed2208M5Driver.cpp")
     assert prune(plural_node) is plural_node
 
     print(
         f"PRUNE_X4C_DEPS TEST OK: dropped {len(dropped_names)}x2 drivers + NodeList + .o sources "
-        "+ NimBLE Mesh + Dessen; kept Uc8279X4Driver/Ssd1677/Uc8179/None/empty NodeList"
+        "+ mixed keep/drop fixtures + NimBLE Mesh + Dessen; kept Uc8279X4Driver/Ssd1677/Uc8179/None/empty NodeList"
     )
     return 0
 

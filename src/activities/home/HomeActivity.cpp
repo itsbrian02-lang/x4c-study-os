@@ -56,7 +56,7 @@ void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
   (void)x4c::saveSystemPrefs(prefs);
 }
 
-bool scanMorningEditionReady(uint32_t todayEpochDay) {
+bool scanMorningEditionReady() {
   HalFile md = Storage.open("/MorningEdition");
   if (!md || !md.isDirectory()) {
     x4c::safeClose(md);
@@ -71,8 +71,7 @@ bool scanMorningEditionReady(uint32_t todayEpochDay) {
     if (isDir || eName[0] == '\0' || eName[0] == '.') continue;
     std::string iso;
     std::string lbl;
-    if (x4c::parseMorningEditionDate(eName, iso, lbl) &&
-        !x4c::shouldArchiveMorningEdition(eName, todayEpochDay)) {
+    if (x4c::parseMorningEditionDate(eName, iso, lbl)) {
       ready = true;
       break;
     }
@@ -594,7 +593,7 @@ void HomeActivity::onEnter() {
                                  ? rs.dailyGoalMinutes
                                  : inkcards::kDefaultDailyGoalMinutes;
     }
-    homeMorningEdReady = scanMorningEditionReady(today);
+    homeMorningEdReady = scanMorningEditionReady();
 
     // Per-book reading time lookup from books_stats.rev (BKLD v2).
     if (!recentBooks.empty()) {

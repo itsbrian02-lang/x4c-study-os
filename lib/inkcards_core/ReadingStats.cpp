@@ -140,6 +140,33 @@ void ReadingStats::sanitizeYearlyBuckets() {
   const int curYear = yearFromEpochDay(anchor);
   const size_t curMonth = yearBucket(anchor);
 
+  auto trimExcess = [curMonth](uint16_t buckets[12], uint32_t curSum, uint32_t total) {
+    uint32_t excess = curSum - total;
+    // Pass 1: trim strictly outside the active 30-day window (dist > 1).
+    for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
+      const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
+      if (dist <= 1u) continue;
+      const uint32_t drop = std::min<uint32_t>(buckets[m], excess);
+      buckets[m] = static_cast<uint16_t>(buckets[m] - drop);
+      excess -= drop;
+    }
+    // Pass 2: trim current month.
+    if (excess > 0u) {
+      const uint32_t drop = std::min<uint32_t>(buckets[curMonth], excess);
+      buckets[curMonth] = static_cast<uint16_t>(buckets[curMonth] - drop);
+      excess -= drop;
+    }
+    // Pass 3: finish trimming any remaining excess from adjacent (dist == 1) months.
+    for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
+      if (m == curMonth) continue;
+      const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
+      if (dist != 1u) continue;
+      const uint32_t drop = std::min<uint32_t>(buckets[m], excess);
+      buckets[m] = static_cast<uint16_t>(buckets[m] - drop);
+      excess -= drop;
+    }
+  };
+
   // Minutes
   if (totalMinutes == 0u) {
     for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = 0u;
@@ -160,19 +187,8 @@ void ReadingStats::sanitizeYearlyBuckets() {
       for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = rebuiltMins[i];
     } else if (yearlyMinutesSum() > totalMinutes) {
       // Heal legacy pre-v12.11 ghost buckets (e.g., spurious October) even for >30d users
-      // by trimming excess strictly from months outside the active 30-day window first.
-      uint32_t excess = yearlyMinutesSum() - totalMinutes;
-      for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
-        const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
-        if (dist <= 1u) continue;
-        const uint32_t drop = std::min<uint32_t>(yearlyMinutes[m], excess);
-        yearlyMinutes[m] = static_cast<uint16_t>(yearlyMinutes[m] - drop);
-        excess -= drop;
-      }
-      if (excess > 0u) {
-        const uint32_t drop = std::min<uint32_t>(yearlyMinutes[curMonth], excess);
-        yearlyMinutes[curMonth] = static_cast<uint16_t>(yearlyMinutes[curMonth] - drop);
-      }
+      // while keeping totalMinutes authoritative.
+      trimExcess(yearlyMinutes, yearlyMinutesSum(), totalMinutes);
     }
   }
 
@@ -195,18 +211,7 @@ void ReadingStats::sanitizeYearlyBuckets() {
       }
       for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = rebuiltPages[i];
     } else if (yearlyPagesSum() > totalPages) {
-      uint32_t excess = yearlyPagesSum() - totalPages;
-      for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
-        const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
-        if (dist <= 1u) continue;
-        const uint32_t drop = std::min<uint32_t>(yearlyPages[m], excess);
-        yearlyPages[m] = static_cast<uint16_t>(yearlyPages[m] - drop);
-        excess -= drop;
-      }
-      if (excess > 0u) {
-        const uint32_t drop = std::min<uint32_t>(yearlyPages[curMonth], excess);
-        yearlyPages[curMonth] = static_cast<uint16_t>(yearlyPages[curMonth] - drop);
-      }
+      trimExcess(yearlyPages, yearlyPagesSum(), totalPages);
     }
   }
 }

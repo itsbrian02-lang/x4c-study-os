@@ -21,7 +21,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int16_t ICON_SIZE = 32;
+constexpr int kSystemRowH = 54;
 // Row icons, indexed by SettingsSection.
 constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
     &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
@@ -88,12 +88,7 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
   props.items = rowItems_.data();
   props.count = static_cast<uint16_t>(rowItems_.size());
   props.action = ACTION_ROW;
-  // Rows are as tall as a label plus a small second line, giving the icons air.
-  const auto& theme = screen.theme();
-  const int16_t textHeight = static_cast<int16_t>(screen.target().lineHeight(theme.bodyText.font) +
-                                                  screen.target().lineHeight(theme.smallText.font));
-  const int16_t paddingY = mappedInput.hasTouch() ? theme.listTouchRowPaddingY : theme.listRowPaddingY;
-  props.rowHeight = static_cast<int16_t>(std::max<int16_t>(textHeight, ICON_SIZE) + 2 * paddingY);
+  props.rowHeight = static_cast<int16_t>(kSystemRowH);
   syncListViewport(screen, props);
   screen.list(props);
 }
@@ -182,7 +177,7 @@ void SettingsListActivity::render(RenderLock&&) {
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   drawChrome();
-  const int rowH = 54;
+  constexpr int rowH = kSystemRowH;
   int y = x4c::kHeaderH + 8;
   for (int i = 0; i < kSystemMenuCount; ++i) {
     char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};

@@ -1346,20 +1346,43 @@ def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) 
     f_manifest = assets_root / "fonts" / "manifest.json"
     if f_manifest.is_file():
         meta = json.loads(f_manifest.read_text(encoding="utf-8"))
+        fonts_list = meta.get("fonts", [])
+        fonts_dir = None
+        if sd_root.is_dir():
+            for child in sd_root.iterdir():
+                if child.is_dir() and child.name.lower() == "fonts":
+                    fonts_dir = child
+                    break
+        font_files_ci = {}
+        if fonts_dir is not None:
+            for child in fonts_dir.iterdir():
+                if child.is_file():
+                    font_files_ci[child.name.lower()] = child
+        is_assets_tree = sd_root.resolve() == assets_root.resolve()
         f_ok = 0
-        for entry in meta.get("fonts", []):
-            fp = sd_root / "Fonts" / entry["name"]
-            if fp.is_file() and fp.stat().st_size == entry["bytes"]:
+        f_external = 0
+        for entry in fonts_list:
+            fp = font_files_ci.get(entry["name"].lower())
+            if fp is not None and fp.is_file():
+                if fp.stat().st_size != entry["bytes"]:
+                    print(f"  FONT SIZE MISMATCH: {entry['name']}")
+                    errors += 1
+                    continue
                 exp_sha = entry.get("sha256")
                 if exp_sha and hashlib.sha256(fp.read_bytes()).hexdigest() != exp_sha:
                     print(f"  FONT SHA MISMATCH: {entry['name']}")
                     errors += 1
                     continue
                 f_ok += 1
+            elif is_assets_tree:
+                f_external += 1
             else:
                 print(f"  FONT WARN: {entry['name']}")
                 errors += 1
-        print(f"SD FONTS: {f_ok}/{len(meta.get('fonts', []))} verified")
+        if is_assets_tree and f_external > 0:
+            print(f"SD FONTS: {f_ok}/{len(fonts_list)} local verified ({f_external} external payload(s) skipped for assets dir)")
+        else:
+            print(f"SD FONTS: {f_ok}/{len(fonts_list)} verified")
     return 1 if errors > 0 else 0
 
 

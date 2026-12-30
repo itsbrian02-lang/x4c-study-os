@@ -10,6 +10,7 @@
 #include <InkCardsSerialization.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
+#include <Logging.h>
 #include <ReadingStats.h>
 #include <Utf8Util.h>
 
@@ -299,10 +300,16 @@ void GamesActivity::loadMorningEditions() {
         for (const auto& name : toArchive) {
           const std::string src = std::string("/MorningEdition/") + name;
           const std::string dst = std::string("/MorningEdition/archive/") + name;
-          if (!Storage.exists(dst.c_str())) {
-            (void)Storage.rename(src.c_str(), dst.c_str());
+          if (Storage.exists(dst.c_str())) {
+            LOG_INF("NEWS", "Archive skip (exists): %s", name.c_str());
+            continue;
+          }
+          if (!Storage.rename(src.c_str(), dst.c_str())) {
+            LOG_ERR("NEWS", "Archive rename failed: %s", name.c_str());
           }
         }
+      } else {
+        LOG_ERR("NEWS", "Archive mkdir failed: /MorningEdition/archive");
       }
     }
   }

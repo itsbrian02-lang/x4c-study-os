@@ -76,7 +76,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 - Place daily generated EPUBs in `/MorningEdition/` (or `/MorningEdition/archive/`) named `Morning_Edition_YYYY-MM-DD.epub`.
 - Editions **7 or more days old** are automatically moved to `/MorningEdition/archive/` when opening **02 NEWS** (guarded by valid clock date, `< 10%` battery write protection, and non-overwrite check).
-- Calendar dates are strictly validated (including leap years) so the Home `READY` tag matches the reader list (ignoring issues 7+ days old).
+- Calendar dates are strictly validated (including leap years) so the Home `READY` tag matches unarchived editions waiting in `/MorningEdition/`.
 
 ## 03 STUDY — Spaced Repetition & Exam Studio
 
