@@ -1,7 +1,7 @@
 {
   "version": "v14.1",
-  "generatedAt": "2026-12-30T09:42:10.897478+00:00",
-  "baseCommit": "0497872",
+  "generatedAt": "2026-12-30T10:33:12.689511+00:00",
+  "baseCommit": "e40e241",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -13,11 +13,11 @@
   },
   "sourceAudit": {
     "filesScanned": 44,
-    "safeCloseCalls": 117,
+    "safeCloseCalls": 119,
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "5a11add822a3abe38be6d1f6fe7fd654bb4fdc06f84292f11d99f29fb67959eb"
+    "treeSha256": "2d589be32627da4b32ef568bf3cceaf54d15428ce3e5bffa151fa0d7eccba765"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -103,8 +103,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 11785,
-      "sha256": "173c4d9d9fdb1ae7779d2597da028725822844f56192c7329789c3efa99eb9b8"
+      "bytes": 11920,
+      "sha256": "e84badaffb9d3b4adee0d99cbd7b14c6a87607ba0a208f7a8189578aadad502d"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
