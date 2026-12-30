@@ -1,7 +1,7 @@
 {
-  "version": "v12.16",
-  "generatedAt": "2026-12-30T04:08:25.337521+00:00",
-  "baseCommit": "6fd7796",
+  "version": "v12.16F",
+  "generatedAt": "2026-12-30T04:56:01.078201+00:00",
+  "baseCommit": "b424428",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -16,8 +16,8 @@
     "hunks": 164,
     "safeCloseCalls": 98,
     "rawCloseCalls": 0,
-    "bytes": 633935,
-    "sha256": "7a265319ec6dad12ccfc29d4e23f125bc00e1a286c05a70658f0997ac9a400b2"
+    "bytes": 637958,
+    "sha256": "607fb24c208510707159d65c7577beb90c0a41a188ea9c54e8c9d9b8a5b49220"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -103,8 +103,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 16574,
-      "sha256": "bf71eae619b534b02823680df4fd2590e24cc676c9ce0f17a688e93615bed19a"
+      "bytes": 17133,
+      "sha256": "a5209e3675a6e375edc0f88cedbaac9e963d00c3c60e015deff69f89c5dba92a"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
@@ -128,14 +128,6 @@
     "ref_02_algebra_identities.bmp": {
       "bytes": 1152054,
       "sha256": "ca2798076e34ddb15f80de7cc351e62f4d4bf00226a04605f7b5781fbc415723"
-    },
-    "ref_03_logic_biases.bmp": {
-      "bytes": 1152054,
-      "sha256": "3982e4a1b89a863ff4753d95f672558b3aac35990b3d0cb3243e1f183275a4a0"
-    },
-    "ref_04_field_nato.bmp": {
-      "bytes": 1152054,
-      "sha256": "bf50982832c02bf070148058ca9a53e9154d3e4d2f42efa56dcbc1eddb31b3f4"
     },
     "sleep_01_sonoran_diamondback.bmp": {
       "bytes": 1152054,

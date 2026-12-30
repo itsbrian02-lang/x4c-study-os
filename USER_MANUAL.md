@@ -1,6 +1,6 @@
-# Xteink X4 Classic — Owner's Guide (X4C OS v12.16)
+# Xteink X4 Classic — Owner's Guide (X4C OS v12.16F)
 
-Welcome to your **Xteink X4 Classic** running **X4C OS v12.16**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
+Welcome to your **Xteink X4 Classic** running **X4C OS v12.16F**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
 
 > **Read On-Device:** This entire guide is built into your X4 Classic under **06 GAMES → Almanac & Diag → User Manual** (it stays hidden from your Library and never alters your Recent Books or reading stats).
 
@@ -149,13 +149,21 @@ Open **05 INKCARDS** to study with spaced repetition or test yourself with quizz
 
 ### Studying & Rating Cards
 1. Highlight a deck and press **Open** (`Select`). *(Hold **Select** on the Decks list to toggle deck sorting.)*
-2. Choose **Study** to review due and new cards:
+2. Choose **Study Due + New** for scheduled reviews and the remaining daily allowance of new cards.
    * On the front of a card, press **Hint** (button 1, if the card has a hint) or any other front button to reveal the answer.
    * Rate your recall using the 4 bottom buttons: **Again** (1), **Hard** (2), **Good** (3), or **Easy** (4).
    * Press **Side Down** to **Star / Flag** a card; press **Side Up** to **Undo** your last grade.
 3. **Quiz & True/False:** From the deck menu, choose **Quiz** (4-choice `A/B/C/D`) or **True/False** for quick practice without altering your spaced-repetition schedule.
-4. **Tools & Settings:** Press **Side Down** on a deck's Mode screen to open **Tools** (Weak Cards review, Timed Exam, Deck Settings, or Reset Progress).
+4. **Tools & Settings:** Press **Side Down** on a deck's Mode screen to open **Tools** (Flagged Cards, Timed Exam, Deck Settings, or Reset Progress).
    * Inside **Deck Settings**, you can adjust your **Daily New Card Cap** (`5` to `100`, default `20`), **Full Refresh Cadence**, and **Flip Direction** (`Front->Back`, `Back->Front`, or `Random`).
+
+### Extra practice and timed exams
+
+* From the deck mode screen, press **Side Down** twice, then **Study All**. Each rating advances one card. The session score is temporary. Practice grades leave due dates, streaks and new-card counts unchanged. Flag changes still save.
+* When the study clock is unavailable, this menu also offers **New Day**. Use it once at the start of a new study day. It advances the offline study date across decks.
+* Press **Side Down** once from the deck mode screen, then **Exam**. The exam samples up to 15 cards and gives you 30 seconds per question as one shared time limit. The timer refreshes every five seconds. Unanswered questions count against the score and appear in **Mistakes**.
+* Four-choice exams and quizzes need three distinct wrong answers for each card. Add alternatives separated by vertical bars in the hint field, or use a deck with at least four distinct answers.
+* **Reset Progress** replaces the selected deck’s review history with an empty verified save. Back up your SD card before resetting. If a warning says the old backup remains, check the card before continuing.
 
 ### Adding Custom Decks
 Copy `.deck` files into **`/inkcards/`** or **`/inkcards/decks/`** on your SD card. They will appear automatically the next time you open InkCards.
