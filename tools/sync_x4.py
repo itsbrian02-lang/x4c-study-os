@@ -105,7 +105,7 @@ def audit_native_tree(repo_root: Path = Path(".")) -> dict:
         for p in sorted(core_dir.iterdir()):
             if p.suffix in (".h", ".cpp") and p.is_file():
                 scan_paths.append(p)
-    scan_paths = sorted(set(scan_paths))
+    scan_paths = sorted(set(scan_paths), key=lambda p: p.relative_to(repo_root).as_posix())
     if not scan_paths:
         raise ValueError("no X4C source files found to audit")
 
