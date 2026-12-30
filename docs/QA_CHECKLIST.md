@@ -1,9 +1,12 @@
-# X4C Study OS v12.6 — Hardware QA & Soak Checklist
+# X4C Study OS v12.7 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.6 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.7 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **v12.7 Unified `X4cChrome` & Borderless Footers:** Confirm `SYS // SYSTEM`, `FILE // TRANSFER` (`01 USB Drive` first), `FILE // BROWSE`, and `LIB // INDEX` use crisp 44px headers, solid-black inverted selection bars (zero grey dither), and borderless 52px pipe-separated footers across Base/Lyra/RoundedRaff themes.
+- [ ] **v12.7 Zero-Redundancy Home & `READ // HUB`:** Confirm Home 2×3 grid shows `01 SHELF`, `02 LIBRARY`, `03 MORNING ED.` (with READY dot when an issue exists), `04 INKCARDS`, `05 READ HUB`, `06 SYSTEM`; confirm `READ // HUB` has 3 rows (`Reading Stats`, `Field Notes Inbox`, `Highlights`) + live Today's Snapshot card.
+- [ ] **v12.7 Editorial 3D Hardcover & Living Spine Shelf:** Confirm 4 jacket templates (Penguin Tri-Band, Folio Cloth, Swiss Modernist, Diagonal Editorial), right page-edge stack, article-stripped monograms, variable spine widths/heights, 4px mini progress bars, and telemetry-only band below hero cover (no duplicate title/author).
 - [ ] **v12.6 Sun–Sat Weekly Stats & Footer:** Confirm `STATS // WEEK` aligns strictly to Sun–Sat (`dow = (lastReadDay + 4) % 7`) with a 2px underline under today's column, excludes prior-week days from bars and `WK:` total, and shows 4 distinct footer labels (`Back | <next> | Cards | Window`).
 - [ ] **v12.6 Bookworm Hardcover Carousel (`SHELF`) & Home `RESUME`:** Confirm `SHELF` opens in Carousel View (230×330 hero hardcover, peeking side strips, metadata/progress band, spine bookshelf ledge at `y=720` with active inverted spine + triangle), toggles to List View via soft-key, and Home `RESUME` uses the compact procedural hardcover when no bitmap cover is cached.
 - [ ] **v12.6 `PRESS // MORNING ED.` Front-Page Card:** Confirm selected issue renders the miniature front-page newspaper card below the issue list (`y=230..728`).

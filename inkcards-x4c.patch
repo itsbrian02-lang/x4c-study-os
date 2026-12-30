@@ -1193,7 +1193,7 @@ index 7dc4dfd..cd23eb9 100644
  };
 diff --git a/lib/inkcards_core/BookLedger.cpp b/lib/inkcards_core/BookLedger.cpp
 new file mode 100644
-index 0000000..dcd74ec
+index 0000000..763e58d
 --- /dev/null
 +++ b/lib/inkcards_core/BookLedger.cpp
 @@ -0,0 +1,366 @@
@@ -1565,7 +1565,7 @@ index 0000000..dcd74ec
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/BookLedger.h b/lib/inkcards_core/BookLedger.h
 new file mode 100644
-index 0000000..51381a7
+index 0000000..40bcb00
 --- /dev/null
 +++ b/lib/inkcards_core/BookLedger.h
 @@ -0,0 +1,123 @@
@@ -3880,10 +3880,10 @@ index 09dcd9d..a7ff318 100644
  };
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
-index 0000000..8ac3816
+index 0000000..15c5042
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,1017 @@
+@@ -0,0 +1,1194 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -4773,13 +4773,68 @@ index 0000000..8ac3816
 +  }
 +}
 +
-+// Reusable Bookworm-style procedural hardcover book renderer (Night Ink safe).
++// Smart article-stripped monogram: strips leading "The "/"A "/"An " (case-insensitive),
++// takes first letter of first two words; single-word titles use first 2 letters.
++inline void formatArticleStrippedMonogram(const std::string& title, char out[3]) {
++  auto toUpperAscii = [](char c) -> char {
++    return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
++  };
++  auto isAlphaNum = [](char c) -> bool {
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
++  };
++  auto startsWithIgnoreCase = [](const std::string& s, const char* prefix) -> bool {
++    size_t k = 0u;
++    while (prefix[k] != '\0') {
++      if (k >= s.size()) return false;
++      const char a = (s[k] >= 'A' && s[k] <= 'Z') ? static_cast<char>(s[k] - 'A' + 'a') : s[k];
++      if (a != prefix[k]) return false;
++      ++k;
++    }
++    return true;
++  };
++  std::string s = title;
++  size_t trimStart = 0u;
++  while (trimStart < s.size() && (s[trimStart] == ' ' || s[trimStart] == '\t')) ++trimStart;
++  if (trimStart > 0u) s = s.substr(trimStart);
++  if (startsWithIgnoreCase(s, "the ")) s = s.substr(4u);
++  else if (startsWithIgnoreCase(s, "an ")) s = s.substr(3u);
++  else if (startsWithIgnoreCase(s, "a ")) s = s.substr(2u);
++
++  // Collect first letter of first two words
++  char letters[2] = {'B', 'K'};
++  size_t got = 0u;
++  bool inWord = false;
++  char firstWordSecond = '\0';
++  bool capturedSecondInFirst = false;
++  for (size_t idx = 0u; idx < s.size() && got < 2u; ++idx) {
++    const char ch = s[idx];
++    if (isAlphaNum(ch)) {
++      if (!inWord) {
++        letters[got++] = toUpperAscii(ch);
++        inWord = true;
++      } else if (got == 1u && !capturedSecondInFirst) {
++        firstWordSecond = toUpperAscii(ch);
++        capturedSecondInFirst = true;
++      }
++    } else {
++      inWord = false;
++    }
++  }
++  if (got == 1u) {
++    letters[1] = capturedSecondInFirst ? firstWordSecond : ' ';
++  }
++  out[0] = letters[0];
++  out[1] = letters[1];
++  out[2] = '\0';
++}
++
++// Upgraded 3D Editorial Hardcover Book Engine (Night Ink safe).
 +// Shared by SHELF carousel (compact=false) and Home RESUME thumbnail (compact=true).
 +inline void drawHardcoverBook(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
 +                              const char* author, const char* badge, uint32_t bookHash, const Palette& p,
 +                              int fontTitle, int fontSmall, bool compact = false) {
 +  if (w < 40 || h < 56) return;
-+  // 1. Offset 50%-dithered drop shadow (+6px full, +3px compact).
++  // 1. Offset drop shadow (+6px full, +3px compact).
 +  const int shOff = compact ? 3 : 6;
 +  for (int sy = y + shOff; sy < y + h + shOff; sy += 2) {
 +    for (int sx = x + w; sx < x + w + shOff; sx += 2) {
@@ -4792,117 +4847,239 @@ index 0000000..8ac3816
 +    }
 +  }
 +
-+  // 2. Outer cover fill & 2px border + left spine band with crease and groove.
++  // 2. Outer cover fill, 14px left spine band (crease + highlight groove), and 5px right page-edge stack.
 +  r.fillRect(x, y, w, h, p.bg);
 +  const int spineW = compact ? std::max(8, w / 9) : 14;
++  const int pageEdgeW = compact ? 3 : 5;
 +  r.fillRect(x + 2, y + 2, spineW - 2, h - 4, p.ink);
-+  // Subtle horizontal spine bands on the dark spine strip
++  // Subtle raised spine ribs near top/bottom
 +  const int topBand = y + (compact ? 12 : 24);
 +  const int botBand = y + h - (compact ? 14 : 26);
 +  r.fillRect(x + 3, topBand, std::max(2, spineW - 4), 2, p.bg);
 +  r.fillRect(x + 3, botBand, std::max(2, spineW - 4), 2, p.bg);
-+  // 1px vertical crease + 1px inner groove
-+  r.fillRect(x + spineW, y + 2, 1, h - 4, p.ink);
-+  r.fillRect(x + spineW + 2, y + 2, 1, h - 4, p.ink);
++  // Highlight groove + vertical crease
++  r.fillRect(x + spineW, y + 2, 1, h - 4, p.bg);
++  r.fillRect(x + spineW + 1, y + 2, 1, h - 4, p.ink);
++  r.fillRect(x + spineW + 3, y + 2, 1, h - 4, p.ink);
++  // Right page-edge stack (vertical paper hairlines simulating page block)
++  const int edgeX = x + w - pageEdgeW;
++  r.fillRect(edgeX, y + 2, pageEdgeW, h - 4, p.bg);
++  r.fillRect(edgeX, y + 2, 1, h - 4, p.ink);
++  if (pageEdgeW >= 5) {
++    r.fillRect(edgeX + 2, y + 3, 1, h - 6, p.ink);
++  }
 +  r.drawRect(x, y, w, h, 2, p.ink);
 +
-+  // 3. Cover interior 1-bit geometric Bookworm pattern (selected by bookHash % 4).
-+  const int covX = x + spineW + 3;
-+  const int covY = y + 3;
-+  const int covW = std::max(8, x + w - 3 - covX);
-+  const int covH = std::max(8, y + h - 3 - covY);
-+  const uint32_t pat = bookHash % 4u;
-+  if (pat == 0u) {
-+    // Bold checkerboard (12x12 full, 8x8 compact)
-+    const int cellSz = compact ? 8 : 12;
-+    for (int py = 0; py < covH; py += cellSz) {
-+      for (int px = 0; px < covW; px += cellSz) {
-+        if (((px / cellSz) + (py / cellSz)) % 2 == 0) {
-+          r.fillRect(covX + px, covY + py, std::min(cellSz, covW - px), std::min(cellSz, covH - py), p.ink);
-+        }
++  // 3. Cover interior (between spine crease and page-edge stack).
++  const int covX = x + spineW + 4;
++  const int covY = y + 2;
++  const int covW = std::max(12, edgeX - covX);
++  const int covH = std::max(16, h - 4);
++  const int tLh = r.getLineHeight(fontTitle);
++  const int sLh = r.getLineHeight(fontSmall);
++  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
++  const uint32_t tmpl = bookHash % 4u;
++
++  auto drawTruncAuthor = [&](int ax, int ay, int maxW, bool center, bool inkCol) {
++    if (!author || author[0] == '\0') return;
++    std::string aStr = author;
++    if (r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR) > maxW) {
++      while (aStr.size() > 3u &&
++             r.getTextWidth(fontSmall, (aStr + "...").c_str(), EpdFontFamily::REGULAR) > maxW) {
++        aStr.pop_back();
++      }
++      aStr += "...";
++    }
++    const int aw = r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR);
++    const int drawX = center ? (ax + std::max(0, (maxW - aw) / 2)) : ax;
++    r.drawText(fontSmall, drawX, ay, aStr.c_str(), inkCol, EpdFontFamily::REGULAR);
++  };
++
++  if (tmpl == 0u) {
++    // 0: Penguin Tri-Band (solid black top & bottom 22% bands, white center band)
++    const int bandH = std::max(12, (covH * 22) / 100);
++    r.fillRect(covX, covY, covW, bandH, p.ink);
++    r.fillRect(covX, covY + covH - bandH, covW, bandH, p.ink);
++    if (!compact) {
++      const char* imprint = "X4C EDITIONS";
++      const int iw = r.getTextWidth(fontSmall, imprint, EpdFontFamily::BOLD);
++      r.drawText(fontSmall, covX + std::max(4, (covW - iw) / 2), covY + (bandH - sLh) / 2, imprint, p.bg,
++                 EpdFontFamily::BOLD);
++    }
++    const int midTop = covY + bandH;
++    const int midH = std::max(20, covH - 2 * bandH);
++    const int padX = compact ? 6 : 12;
++    const int availW = std::max(12, covW - 2 * padX);
++    const auto tLines = r.wrappedText(fontTitle, safeTitle, availW, compact ? 2 : 3);
++    int curY = midTop + (compact ? 6 : 16);
++    for (const auto& ln : tLines) {
++      if (curY + tLh > midTop + midH - (compact ? 4 : 28)) break;
++      const int lw = r.getTextWidth(fontTitle, ln.c_str(), EpdFontFamily::BOLD);
++      r.drawText(fontTitle, covX + std::max(padX, (covW - lw) / 2), curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++      curY += tLh;
++    }
++    if (!compact) {
++      r.fillRect(covX + (covW / 4), curY + 4, covW / 2, 1, p.ink);
++      if (curY + 12 + sLh <= midTop + midH - 6) {
++        drawTruncAuthor(covX + padX, curY + 10, availW, true, p.ink);
++      }
++      if (badge && badge[0] != '\0') {
++        const int bw = r.getTextWidth(fontSmall, badge, EpdFontFamily::BOLD);
++        r.drawText(fontSmall, covX + std::max(4, (covW - bw) / 2), covY + covH - bandH + (bandH - sLh) / 2,
++                   badge, p.bg, EpdFontFamily::BOLD);
 +      }
 +    }
-+  } else if (pat == 1u) {
-+    // Bold 45-degree diagonal stripes (6px black / 6px white)
-+    for (int py = 0; py < covH; ++py) {
-+      for (int px = 0; px < covW; ++px) {
-+        if (((px + py) / 6) % 2 == 0) {
-+          r.drawPixel(covX + px, covY + py, p.ink);
-+        }
-+      }
++  } else if (tmpl == 2u) {
++    // 2: Swiss Modernist (white cover, thick 8px top accent bar, left-aligned bold title, black bottom bar)
++    const int topBar = compact ? 5 : 8;
++    const int botBar = compact ? 10 : 28;
++    r.fillRect(covX, covY, covW, topBar, p.ink);
++    r.fillRect(covX, covY + covH - botBar, covW, botBar, p.ink);
++    const int padX = compact ? 6 : 14;
++    const int availW = std::max(12, covW - 2 * padX);
++    int curY = covY + topBar + (compact ? 10 : 22);
++    const auto tLines = r.wrappedText(fontTitle, safeTitle, availW, compact ? 2 : 4);
++    for (const auto& ln : tLines) {
++      if (curY + tLh > covY + covH - botBar - (compact ? 6 : 36)) break;
++      r.drawText(fontTitle, covX + padX, curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++      curY += tLh;
 +    }
-+  } else if (pat == 2u) {
-+    // Fine 25% stipple dots
-+    for (int py = 0; py < covH; py += 2) {
-+      for (int px = 0; px < covW; px += 2) {
-+        r.drawPixel(covX + px, covY + py, p.ink);
++    if (!compact) {
++      r.fillRect(covX + padX, curY + 8, availW, 2, p.ink);
++      drawTruncAuthor(covX + padX, curY + 16, availW, false, p.ink);
++      if (badge && badge[0] != '\0') {
++        r.drawText(fontSmall, covX + padX, covY + covH - botBar + (botBar - sLh) / 2, badge, p.bg,
++                   EpdFontFamily::BOLD);
 +      }
 +    }
 +  } else {
-+    // Classic linen crosshatch
-+    const int step = compact ? 5 : 6;
-+    for (int px = 0; px < covW; px += step) {
-+      r.fillRect(covX + px, covY, 1, covH, p.ink);
-+    }
-+    for (int py = 0; py < covH; py += step) {
-+      r.fillRect(covX, covY + py, covW, 1, p.ink);
-+    }
-+  }
-+
-+  // 4. Centered white inset title plate with double border.
-+  const int plateM = compact ? 10 : 18;
-+  const int plX = covX + plateM;
-+  const int plY = covY + (compact ? 18 : 34);
-+  const int plW = std::max(16, covW - 2 * plateM);
-+  const int plH = std::max(28, covH - (compact ? 36 : 68));
-+  r.fillRect(plX, plY, plW, plH, p.bg);
-+  r.drawRect(plX, plY, plW, plH, 2, p.ink);
-+  r.drawRect(plX + 4, plY + 4, std::max(4, plW - 8), std::max(4, plH - 8), 1, p.ink);
-+
-+  const int innerPad = compact ? 6 : 10;
-+  const int twAvail = std::max(12, plW - 2 * innerPad);
-+  const int tLh = r.getLineHeight(fontTitle);
-+  const int sLh = r.getLineHeight(fontSmall);
-+  int curY = plY + (compact ? 10 : 18);
-+  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
-+  const auto tLines = r.wrappedText(fontTitle, safeTitle, twAvail, compact ? 2 : 3);
-+  for (const auto& ln : tLines) {
-+    if (curY + tLh > plY + plH - (compact ? 10 : 46)) break;
-+    const int lw = r.getTextWidth(fontTitle, ln.c_str(), EpdFontFamily::BOLD);
-+    const int lx = plX + std::max(4, (plW - lw) / 2);
-+    r.drawText(fontTitle, lx, curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
-+    curY += tLh;
-+  }
-+
-+  if (!compact) {
-+    curY += 6;
-+    const int ruleW = std::max(24, plW / 2);
-+    r.fillRect(plX + (plW - ruleW) / 2, curY, ruleW, 1, p.ink);
-+    curY += 10;
-+    if (author && author[0] != '\0' && curY + sLh <= plY + plH - 36) {
-+      std::string aStr = author;
-+      if (r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR) > twAvail) {
-+        while (aStr.size() > 3u &&
-+               r.getTextWidth(fontSmall, (aStr + "...").c_str(), EpdFontFamily::REGULAR) > twAvail) {
-+          aStr.pop_back();
++    // 1: Folio Cloth (10x10 checkerboard) | 3: Diagonal Editorial (45deg 6px stripes)
++    if (tmpl == 1u) {
++      const int cellSz = compact ? 7 : 10;
++      for (int py = 0; py < covH; py += cellSz) {
++        for (int px = 0; px < covW; px += cellSz) {
++          if (((px / cellSz) + (py / cellSz)) % 2 == 0) {
++            r.fillRect(covX + px, covY + py, std::min(cellSz, covW - px), std::min(cellSz, covH - py), p.ink);
++          }
 +        }
-+        aStr += "...";
 +      }
-+      const int aw = r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR);
-+      r.drawText(fontSmall, plX + std::max(4, (plW - aw) / 2), curY, aStr.c_str(), p.ink, EpdFontFamily::REGULAR);
++    } else {
++      for (int py = 0; py < covH; ++py) {
++        for (int px = 0; px < covW; ++px) {
++          if (((px + py) / 6) % 2 == 0) {
++            r.drawPixel(covX + px, covY + py, p.ink);
++          }
++        }
++      }
 +    }
-+    if (badge && badge[0] != '\0') {
-+      const int bw = r.getTextWidth(fontSmall, badge, EpdFontFamily::BOLD);
-+      const int bx = plX + std::max(4, (plW - (bw + 14)) / 2);
-+      const int by = plY + plH - sLh - 14;
-+      drawPillTag(r, fontSmall, bx, by, badge, p.ink, p.bg, 7, 2);
++    // Centered white inset title plaque with double border
++    const int plateM = compact ? 9 : 16;
++    const int plX = covX + plateM;
++    const int plY = covY + (compact ? 18 : 34);
++    const int plW = std::max(16, covW - 2 * plateM);
++    const int plH = std::max(28, covH - (compact ? 36 : 68));
++    r.fillRect(plX, plY, plW, plH, p.bg);
++    r.drawRect(plX, plY, plW, plH, 2, p.ink);
++    r.drawRect(plX + 4, plY + 4, std::max(4, plW - 8), std::max(4, plH - 8), 1, p.ink);
++    const int innerPad = compact ? 6 : 10;
++    const int twAvail = std::max(12, plW - 2 * innerPad);
++    int curY = plY + (compact ? 10 : 18);
++    const auto tLines = r.wrappedText(fontTitle, safeTitle, twAvail, compact ? 2 : 3);
++    for (const auto& ln : tLines) {
++      if (curY + tLh > plY + plH - (compact ? 10 : 46)) break;
++      const int lw = r.getTextWidth(fontTitle, ln.c_str(), EpdFontFamily::BOLD);
++      r.drawText(fontTitle, plX + std::max(4, (plW - lw) / 2), curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
++      curY += tLh;
++    }
++    if (!compact) {
++      curY += 6;
++      const int ruleW = std::max(24, plW / 2);
++      r.fillRect(plX + (plW - ruleW) / 2, curY, ruleW, 1, p.ink);
++      curY += 10;
++      if (curY + sLh <= plY + plH - 36) {
++        drawTruncAuthor(plX + innerPad, curY, twAvail, true, p.ink);
++      }
++      if (badge && badge[0] != '\0') {
++        const int bw = r.getTextWidth(fontSmall, badge, EpdFontFamily::BOLD);
++        const int bx = plX + std::max(4, (plW - (bw + 14)) / 2);
++        const int by = plY + plH - sLh - 14;
++        drawPillTag(r, fontSmall, bx, by, badge, p.ink, p.bg, 7, 2);
++      }
 +    }
 +  }
 +}
 +
++// Unified X4C Chrome design system shared across all menus & stock screens.
++namespace chrome {
++
++inline void drawHeader(const GfxRenderer& r, int width, const char* leftTag, const char* centerPillOrNull,
++                       const char* rightText, bool showBattery, uint16_t battPct, const Palette& p,
++                       int fontBold, int fontSmall) {
++  drawStatusBar(r, width, leftTag, nullptr, centerPillOrNull, rightText, showBattery, battPct, p, fontBold,
++                fontSmall);
++}
++
++inline void drawFooter(const GfxRenderer& r, int width, int height, int barH, const char* k0, const char* k1,
++                       const char* k2, const char* k3, const Palette& p, int fontId) {
++  const char* labels[4] = {k0, k1, k2, k3};
++  drawFooterBar(r, width, height, barH, labels, p, fontId);
++}
++
++inline void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* idxStr, const char* title,
++                        const char* subtitleOrNull, const char* rightBadgeOrNull, bool selected, const Palette& p,
++                        int fontMain, int fontSmall) {
++  const bool fg = selected ? p.bg : p.ink;
++  const bool fill = selected ? p.ink : p.bg;
++  r.fillRect(x, y, w, h, fill);
++  if (!selected) {
++    r.fillRect(x, y + h - 1, w, 1, p.ink);
++  }
++  const int smallLh = r.getLineHeight(fontSmall);
++  const int mainLh = r.getLineHeight(fontMain);
++  if (idxStr && idxStr[0] != '\0') {
++    r.drawText(fontSmall, x + 10, y + (h - smallLh) / 2, idxStr, fg, EpdFontFamily::REGULAR);
++  }
++  int badgeReserve = 12;
++  if (rightBadgeOrNull && rightBadgeOrNull[0] != '\0') {
++    const int rw = r.getTextWidth(fontSmall, rightBadgeOrNull, EpdFontFamily::BOLD);
++    badgeReserve = rw + 32;
++    if (selected) {
++      r.drawText(fontSmall, x + w - rw - 12, y + (h - smallLh) / 2, rightBadgeOrNull, fg, EpdFontFamily::BOLD);
++    } else {
++      drawPillTag(r, fontSmall, x + w - rw - 24, y + (h - smallLh - 4) / 2, rightBadgeOrNull, p.ink, p.bg, 6, 2);
++    }
++  }
++  const int textX = x + 40;
++  const int maxLabelW = std::max(24, w - 40 - badgeReserve);
++  auto trunc = [&](const char* src, int fontId, EpdFontFamily::Style st) -> std::string {
++    std::string s = src ? src : "";
++    if (r.getTextWidth(fontId, s.c_str(), st) > maxLabelW) {
++      while (s.size() > 3u && r.getTextWidth(fontId, (s + "...").c_str(), st) > maxLabelW) {
++        s.pop_back();
++      }
++      s += "...";
++    }
++    return s;
++  };
++  const bool hasSub = (subtitleOrNull && subtitleOrNull[0] != '\0');
++  const auto mStyle = selected ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
++  if (hasSub) {
++    const int topY = y + std::max(3, (h - mainLh - smallLh - 2) / 2);
++    const std::string tStr = trunc(title, fontMain, mStyle);
++    const std::string sStr = trunc(subtitleOrNull, fontSmall, EpdFontFamily::REGULAR);
++    r.drawText(fontMain, textX, topY, tStr.c_str(), fg, mStyle);
++    r.drawText(fontSmall, textX, topY + mainLh + 2, sStr.c_str(), fg, EpdFontFamily::REGULAR);
++  } else {
++    const std::string tStr = trunc(title, fontMain, mStyle);
++    r.drawText(fontMain, textX, y + (h - mainLh) / 2, tStr.c_str(), fg, mStyle);
++  }
++}
++
++}  // namespace chrome
++
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..7316eee 100644
+index 9e59ed5..7adeced 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5030,7 +5207,7 @@ index 9e59ed5..7316eee 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.6 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.7 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5310,10 +5487,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..09cd97f
+index 0000000..ca91484
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,1999 @@
+@@ -0,0 +1,2044 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -6266,15 +6443,8 @@ index 0000000..09cd97f
 +      if (slot == 0) return onGoHome();
 +      if (slot == 1) {
 +        switch (readHubSel) {
-+          case 0: loadReadShelf(); return show(Screen::ReadShelf);
-+          case 1: activityManager.goToLibrary(); return;
-+          case 2: activityManager.goToFileBrowser(); return;
-+          case 3:
-+            morningSel = 0;
-+            loadMorningEditions();
-+            return show(Screen::MorningEdition);
-+          case 4: InkCardsActivity::openReadingStatsNext(); activityManager.goToInkCards(); return;
-+          case 5: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
++          case 0: InkCardsActivity::openReadingStatsNext(); activityManager.goToInkCards(); return;
++          case 1: captureStatus = "Tap Select to log quick tag"; return show(Screen::QuickCapture);
 +          default: {
 +            std::vector<uint8_t> raw;
 +            if (readFileAll("/sync/highlights.md", raw, 32768u) ||
@@ -6288,7 +6458,7 @@ index 0000000..09cd97f
 +          }
 +        }
 +      }
-+      readHubSel = (readHubSel + (slot == 2 ? 6 : 1)) % 7;
++      readHubSel = (readHubSel + (slot == 2 ? 2 : 1)) % 3;
 +      return requestUpdate();
 +    case Screen::ReadShelf:
 +      if (slot == 0) return show(Screen::ReadHub);
@@ -6873,26 +7043,73 @@ index 0000000..09cd97f
 +      break;
 +    }
 +    case Screen::ReadHub: {
-+      static const char* kReadItems[7] = {
-+          "Shelf (Pct / Time)", "Library (Full Index)", "File Browser",
-+          "The Morning Edition", "Reading Stats (W/M/Y)", "Field Notes Inbox",
++      static const char* kReadItems[3] = {
++          "Reading Stats (W/M/Y)",
++          "Field Notes Inbox",
 +          "Highlights (/sync)",
 +      };
 +      const uint16_t hbPct = powerManager.getBatteryPercentage();
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.6",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.7",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
-+      const int rowH = 54;
-+      for (int i = 0; i < 7; ++i) {
++      const int rowH = 56;
++      for (int i = 0; i < 3; ++i) {
 +        x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kReadItems[i], nullptr, i == readHubSel, p,
 +                          UI_10_FONT_ID, SMALL_FONT_ID);
 +        y += rowH;
 +      }
-+      y += 16;
-+      renderer.drawText(SMALL_FONT_ID, pad, y, "Tip: Hold Left in reader to bookmark highlight.", p.ink);
++
++      // Live Today's Snapshot card (fills lower half purposefully)
++      uint32_t snapTodayMins = 0u;
++      uint32_t snapGoalMins = 60u;
++      uint32_t snapStreak = 0u;
++      uint16_t snapBooksFin = 0u;
++      {
++        const char* const kRsPaths[2] = {"/inkcards/state/reading_stats.rev", "/inkcards/state/reading_stats.rev.bak"};
++        for (const char* rp : kRsPaths) {
++          std::vector<uint8_t> raw;
++          if (!readFileAll(rp, raw, 512u)) continue;
++          const bool isV1 = (raw.size() == 128u && raw[4] == 1u);
++          const bool isV2 = (raw.size() == 256u && raw[4] == 2u);
++          const bool isV3 = (raw.size() == 320u && raw[4] == 3u);
++          if ((!isV1 && !isV2 && !isV3) || raw[0] != 'R' || raw[1] != 'D' || raw[2] != 'S' || raw[3] != 'T') continue;
++          const size_t pl = isV1 ? 124u : (isV2 ? 252u : 316u);
++          if (games::crc32Bytes(raw.data(), pl) != games::readU32Le(&raw[pl])) continue;
++          snapBooksFin = static_cast<uint16_t>(raw[8] | (static_cast<uint16_t>(raw[9]) << 8));
++          snapStreak = games::readU32Le(&raw[24]) & 0xFFFFu;
++          if (isV2 || isV3) {
++            const uint16_t dg = static_cast<uint16_t>(raw[118] | (static_cast<uint16_t>(raw[119]) << 8));
++            if (dg >= 15u) snapGoalMins = dg;
++            snapTodayMins = games::readU32Le(&raw[120]);
++          }
++          break;
++        }
++      }
++      y += 28;
++      const int snapH = 196;
++      x4c::drawCardFrame(renderer, pad, y, innerW, snapH, p, false);
++      x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 16, y + 14, "TODAY'S SNAPSHOT", p.ink, p.bg, 7, 2);
++      const std::string tRead = (snapTodayMins == 0u ? std::string("0m") : inkcards::ReadingStats::formatDuration(snapTodayMins)) +
++                                " / " + std::to_string(snapGoalMins) + "m GOAL";
++      renderer.drawText(UI_12_FONT_ID, pad + 16, y + 52, tRead.c_str(), p.ink, EpdFontFamily::BOLD);
++      const int gBarW = innerW - 32;
++      renderer.drawRect(pad + 16, y + 92, gBarW, 12, 1, p.ink);
++      if (snapTodayMins > 0u && snapGoalMins > 0u) {
++        const uint32_t fillW = std::min<uint32_t>(static_cast<uint32_t>(gBarW - 4),
++                                                  static_cast<uint32_t>((static_cast<uint64_t>(gBarW - 4) * snapTodayMins) / snapGoalMins));
++        renderer.fillRect(pad + 18, y + 94, static_cast<int>(std::max<uint32_t>(4u, fillW)), 8, p.ink);
++      }
++      renderer.fillRect(pad + 16, y + 122, innerW - 32, 1, p.ink);
++      const std::string strkTxt = "STREAK: " + std::to_string(snapStreak) + "d";
++      const std::string finTxt = "BOOKS FINISHED: " + std::to_string(snapBooksFin);
++      renderer.drawText(UI_10_FONT_ID, pad + 16, y + 140, strkTxt.c_str(), p.ink, EpdFontFamily::BOLD);
++      const int fw = renderer.getTextWidth(UI_10_FONT_ID, finTxt.c_str(), EpdFontFamily::BOLD);
++      renderer.drawText(UI_10_FONT_ID, pad + innerW - 16 - fw, y + 140, finTxt.c_str(), p.ink, EpdFontFamily::BOLD);
++
++      renderer.drawText(SMALL_FONT_ID, pad, y + snapH + 20, "Tip: Hold Left in reader to bookmark highlight.", p.ink);
 +      set("Home", "Open", "Up", "Down");
 +      break;
 +    }
@@ -6945,112 +7162,117 @@ index 0000000..09cd97f
 +                                           : (cur.progress == 0 ? std::string("NEW")
 +                                                                : (std::to_string(cur.progress) + "%"));
 +
-+      // Peeking neighbor strips (omitted when only 1 book)
++      // Peeking neighbor strips (36px visible, 2px borders + matching jacket fill; omitted for 1 book)
 +      if (totalBooks > 1) {
-+        // Left peek: x=0..34, y=92..370
-+        renderer.fillRect(0, 92, 34, 278, p.bg);
-+        for (int py = 94; py < 368; py += 4) {
-+          for (int px = 2; px < 32; px += 4) renderer.drawPixel(px, py, p.ink);
++        // Left peek: x=0..36, y=92..370
++        const auto& prevBk = shelfVisible[static_cast<size_t>((shelfSel + totalBooks - 1) % totalBooks)];
++        renderer.fillRect(0, 92, 36, 278, (prevBk.bookHash % 2u == 0u) ? p.ink : p.bg);
++        if (prevBk.bookHash % 2u != 0u) {
++          for (int py = 96; py < 366; py += 6) {
++            renderer.fillRect(2, py, 32, 2, p.ink);
++          }
 +        }
-+        renderer.drawRect(0, 92, 34, 278, 1, p.ink);
-+        // Right peek: x=446..480, y=92..370
-+        renderer.fillRect(446, 92, 34, 278, p.bg);
-+        for (int py = 94; py < 368; py += 4) {
-+          for (int px = 448; px < 478; px += 4) renderer.drawPixel(px, py, p.ink);
++        renderer.drawRect(0, 92, 36, 278, 2, p.ink);
++        // Right peek: x=444..480, y=92..370
++        const auto& nextBk = shelfVisible[static_cast<size_t>((shelfSel + 1) % totalBooks)];
++        renderer.fillRect(444, 92, 36, 278, (nextBk.bookHash % 2u == 0u) ? p.ink : p.bg);
++        if (nextBk.bookHash % 2u != 0u) {
++          for (int py = 96; py < 366; py += 6) {
++            renderer.fillRect(446, py, 32, 2, p.ink);
++          }
 +        }
-+        renderer.drawRect(446, 92, 34, 278, 1, p.ink);
++        renderer.drawRect(444, 92, 36, 278, 2, p.ink);
 +      }
 +
-+      // Center hero hardcover: w=230, h=330 at x=125, y=66
++      // Center hero 3D hardcover: w=230, h=330 at x=125, y=66
 +      x4c::drawHardcoverBook(renderer, 125, 66, 230, 330, cur.title.c_str(),
 +                             cur.author.empty() ? nullptr : cur.author.c_str(),
 +                             curBadge.c_str(), cur.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, false);
 +
-+      // Metadata Band (y = 440..547)
-+      const int mTitleLh = renderer.getLineHeight(UI_10_FONT_ID);
-+      const auto mLines = renderer.wrappedText(UI_10_FONT_ID, cur.title.c_str(), screenW - 48, 2);
-+      int mY = 444;
-+      for (const auto& ln : mLines) {
-+        renderer.drawCenteredText(UI_10_FONT_ID, mY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
-+        mY += mTitleLh;
++      // Telemetry Band (y = 436..524 — NO duplicate title/author!)
++      std::string teleLine;
++      if (curDone) {
++        teleLine = "FINISHED";
++        if (cur.minutes > 0u) teleLine += "  |  " + inkcards::ReadingStats::formatDuration(cur.minutes);
++      } else if (cur.progress == 0) {
++        teleLine = "NEW  |  Unopened";
++      } else {
++        teleLine = std::to_string(cur.progress) + "%";
++        if (cur.minutes > 0u) teleLine += "  |  " + inkcards::ReadingStats::formatDuration(cur.minutes);
 +      }
-+      std::string metaLine;
-+      if (!cur.author.empty()) metaLine = cur.author;
-+      if (cur.minutes > 0u) {
-+        if (!metaLine.empty()) metaLine += "  |  ";
-+        metaLine += inkcards::ReadingStats::formatDuration(cur.minutes);
-+      } else if (metaLine.empty()) {
-+        metaLine = curBadge;
-+      }
-+      renderer.drawCenteredText(SMALL_FONT_ID, 496, metaLine.c_str(), p.ink, EpdFontFamily::REGULAR);
++      renderer.drawCenteredText(UI_10_FONT_ID, 448, teleLine.c_str(), p.ink, EpdFontFamily::BOLD);
 +
-+      // Slim centered progress bar (w=280, h=8 at x=100) + right-aligned percentage
-+      const int pbY = 524;
-+      renderer.drawRect(100, pbY, 280, 8, 1, p.ink);
++      // Crisp 320x10 progress bar at x=80
++      const int pbY = 492;
++      renderer.drawRect(80, pbY, 320, 10, 1, p.ink);
 +      if (cur.progress > 0) {
-+        const int fw = std::max(4, (276 * std::min(100, cur.progress)) / 100);
-+        renderer.fillRect(102, pbY + 2, fw, 4, p.ink);
++        const int fw = std::max(4, (316 * std::min(100, cur.progress)) / 100);
++        renderer.fillRect(82, pbY + 2, fw, 6, p.ink);
 +      }
-+      const std::string pctLbl = std::to_string(cur.progress) + "%";
-+      renderer.drawText(SMALL_FONT_ID, 388, pbY - 4, pctLbl.c_str(), p.ink, EpdFontFamily::BOLD);
 +
-+      // Spine Bookshelf Band (y = 548..747)
++      // Living Spine Bookshelf Band (y = 532..740, ledge at y = 720)
 +      constexpr int kLedgeY = 720;
-+      constexpr int kSpineW = 44;
-+      constexpr int kSpineGap = 6;
-+      constexpr int kMaxSpines = 8;
++      constexpr int kSpineGap = 5;
++      constexpr int kMaxSpines = 9;
 +      const int winCount = std::min(totalBooks, kMaxSpines);
 +      int winStart = shelfSel - (winCount / 2);
 +      if (winStart < 0) winStart = 0;
 +      if (winStart + winCount > totalBooks) winStart = totalBooks - winCount;
-+      const int totalShelfW = winCount * kSpineW + (winCount - 1) * kSpineGap;
-+      const int shelfStartX = (screenW - totalShelfW) / 2;
++      int totalShelfW = 0;
++      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
++        const auto& sp = shelfVisible[static_cast<size_t>(winStart + sIdx)];
++        totalShelfW += 36 + static_cast<int>(sp.bookHash % 13u);
++        if (sIdx + 1 < winCount) totalShelfW += kSpineGap;
++      }
++      int curSpX = (screenW - totalShelfW) / 2;
 +
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        const int bkIdx = winStart + sIdx;
 +        const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
 +        const bool isActive = (bkIdx == shelfSel);
-+        const int spH = 115 + static_cast<int>(sp.bookHash % 36u);
-+        const int spX = shelfStartX + sIdx * (kSpineW + kSpineGap);
++        const int spW = 36 + static_cast<int>(sp.bookHash % 13u);
++        const int spH = 115 + static_cast<int>((sp.bookHash >> 4) % 36u);
++        const int spX = curSpX;
 +        const int spY = kLedgeY - spH;
 +        const bool spInk = isActive ? p.bg : p.ink;
 +        const bool spFill = isActive ? p.ink : p.bg;
-+        renderer.fillRect(spX, spY, kSpineW, spH, spFill);
-+        renderer.drawRect(spX, spY, kSpineW, spH, isActive ? 2 : 1, p.ink);
-+        // Classic hardcover spine bands (+14px top, -18px bottom)
-+        renderer.fillRect(spX + 3, spY + 14, kSpineW - 6, 2, spInk);
-+        renderer.fillRect(spX + 3, kLedgeY - 18, kSpineW - 6, 2, spInk);
-+        // Centered 2-char monogram (ASCII-safe uppercase, no <cctype> dep)
++        renderer.fillRect(spX, spY, spW, spH, spFill);
++        renderer.drawRect(spX, spY, spW, spH, isActive ? 2 : 1, p.ink);
++        // Two raised horizontal spine ribs near top/bottom
++        renderer.fillRect(spX + 3, spY + 14, spW - 6, 2, spInk);
++        renderer.fillRect(spX + 3, kLedgeY - 22, spW - 6, 2, spInk);
++        // Smart article-stripped monogram
 +        char mono[3] = {'B', 'K', '\0'};
-+        if (!sp.title.empty()) {
-+          const char c0 = sp.title[0];
-+          mono[0] = static_cast<char>((c0 >= 'a' && c0 <= 'z') ? (c0 - 'a' + 'A') : c0);
-+          if (sp.title.size() > 1u) {
-+            const char c1 = sp.title[1];
-+            mono[1] = static_cast<char>((c1 >= 'a' && c1 <= 'z') ? (c1 - 'a' + 'A') : c1);
-+          } else {
-+            mono[1] = ' ';
-+          }
-+        }
++        x4c::formatArticleStrippedMonogram(sp.title, mono);
 +        const int mw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, spX + (kSpineW - mw) / 2, spY + spH / 2 - 8, mono, spInk,
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, spY + spH / 2 - 12, mono, spInk,
 +                          EpdFontFamily::BOLD);
-+        // 2-digit index at bottom
++        // 2-digit index above mini progress bar
 +        char idxStr[4];
 +        const int shownNum = (bkIdx + 1) % 100;
 +        idxStr[0] = static_cast<char>('0' + (shownNum / 10));
 +        idxStr[1] = static_cast<char>('0' + (shownNum % 10));
 +        idxStr[2] = '\0';
 +        const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxStr, EpdFontFamily::REGULAR);
-+        renderer.drawText(SMALL_FONT_ID, spX + (kSpineW - iw) / 2, kLedgeY - 38, idxStr, spInk,
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, kLedgeY - 42, idxStr, spInk,
 +                          EpdFontFamily::REGULAR);
-+        // Upward pointer triangle under active spine at y=724
++        // 4px mini progress bar inside bottom of spine
++        const int mbW = std::max(8, spW - 10);
++        const int mbX = spX + 5;
++        const int mbY = kLedgeY - 12;
++        renderer.drawRect(mbX, mbY, mbW, 4, 1, spInk);
++        if (sp.progress > 0) {
++          const int mFill = std::max(1, ((mbW - 2) * std::min(100, sp.progress)) / 100);
++          renderer.fillRect(mbX + 1, mbY + 1, mFill, 2, spInk);
++        }
++        // Upward pointer triangle under active spine at y=722
 +        if (isActive) {
-+          const int triCx = spX + kSpineW / 2;
++          const int triCx = spX + spW / 2;
 +          for (int row = 0; row < 8; ++row) {
-+            renderer.fillRect(triCx - row, kLedgeY + 4 + row, row * 2 + 1, 1, p.ink);
++            renderer.fillRect(triCx - row, kLedgeY + 2 + row, row * 2 + 1, 1, p.ink);
 +          }
 +        }
++        curSpX += spW + kSpineGap;
 +      }
 +      // Solid 3px bookshelf ledge at y=720 (x=24..456)
 +      renderer.fillRect(24, kLedgeY, 432, 3, p.ink);
@@ -7315,7 +7537,7 @@ index 0000000..09cd97f
 +}
 diff --git a/src/activities/games/GamesActivity.h b/src/activities/games/GamesActivity.h
 new file mode 100644
-index 0000000..3d64ada
+index 0000000..a45193f
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.h
 @@ -0,0 +1,180 @@
@@ -7500,10 +7722,17 @@ index 0000000..3d64ada
 +  void render(RenderLock&&) override;
 +};
 diff --git a/src/activities/home/FileBrowserActivity.cpp b/src/activities/home/FileBrowserActivity.cpp
-index 4b691b6..41f076f 100644
+index 4b691b6..d870ca3 100644
 --- a/src/activities/home/FileBrowserActivity.cpp
 +++ b/src/activities/home/FileBrowserActivity.cpp
-@@ -89,6 +89,16 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
+@@ -1,4 +1,6 @@
+ #include "FileBrowserActivity.h"
++#include "activities/X4cTheme.h"
++#include <HalPowerManager.h>
+ 
+ #include <Epub.h>
+ #include <FsHelpers.h>
+@@ -89,6 +91,16 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
        mode(mode),
        basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
  
@@ -7520,7 +7749,7 @@ index 4b691b6..41f076f 100644
  void FileBrowserActivity::loadFiles() {
    files.clear();
    prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
-@@ -138,8 +148,39 @@ void FileBrowserActivity::loadFiles() {
+@@ -138,8 +150,39 @@ void FileBrowserActivity::loadFiles() {
        }
      }
    }
@@ -7562,7 +7791,7 @@ index 4b691b6..41f076f 100644
  }
  
  // fui::ListProps::rowProvider — formats row `index` from files[index] into the
-@@ -555,6 +596,19 @@ bool FileBrowserActivity::handleCustomInput() {
+@@ -555,6 +598,19 @@ bool FileBrowserActivity::handleCustomInput() {
  }
  
  bool FileBrowserActivity::handleButtons() {
@@ -7582,18 +7811,33 @@ index 4b691b6..41f076f 100644
    if (mode == Mode::Books && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, GO_HOME_MS)) {
      app.clearTapFlash();
      showEntryActions();
-@@ -690,7 +744,8 @@ void FileBrowserActivity::drawChrome() {
+@@ -685,15 +741,18 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
+ 
+ void FileBrowserActivity::drawChrome() {
+   const auto pageWidth = renderer.getScreenWidth();
+-  const auto& metrics = UITheme::getInstance().getMetrics();
+-
++  const x4c::Palette p{true, false};
++  const uint16_t battPct = powerManager.getBatteryPercentage();
++  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
++  char pctBuf[8] = {};
++  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
    std::string folderName =
        (mode == Mode::PickFirmware)
            ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
 -          : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
+-  // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
+-  // indicator; the rest of the screen renders through the app.
+-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
 +          : (((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1)) +
 +             fbSortTag());
-   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-   // indicator; the rest of the screen renders through the app.
-   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, folderName.c_str());
++  x4c::chrome::drawHeader(renderer, pageWidth, "FILE // BROWSE", folderName.c_str(), showPct ? pctBuf : nullptr,
++                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
+ }
+ 
+ void FileBrowserActivity::drawFooter() {
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..4cfa567 100644
+index 2d8d7d5..e48b003 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,15 @@
@@ -8126,7 +8370,7 @@ index 2d8d7d5..4cfa567 100644
  
    // Trigger first update
    requestUpdate();
-@@ -353,6 +838,16 @@ void HomeActivity::freeCoverBuffer() {
+@@ -353,6 +838,41 @@ void HomeActivity::freeCoverBuffer() {
  }
  
  void HomeActivity::loop() {
@@ -8140,10 +8384,52 @@ index 2d8d7d5..4cfa567 100644
 +      }
 +    }
 +  }
++  // Check if /MorningEdition/ has any ready EPUB issue for the Home dot badge.
++  homeMorningEdReady = false;
++  if (Storage.exists("/MorningEdition")) {
++    HalFile md;
++    if (Storage.openFileForRead("HOME", "/MorningEdition", md) && md) {
++      HalFile entry;
++      char eName[96];
++      while ((entry = md.openNextFile())) {
++        if (!entry.isDirectory()) {
++          eName[0] = '\0';
++          entry.getName(eName, sizeof(eName));
++          const size_t el = std::strlen(eName);
++          if (el > 5u && std::strcmp(eName + el - 5u, ".epub") == 0) {
++            homeMorningEdReady = true;
++            homeSafeClose(entry);
++            break;
++          }
++        }
++        homeSafeClose(entry);
++      }
++      homeSafeClose(md);
++    } else {
++      homeSafeClose(md);
++    }
++  }
    const int menuCount = getMenuItemCount();
    const auto& metrics = UITheme::getInstance().getMetrics();
  
-@@ -381,11 +876,144 @@ void HomeActivity::loop() {
+@@ -364,7 +884,8 @@ void HomeActivity::loop() {
+     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
+     switch (indexToMenuItem(menuIndex, slotItem())) {
+       case HomeMenuItem::FILE_BROWSER:
+-        onFileBrowserOpen();
++        GamesActivity::openReadShelfNext();
++        activityManager.goToGames();
+         break;
+       case HomeMenuItem::LIBRARY:
+         onLibraryOpen();
+@@ -376,16 +897,150 @@ void HomeActivity::loop() {
+         onOpdsBrowserOpen();
+         break;
+       case HomeMenuItem::FILE_TRANSFER:
+-        onFileTransferOpen();
++        GamesActivity::openMorningEditionNext();
++        activityManager.goToGames();
+         break;
        case HomeMenuItem::SETTINGS_MENU:
          onSettingsOpen();
          break;
@@ -8288,7 +8574,7 @@ index 2d8d7d5..4cfa567 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1183,295 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1210,295 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8328,7 +8614,10 @@ index 2d8d7d5..4cfa567 100644
 +  const auto p = x4c::makePalette(homeThemeId);
 +  display.setInverted(false);
 +  renderer.clearScreen(p.bgByte);
-+
+ 
+-  if (slotItem() != HomeMenuItem::NONE) {
+-    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
+-    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
 +  const bool isPortrait = pageHeight > 600;
 +  const int sidePad = 20;
 +  const int innerW = pageWidth - 2 * sidePad;
@@ -8341,7 +8630,7 @@ index 2d8d7d5..4cfa567 100644
 +
 +  const int hintH = std::max(42, metrics.buttonHintsHeight);
 +  const int footY = pageHeight - hintH;  // 758 on 800px portrait
- 
++
 +  // 1. Status Bar (y=0..42, 2px full-width rule at y=42) — unified live halClock source.
 +  char homeClockBuf[10] = {};
 +  const bool hasHomeClock = halClock.formatTime(homeClockBuf, sizeof(homeClockBuf), false);
@@ -8350,11 +8639,15 @@ index 2d8d7d5..4cfa567 100644
 +    if (halClock.localTime(clk) && clk.tm_year >= 120) {
 +      lastRenderedClockMinute = clk.tm_hour * 60 + clk.tm_min;
 +    }
-+  }
+   }
 +  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS",
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad, hasHomeClock ? homeClockBuf : nullptr);
-+
+ 
+-  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+-    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+-    menuIcons.insert(menuIcons.begin(), Book);
 +  // 2. Hero Section (y=44..286 on 800px portrait, tightened flush bottom row).
 +  const int heroTop = headerBottom + 2;  // 44
 +  const int thumbX = sidePad;            // 20
@@ -8384,14 +8677,26 @@ index 2d8d7d5..4cfa567 100644
 +  } else {
 +    // Tight 1px border, 0px inner margin for real cover bitmap.
 +    renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
-+  }
-+
+   }
+ 
+-  GUI.drawButtonMenu(
+-      renderer,
+-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
+-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
+-      static_cast<int>(menuItems.size()),
+-      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
+-      [&menuItems](int index) { return std::string(menuItems[index]); },
+-      [&menuIcons](int index) { return menuIcons[index]; });
 +  const int infoX = thumbX + coverW + (isPortrait ? 20 : 16);  // 176 for 136px cover
 +  const int infoRight = pageWidth - sidePad;                   // 460
 +  const int infoW = std::max(80, infoRight - infoX);           // 284 full right-column width
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
-+
+ 
+-  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
+-                                            tr(STR_DIR_DOWN));
+-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 +  // RESUME pill at y=60 (solid inverted when hero focused, 1px outline when unfocused).
 +  const char* pillTxt = recentBooks.empty() ? "READING" : "RESUME";
 +  const int pillPadX = 10;
@@ -8405,7 +8710,8 @@ index 2d8d7d5..4cfa567 100644
 +    renderer.drawRect(infoX, thumbY, pillW, pillH, 1, p.ink);
 +    renderer.drawText(SMALL_FONT_ID, infoX + pillPadX, thumbY + pillPadY, pillTxt, p.ink, EpdFontFamily::BOLD);
 +  }
-+
+ 
+-  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
 +  int heroProg = 0;
 +  const int heroBaselineBottom = thumbY + coverH;  // 248 for 136x192 cover
 +  const int barY = isPortrait ? 262 : (heroBaselineBottom + 10);
@@ -8481,26 +8787,17 @@ index 2d8d7d5..4cfa567 100644
 +  const int heroRuleY = isPortrait ? 286 : (barY + barH + 8);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
 +
-+  // 3. Symmetrical 2x3 Command Grid (y=288..450 on 800px portrait: 3 rows x 54px = 162px).
-+  //    Stats 30D and Morning Edition live inside READ HUB; Games section removed.
++  // 3. Symmetrical 2x3 Command Grid (v12.7 zero-redundancy daily drivers only).
++  //    01 SHELF · 02 LIBRARY · 03 MORNING ED. · 04 INKCARDS · 05 READ HUB · 06 SYSTEM
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
 +  };
-+  std::vector<TileSpec> tiles = {
-+      {"BROWSE", 0},   {"LIBRARY", 1}, {"TRANSFER", 2},
-+      {"SETTINGS", 3}, {"INKCARDS", 4}, {"READ HUB", 1},
++  const std::vector<TileSpec> tiles = {
++      {"SHELF", 1},    {"LIBRARY", 0}, {"MORNING ED.", 6},
++      {"INKCARDS", 4}, {"READ HUB", 2}, {"SYSTEM", 3},
 +  };
-   if (slotItem() != HomeMenuItem::NONE) {
--    menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
--    menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
-+    tiles.insert(tiles.begin() + 2, {hasPlugins ? "PLUGINS" : "OPDS", 6});
-   }
- 
--  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
--    // Insert Continue Reading at the top if enabled in theme
--    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
--    menuIcons.insert(menuIcons.begin(), Book);
++
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
 +  const int listTop = heroRuleY + 2;  // 288
@@ -8530,15 +8827,18 @@ index 2d8d7d5..4cfa567 100644
 +    const int lx = tx + (sel ? 70 : 68);
 +    const int ly = ty + (rowH - labelLh) / 2;
 +    renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
-+    // Quiet right-aligned instrument index numeral (01..07).
++    // Quiet right-aligned instrument index numeral (01..06), plus READY dot on 03 MORNING ED.
 +    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
 +    const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
 +    renderer.drawText(SMALL_FONT_ID, tx + cw - iw - 16, ty + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
++    if (i == 2 && homeMorningEdReady) {
++      renderer.fillRect(tx + cw - iw - 28, ty + (rowH / 2) - 3, 6, 6, fg);
++    }
 +  }
 +  // Crisp 1px internal row hairlines + single 1px center column rule.
 +  for (int rIdx = 1; rIdx < rows; ++rIdx) {
 +    renderer.fillRect(0, listTop + rIdx * rowH - 1, pageWidth, 1, p.ink);
-   }
++  }
 +  renderer.fillRect(colW, listTop, 1, listH, p.ink);
 +  // 2px full-width rule at y=488 terminating command grid.
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
@@ -8574,24 +8874,12 @@ index 2d8d7d5..4cfa567 100644
 +                        EpdFontFamily::BOLD);
 +      renderer.fillRect(lx, ry + rowH2 - 1, lw, 1, p.ink);
 +    }
- 
--  GUI.drawButtonMenu(
--      renderer,
--      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
--           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
--                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
--      static_cast<int>(menuItems.size()),
--      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
--      [&menuItems](int index) { return std::string(menuItems[index]); },
--      [&menuIcons](int index) { return menuIcons[index]; });
++
 +    const bool isNight = (homeThemeId == 1u);
 +    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
 +    streamHomeLeafBin(renderer, leafPath, 252, bandY, bandH, p.ink, isNight);
 +  }
- 
--  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
--                                            tr(STR_DIR_DOWN));
--  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
++
 +  // Quick-Command Overlay (hold Select)
 +  if (quickCmdOpen) {
 +    const int ow = std::min(340, innerW - 12);
@@ -8615,8 +8903,7 @@ index 2d8d7d5..4cfa567 100644
 +                        i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +    }
 +  }
- 
--  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
++
 +  // 5. Flat, borderless footer rail above single 2px top rule (Resume . Select . Up . Down).
 +  const char* footLabels[4] = {
 +      quickCmdOpen ? "Close" : (recentBooks.empty() ? "" : "Resume"),
@@ -8636,10 +8923,10 @@ index 2d8d7d5..4cfa567 100644
    if (!recentsLoaded && !recentsLoading) {
      recentsLoading = true;
 diff --git a/src/activities/home/HomeActivity.h b/src/activities/home/HomeActivity.h
-index a395d1a..121445b 100644
+index a395d1a..1df553f 100644
 --- a/src/activities/home/HomeActivity.h
 +++ b/src/activities/home/HomeActivity.h
-@@ -28,6 +28,23 @@ class HomeActivity final : public Activity {
+@@ -28,6 +28,24 @@ class HomeActivity final : public Activity {
    }
    bool hasContinueReading = false;
    int continueReadingProgress = -1;
@@ -8651,6 +8938,7 @@ index a395d1a..121445b 100644
 +  uint32_t homeTotalMinutes = 0u;
 +  uint32_t homeLastBookMinutes = 0u;
 +  bool homeLastBookMatched = false;
++  bool homeMorningEdReady = false;
 +  std::string homeLastBookTitle;
 +  uint32_t homeTodayPages = 0u;
 +  uint32_t homeTotalPages = 0u;
@@ -8663,7 +8951,7 @@ index a395d1a..121445b 100644
    bool coverRendered = false;      // Track if cover has been rendered once
    bool coverBufferStored = false;  // Track if cover buffer is stored
    uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
-@@ -41,6 +58,7 @@ class HomeActivity final : public Activity {
+@@ -41,36 +59,53 @@ class HomeActivity final : public Activity {
    int coverRectY = 0;
    int coverRectW = 0;
    int coverRectH = 0;
@@ -8671,29 +8959,75 @@ index a395d1a..121445b 100644
    std::vector<RecentBook> recentBooks;
    const HomeMenuItem initialMenuItem;
    const bool cleanInitialRefresh;
-@@ -59,6 +77,8 @@ class HomeActivity final : public Activity {
-     if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
-     ++i;
-     if (item == HomeMenuItem::SETTINGS_MENU) return i;
-+    if (item == HomeMenuItem::INKCARDS) return i + 1;
-+    if (item == HomeMenuItem::READ_HUB) return i + 2;
-     return 0;
+ 
+   // Convert HomeMenuItem to menu index (used in onEnter)
+   static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {
+-    int i = 0;
+-    if (item == HomeMenuItem::FILE_BROWSER) return i;
+-    ++i;
+-    if (item == HomeMenuItem::LIBRARY) return i;
+-    ++i;
+-    if (slot != HomeMenuItem::NONE && item == slot) return i;
+-    if (item == HomeMenuItem::PLUGINS) return 0;
+-    if (slot != HomeMenuItem::NONE) ++i;
+-    // File Transfer also opens the OPDS browser, so it returns there without its slot.
+-    if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
+-    ++i;
+-    if (item == HomeMenuItem::SETTINGS_MENU) return i;
+-    return 0;
++    (void)slot;
++    switch (item) {
++      case HomeMenuItem::FILE_BROWSER:
++        return 0;  // 01 SHELF
++      case HomeMenuItem::LIBRARY:
++        return 1;  // 02 LIBRARY
++      case HomeMenuItem::FILE_TRANSFER:
++      case HomeMenuItem::OPDS_BROWSER:
++      case HomeMenuItem::PLUGINS:
++        return 2;  // 03 MORNING ED.
++      case HomeMenuItem::INKCARDS:
++        return 3;  // 04 INKCARDS
++      case HomeMenuItem::READ_HUB:
++        return 4;  // 05 READ HUB
++      case HomeMenuItem::SETTINGS_MENU:
++        return 5;  // 06 SYSTEM
++      default:
++        return 0;
++    }
    }
  
-@@ -69,7 +89,9 @@ class HomeActivity final : public Activity {
-     if (idx == i++) return HomeMenuItem::LIBRARY;
-     if (slot != HomeMenuItem::NONE && idx == i++) return slot;
-     if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
+   // Convert menu index to HomeMenuItem (used in loop)
+   static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot) {
+-    int i = 0;
+-    if (idx == i++) return HomeMenuItem::FILE_BROWSER;
+-    if (idx == i++) return HomeMenuItem::LIBRARY;
+-    if (slot != HomeMenuItem::NONE && idx == i++) return slot;
+-    if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
 -    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
-+    if (idx == i++) return HomeMenuItem::SETTINGS_MENU;
-+    if (idx == i++) return HomeMenuItem::INKCARDS;
-+    if (idx == i) return HomeMenuItem::READ_HUB;
-     return HomeMenuItem::NONE;
+-    return HomeMenuItem::NONE;
++    (void)slot;
++    switch (idx) {
++      case 0:
++        return HomeMenuItem::FILE_BROWSER;   // 01 SHELF
++      case 1:
++        return HomeMenuItem::LIBRARY;        // 02 LIBRARY
++      case 2:
++        return HomeMenuItem::FILE_TRANSFER;  // 03 MORNING ED.
++      case 3:
++        return HomeMenuItem::INKCARDS;       // 04 INKCARDS
++      case 4:
++        return HomeMenuItem::READ_HUB;       // 05 READ HUB
++      case 5:
++        return HomeMenuItem::SETTINGS_MENU;  // 06 SYSTEM
++      default:
++        return HomeMenuItem::NONE;
++    }
    }
    void onRecentBookSelected(const std::string& path);
+   void onFileBrowserOpen();
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
-index 0000000..44b2477
+index 0000000..5e81ff0
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
 @@ -0,0 +1,1830 @@
@@ -10699,7 +11033,7 @@ index 0000000..87c35f6
 +  void render(RenderLock&&) override;
 +};
 diff --git a/src/activities/library/LibraryListActivity.cpp b/src/activities/library/LibraryListActivity.cpp
-index 03a1e90..425a1c3 100644
+index 03a1e90..de0ab2c 100644
 --- a/src/activities/library/LibraryListActivity.cpp
 +++ b/src/activities/library/LibraryListActivity.cpp
 @@ -1,22 +1,34 @@
@@ -11638,14 +11972,16 @@ index 03a1e90..425a1c3 100644
    const auto& metrics = UITheme::getInstance().getMetrics();
    const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
    // Bottom-right of the viewable area, clear of the bezel and rounded corner.
-@@ -1027,6 +1551,7 @@ void LibraryListActivity::drawPositionReadout() const {
+@@ -1027,7 +1551,8 @@ void LibraryListActivity::drawPositionReadout() const {
  
  const char* LibraryListActivity::headerTitle() const {
    if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
+-  return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
 +  if (!headerShelfTitle.empty()) return headerShelfTitle.c_str();
-   return degraded ? tr(STR_LIBRARY_TITLE_UNSORTED) : tr(STR_LIBRARY);
++  return degraded ? "LIB // UNSORTED" : "LIB // INDEX";
  }
  
+ void LibraryListActivity::drawHoldHelp() const {
 @@ -1035,8 +1560,8 @@ void LibraryListActivity::drawHoldHelp() const {
    const char* help = nullptr;
    if (tabsFocused() && !degraded)
@@ -12228,6 +12564,97 @@ index 7715349..981314f 100644
    library::LibraryIndexFile index;
    int activeTabIndex = 0;
    library::SortOrder sortOrder = library::SortOrder::RecentDesc;
+diff --git a/src/activities/network/NetworkModeSelectionActivity.cpp b/src/activities/network/NetworkModeSelectionActivity.cpp
+index b885c82..4ee628a 100644
+--- a/src/activities/network/NetworkModeSelectionActivity.cpp
++++ b/src/activities/network/NetworkModeSelectionActivity.cpp
+@@ -1,12 +1,18 @@
+ #include "NetworkModeSelectionActivity.h"
+ 
+ #include <GfxRenderer.h>
++#include <HalDisplay.h>
++#include <HalPowerManager.h>
+ #include <I18n.h>
+ 
++#include <cstdio>
++
+ #include "CrossPointSettings.h"
+ #include "MappedInputManager.h"
+ #include "OpdsServerStore.h"
++#include "activities/X4cTheme.h"
+ #include "components/UiAppHelpers.h"
++#include "fontIds.h"
+ 
+ namespace fui = freeink::ui;
+ 
+@@ -18,14 +24,15 @@ struct ModeRow {
+   UIIcon icon;
+ };
+ 
++// v12.7: USB Drive #1 (primary workflow).
+ constexpr ModeRow MODE_ROWS[] = {
++#if FREEINK_CAP_USB_MSC
++    {NetworkMode::USB_DRIVE, StrId::STR_USB_DRIVE, StrId::STR_USB_DRIVE_DESC, UIIcon::Usb},
++#endif
+     {NetworkMode::JOIN_NETWORK, StrId::STR_JOIN_NETWORK, StrId::STR_JOIN_DESC, UIIcon::Wifi},
+     {NetworkMode::CONNECT_CALIBRE, StrId::STR_CALIBRE_WIRELESS, StrId::STR_CALIBRE_DESC, UIIcon::Library},
+     {NetworkMode::CREATE_HOTSPOT, StrId::STR_CREATE_HOTSPOT, StrId::STR_HOTSPOT_DESC, UIIcon::Hotspot},
+     {NetworkMode::OPDS_BROWSER, StrId::STR_OPDS_BROWSER, StrId::STR_OPDS_DESC, UIIcon::Book},
+-#if FREEINK_CAP_USB_MSC
+-    {NetworkMode::USB_DRIVE, StrId::STR_USB_DRIVE, StrId::STR_USB_DRIVE_DESC, UIIcon::Usb},
+-#endif
+ };
+ static_assert(sizeof(MODE_ROWS) / sizeof(MODE_ROWS[0]) == NetworkModeSelectionActivity::MAX_ITEM_COUNT);
+ }  // namespace
+@@ -82,6 +89,35 @@ void NetworkModeSelectionActivity::onModeSelected(NetworkMode mode) {
+   finish();
+ }
+ 
++void NetworkModeSelectionActivity::drawChrome() {
++  const x4c::Palette p{true, false};
++  const uint16_t battPct = powerManager.getBatteryPercentage();
++  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
++  char pctBuf[8] = {};
++  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
++  x4c::chrome::drawHeader(renderer, renderer.getScreenWidth(), "FILE // TRANSFER", nullptr, showPct ? pctBuf : nullptr,
++                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
++}
++
++void NetworkModeSelectionActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  const int screenW = renderer.getScreenWidth();
++  const int screenH = renderer.getScreenHeight();
++  const x4c::Palette p{true, false};
++  drawChrome();
++  const int rowH = 74;
++  int y = x4c::kHeaderH + 10;
++  for (int i = 0; i < rowCount_; ++i) {
++    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
++    const char* badge = (rowModes_[i] == NetworkMode::USB_DRIVE) ? "FAST" : nullptr;
++    x4c::chrome::drawMenuRow(renderer, 0, y, screenW, rowH, idxBuf, rowItems_[i].label, rowItems_[i].subtitle, badge,
++                             nav.selected == i, p, UI_10_FONT_ID, SMALL_FONT_ID);
++    y += rowH;
++  }
++  x4c::chrome::drawFooter(renderer, screenW, screenH, 52, "Back", "Select", "Up", "Down", p, SMALL_FONT_ID);
++  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++}
++
+ void NetworkModeSelectionActivity::onCancel() {
+   ActivityResult result;
+   result.isCancelled = true;
+diff --git a/src/activities/network/NetworkModeSelectionActivity.h b/src/activities/network/NetworkModeSelectionActivity.h
+index f23de81..43e0e22 100644
+--- a/src/activities/network/NetworkModeSelectionActivity.h
++++ b/src/activities/network/NetworkModeSelectionActivity.h
+@@ -38,6 +38,8 @@ class NetworkModeSelectionActivity final : public UiListActivity {
+   void buildScreen(UiScreen& screen) override;
+   void activateIndex(int index) override;
+   void onBackButton() override { onCancel(); }
++  void drawChrome() override;
++  void render(RenderLock&&) override;
+   const char* headerTitle() const override;
+ 
+   // Row storage: built once in the constructor instead of every buildScreen()
 diff --git a/src/activities/reader/EpubReaderActivity.cpp b/src/activities/reader/EpubReaderActivity.cpp
 index 6f93a33..d80150d 100644
 --- a/src/activities/reader/EpubReaderActivity.cpp
@@ -12294,7 +12721,7 @@ index 6f93a33..d80150d 100644
  
    if (absoluteImageGrayscale) {
 diff --git a/src/activities/reader/ReaderActivity.cpp b/src/activities/reader/ReaderActivity.cpp
-index 3ca7e52..a6de762 100644
+index 3ca7e52..34ee87e 100644
 --- a/src/activities/reader/ReaderActivity.cpp
 +++ b/src/activities/reader/ReaderActivity.cpp
 @@ -2,7 +2,15 @@
@@ -12875,7 +13302,7 @@ index 3ca7e52..a6de762 100644
  
    if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
      const ScreenshotInfo info = getScreenshotInfo();
-@@ -134,7 +660,25 @@ void ReaderActivity::onExit() {
+@@ -134,7 +661,25 @@ void ReaderActivity::onExit() {
    endOfBookOptionsReady.store(false, std::memory_order_release);
  }
  
@@ -12902,7 +13329,7 @@ index 3ca7e52..a6de762 100644
  
  void ReaderActivity::flushReaderSession() {
    if (!readerSession.isEmitWorthy()) {
-@@ -313,6 +857,26 @@ void ReaderActivity::loop() {
+@@ -313,6 +858,26 @@ void ReaderActivity::loop() {
    if (!prevTriggered && !nextTriggered) return;
    if (handleEndOfBookPageTurn(prevTriggered, nextTriggered)) return;
  
@@ -13601,6 +14028,174 @@ index 0000000..74a485e
 +  void applyAndExit();
 +  void skipAndExit();
 +};
+diff --git a/src/activities/settings/SettingsActivity.cpp b/src/activities/settings/SettingsActivity.cpp
+index 7e49410..eecf397 100644
+--- a/src/activities/settings/SettingsActivity.cpp
++++ b/src/activities/settings/SettingsActivity.cpp
+@@ -1,5 +1,8 @@
+ #include "SettingsActivity.h"
+ 
++#include "activities/X4cTheme.h"
++#include <HalPowerManager.h>
++
+ #include <BlePageTurner.h>
+ #include <BoardConfig.h>
+ #include <GfxRenderer.h>
+@@ -277,6 +280,17 @@ const char* SettingsActivity::headerTitle() const {
+   return I18N.get(SETTINGS_SECTION_TITLES[static_cast<size_t>(section)]);
+ }
+ 
++void SettingsActivity::drawChrome() {
++  const x4c::Palette p{true, false};
++  const uint16_t battPct = powerManager.getBatteryPercentage();
++  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
++  char pctBuf[8] = {};
++  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
++  std::string hdr = std::string("SYS // ") + headerTitle();
++  x4c::chrome::drawHeader(renderer, renderer.getScreenWidth(), hdr.c_str(), nullptr, showPct ? pctBuf : nullptr,
++                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
++}
++
+ void SettingsActivity::activateIndex(const int index) {
+   if (optionPopup.isActive()) return;
+   // Most rows repaint a different surface (popup, sub-activity, new value);
+diff --git a/src/activities/settings/SettingsActivity.h b/src/activities/settings/SettingsActivity.h
+index 5f0e1d7..9887636 100644
+--- a/src/activities/settings/SettingsActivity.h
++++ b/src/activities/settings/SettingsActivity.h
+@@ -156,6 +156,7 @@ class SettingsActivity final : public UiListActivity {
+   void activateIndex(int index) override;
+   bool handleCustomInput() override;
+   const char* headerTitle() const override;
++  void drawChrome() override;
+   void drawFooter() override;
+ 
+  public:
+diff --git a/src/activities/settings/SettingsListActivity.cpp b/src/activities/settings/SettingsListActivity.cpp
+index 396e177..7054d6d 100644
+--- a/src/activities/settings/SettingsListActivity.cpp
++++ b/src/activities/settings/SettingsListActivity.cpp
+@@ -8,8 +8,12 @@
+ 
+ #include "MappedInputManager.h"
+ #include "SettingsActivity.h"
++#include "activities/ActivityManager.h"
++#include "activities/X4cTheme.h"
+ #include "components/UITheme.h"
+ #include "components/UiAppHelpers.h"
++#include "fontIds.h"
++#include <HalPowerManager.h>
+ 
+ namespace fui = freeink::ui;
+ 
+@@ -19,6 +23,19 @@ constexpr int16_t ICON_SIZE = 32;
+ constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
+     &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
+ };
++// Exact v12.7 SYS // SYSTEM top-level order:
++// 01 File Transfer, 02 File Browser, 03 Display, 04 Reader, 05 Controls, 06 Library, 07 Connectivity, 08 System
++constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
++    "File Transfer", "File Browser", "Display",      "Reader",
++    "Controls",      "Library",      "Connectivity", "System",
++};
++constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
++    "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
++};
++constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
++    SettingsSection::End,     SettingsSection::End,    SettingsSection::Display, SettingsSection::Reader,
++    SettingsSection::Controls, SettingsSection::Library, SettingsSection::Network, SettingsSection::General,
++};
+ }  // namespace
+ 
+ SettingsListActivity::SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+@@ -74,14 +91,29 @@ void SettingsListActivity::buildScreen(UiScreen& screen) {
+ }
+ 
+ void SettingsListActivity::activateIndex(const int index) {
+-  // The section screen replaces this one; a lingering flash would gray an
++  // The target screen replaces this one; a lingering flash would gray an
+   // unrelated element on return.
+   app.clearTapFlash();
+-  openSection(static_cast<SettingsSection>(index));
++  if (index == 0) {
++    activityManager.goToFileTransfer();
++    return;
++  }
++  if (index == 1) {
++    activityManager.goToFileBrowser();
++    return;
++  }
++  if (index >= 2 && index < kSystemMenuCount) {
++    openSection(kSysSections[index]);
++  }
+ }
+ 
+ void SettingsListActivity::openSection(const SettingsSection section) {
+-  nav.selected = static_cast<int>(section);
++  for (int i = 2; i < kSystemMenuCount; ++i) {
++    if (kSysSections[i] == section) {
++      nav.selected = i;
++      break;
++    }
++  }
+   auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, section);
+   if (!activity) {
+     LOG_ERR("SETTINGS", "OOM: SettingsActivity");
+@@ -98,9 +130,29 @@ void SettingsListActivity::openSection(const SettingsSection section) {
+ void SettingsListActivity::onBackButton() { onGoHome(); }
+ 
+ void SettingsListActivity::drawChrome() {
+-  const auto& metrics = UITheme::getInstance().getMetrics();
+-  // Version rides in the header's trailing label slot: the footer position
+-  // conflicts with button hints on non-touch devices.
+-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
+-                 tr(STR_SETTINGS_TITLE), CROSSPOINT_VERSION);
++  const x4c::Palette p{true, false};
++  const uint16_t battPct = powerManager.getBatteryPercentage();
++  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
++  char pctBuf[8] = {};
++  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
++  x4c::chrome::drawHeader(renderer, renderer.getScreenWidth(), "SYS // SYSTEM", nullptr, showPct ? pctBuf : nullptr,
++                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
++}
++
++void SettingsListActivity::render(RenderLock&&) {
++  renderer.clearScreen();
++  const int screenW = renderer.getScreenWidth();
++  const int screenH = renderer.getScreenHeight();
++  const x4c::Palette p{true, false};
++  drawChrome();
++  const int rowH = 60;
++  int y = x4c::kHeaderH + 8;
++  for (int i = 0; i < kSystemMenuCount; ++i) {
++    char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
++    x4c::chrome::drawMenuRow(renderer, 0, y, screenW, rowH, idxBuf, kSysLabels[i], nullptr, kSysBadges[i],
++                             nav.selected == i, p, UI_10_FONT_ID, SMALL_FONT_ID);
++    y += rowH;
++  }
++  x4c::chrome::drawFooter(renderer, screenW, screenH, 52, "Back", "Open", "Up", "Down", p, SMALL_FONT_ID);
++  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+ }
+diff --git a/src/activities/settings/SettingsListActivity.h b/src/activities/settings/SettingsListActivity.h
+index 783df93..7c10013 100644
+--- a/src/activities/settings/SettingsListActivity.h
++++ b/src/activities/settings/SettingsListActivity.h
+@@ -17,11 +17,14 @@ class SettingsListActivity final : public UiListActivity {
+   void rebuildRows();
+   void openSection(SettingsSection section);
+ 
+-  int listCount() const override { return static_cast<int>(SETTINGS_SECTION_COUNT); }
++  static constexpr int kSystemMenuCount = 8;
++
++  int listCount() const override { return kSystemMenuCount; }
+   void buildScreen(UiScreen& screen) override;
+   void activateIndex(int index) override;
+   void onBackButton() override;
+   void drawChrome() override;
++  void render(RenderLock&&) override;
+ 
+  public:
+   explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
 diff --git a/src/components/CatalogScreens.cpp b/src/components/CatalogScreens.cpp
 index 3cf27bd..2b0be70 100644
 --- a/src/components/CatalogScreens.cpp
@@ -13614,7 +14209,7 @@ index 3cf27bd..2b0be70 100644
  }
  
 diff --git a/src/components/themes/BaseTheme.cpp b/src/components/themes/BaseTheme.cpp
-index af8e58c..b41ae5c 100644
+index af8e58c..da45c02 100644
 --- a/src/components/themes/BaseTheme.cpp
 +++ b/src/components/themes/BaseTheme.cpp
 @@ -1,5 +1,7 @@
@@ -13723,7 +14318,43 @@ index af8e58c..b41ae5c 100644
  }
  
  void BaseTheme::drawCoverPlaceholder(const GfxRenderer& renderer, Rect rect) {
-@@ -335,7 +299,9 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
+@@ -221,31 +185,12 @@ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
+ 
+   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
+   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+-
+-  const int pageHeight = renderer.getScreenHeight();
+-  constexpr int buttonWidth = 106;
+-  constexpr int buttonHeight = BaseMetrics::values.buttonHintsHeight;
+-  constexpr int buttonY = BaseMetrics::values.buttonHintsHeight;  // Distance from bottom
+-  // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
+-  // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
+-  constexpr int narrowButtonPositions[] = {25, 130, 245, 350};
+-  constexpr int wideButtonPositions[] = {38, 154, 268, 384};
+-  const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
+-  const char* labels[] = {btn1, btn2, btn3, btn4};
+   const bool grayscale = renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute();
+-
+-  for (int i = 0; i < 4; i++) {
+-    // Only draw if the label is non-empty
+-    if (labels[i] != nullptr && labels[i][0] != '\0') {
+-      const int x = buttonPositions[i];
+-      // Zero gray-plane bits leave the monochrome hint from the base pass intact.
+-      renderer.fillRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, grayscale);
+-      if (grayscale) continue;
+-      renderer.drawRect(x, pageHeight - buttonY, buttonWidth, buttonHeight);
+-      drawHintLabel(renderer, UI_10_FONT_ID, labels[i], x, buttonWidth, pageHeight - buttonY, buttonHeight);
+-    }
++  if (!grayscale) {
++    const x4c::Palette pal{true, false};
++    x4c::chrome::drawFooter(renderer, renderer.getScreenWidth(), renderer.getScreenHeight(), 52, btn1, btn2, btn3, btn4,
++                            pal, SMALL_FONT_ID);
+   }
+-
+   renderer.setOrientation(orig_orientation);
+ }
+ 
+@@ -335,7 +280,9 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
    // (passive frames), while the uiScale FONT_SMALL is for list subtitles.
    status.battery.text.font = freeink::ui::GfxRendererTarget::FONT_LABEL;
  
@@ -13734,7 +14365,7 @@ index af8e58c..b41ae5c 100644
    const uint16_t percentage = powerManager.getBatteryPercentage();
    status.battery.percent = static_cast<uint8_t>(percentage > 100 ? 100 : percentage);
    status.battery.charging = gpio.isUsbConnected();
-@@ -346,9 +312,9 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
+@@ -346,9 +293,9 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
      snprintf(percentText, sizeof(percentText), "%u%%", static_cast<unsigned>(percentage));
      status.battery.label = percentText;
    }
@@ -13746,7 +14377,7 @@ index af8e58c..b41ae5c 100644
    status.batteryLeft = false;
    status.edgeInset = static_cast<int16_t>(headerStatusInset());
  
-@@ -397,7 +363,7 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
+@@ -397,7 +344,7 @@ void BaseTheme::applyHeaderStatus(const GfxRenderer& renderer, freeink::ui::Head
  
    // The user's setting alone controls the clock; themes cannot hide or center it.
    static char clockText[10];
@@ -13755,7 +14386,7 @@ index af8e58c..b41ae5c 100644
        halClock.formatTime(clockText, sizeof(clockText), SETTINGS.clockFormat == 1)) {
      status.clockText = clockText;
    }
-@@ -506,6 +472,28 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
+@@ -506,6 +453,28 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
      props.styles.normal.borderWidth = tokens.headerUnderline;
    }
    fui::header(ui.frame, band, props);
@@ -13784,7 +14415,7 @@ index af8e58c..b41ae5c 100644
  }
  
  void BaseTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {
-@@ -960,15 +948,16 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
+@@ -960,15 +929,16 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
  
    if (sb.showBattery) {
      GUI.drawBatteryLeft(renderer,
@@ -13830,7 +14461,7 @@ index b5d8f02..84f5d4f 100644
    static void drawBatteryLightningBolt(const GfxRenderer& renderer, int boltX, int boltY);
  };
 diff --git a/src/components/themes/lyra/LyraTheme.cpp b/src/components/themes/lyra/LyraTheme.cpp
-index df3e093..df719ed 100644
+index df3e093..f292704 100644
 --- a/src/components/themes/lyra/LyraTheme.cpp
 +++ b/src/components/themes/lyra/LyraTheme.cpp
 @@ -1,5 +1,7 @@
@@ -13866,3 +14497,122 @@ index df3e093..df719ed 100644
  }
  
  void LyraTheme::drawSubHeader(const GfxRenderer& renderer, Rect rect, const char* label, const char* rightLabel) const {
+@@ -114,40 +100,12 @@ void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const c
+ 
+   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
+   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+-
+-  const int pageHeight = renderer.getScreenHeight();
+-  constexpr int buttonWidth = 80;
+-  constexpr int smallButtonHeight = 15;
+-  constexpr int buttonHeight = LyraMetrics::values.buttonHintsHeight;
+-  constexpr int buttonY = LyraMetrics::values.buttonHintsHeight;  // Distance from bottom
+-  // Keyed to the portrait panel width: the 528-wide X3 gets more spacing than
+-  // the 480-wide boards (X4, X4 Pro, and the other 800x480 panels).
+-  constexpr int narrowButtonPositions[] = {58, 146, 254, 342};
+-  constexpr int wideButtonPositions[] = {65, 157, 291, 383};
+-  const int* buttonPositions = renderer.getScreenWidth() >= 528 ? wideButtonPositions : narrowButtonPositions;
+-  const char* labels[] = {btn1, btn2, btn3, btn4};
+   const bool grayscale = renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute();
+-
+-  for (int i = 0; i < 4; i++) {
+-    const int x = buttonPositions[i];
+-    if (labels[i] != nullptr && labels[i][0] != '\0') {
+-      // Draw the filled background and border for a FULL-sized button
+-      renderer.fillRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, cornerRadius,
+-                               grayscale ? Color::Black : Color::White);
+-      if (grayscale) continue;
+-      renderer.drawRoundedRect(x, pageHeight - buttonY, buttonWidth, buttonHeight, 1, cornerRadius, true, true, false,
+-                               false, true);
+-      drawHintLabel(renderer, SMALL_FONT_ID, labels[i], x, buttonWidth, pageHeight - buttonY, buttonHeight);
+-    } else {
+-      // Draw the filled background and border for a SMALL-sized button
+-      renderer.fillRoundedRect(x, pageHeight - smallButtonHeight, buttonWidth, smallButtonHeight, cornerRadius,
+-                               grayscale ? Color::Black : Color::White);
+-      if (grayscale) continue;
+-      renderer.drawRoundedRect(x, pageHeight - smallButtonHeight, buttonWidth, smallButtonHeight, 1, cornerRadius, true,
+-                               true, false, false, true);
+-    }
++  if (!grayscale) {
++    const x4c::Palette pal{true, false};
++    x4c::chrome::drawFooter(renderer, renderer.getScreenWidth(), renderer.getScreenHeight(), 52, btn1, btn2, btn3, btn4,
++                            pal, SMALL_FONT_ID);
+   }
+-
+   renderer.setOrientation(orig_orientation);
+ }
+ 
+diff --git a/src/components/themes/roundedraff/RoundedRaffTheme.cpp b/src/components/themes/roundedraff/RoundedRaffTheme.cpp
+index a49a927..af353f9 100644
+--- a/src/components/themes/roundedraff/RoundedRaffTheme.cpp
++++ b/src/components/themes/roundedraff/RoundedRaffTheme.cpp
+@@ -1,5 +1,7 @@
+ #include "RoundedRaffTheme.h"
+ 
++#include "activities/X4cTheme.h"
++
+ #include <GfxRenderer.h>
+ #include <HalGPIO.h>
+ #include <HalStorage.h>
+@@ -204,56 +206,11 @@ void RoundedRaffTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1,
+ 
+   const GfxRenderer::Orientation origOrientation = renderer.getOrientation();
+   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+-
+-  const int pageWidth = renderer.getScreenWidth();
+-  const int pageHeight = renderer.getScreenHeight();
+-  const int sidePadding = 20;
+-  const int groupGap = 10;
+-  const int bottomMargin = 10;
+-  const int hintHeight = RoundedRaffMetrics::values.buttonHintsHeight - 10;  // 30px total guide height
+-  const int groupWidth = (pageWidth - sidePadding * 2 - groupGap) / 2;
+-  const int hintY = pageHeight - hintHeight - bottomMargin;
+-  const int textY = hintY + (hintHeight - renderer.getLineHeight(kGuideFontId)) / 2;
+-
+-  if (renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute()) {
+-    renderer.fillRect(sidePadding, hintY, groupWidth, hintHeight, true);
+-    renderer.fillRect(sidePadding + groupWidth + groupGap, hintY, groupWidth, hintHeight, true);
+-    renderer.setOrientation(origOrientation);
+-    return;
++  const bool grayscale = renderer.getRenderMode() != GfxRenderer::BW && !renderer.grayPlanesAreAbsolute();
++  if (!grayscale) {
++    const x4c::Palette pal{true, false};
++    x4c::chrome::drawFooter(renderer, renderer.getScreenWidth(), renderer.getScreenHeight(), 52, btn1, btn2, btn3, btn4,
++                            pal, SMALL_FONT_ID);
+   }
+-
+-  const bool backDisabled = (btn1 == nullptr || btn1[0] == '\0');
+-  const int leftGroupX = sidePadding;
+-  const int rightGroupX = leftGroupX + groupWidth + groupGap;
+-  const std::string backLabel = backDisabled ? "" : std::string(btn1);
+-  // Callers should provide the button labels. If a label is not specified, it should render empty.
+-  const std::string selectText = (btn2 && btn2[0] != '\0') ? std::string(btn2) : "";
+-  const std::string upText = (btn3 && btn3[0] != '\0') ? std::string(btn3) : "";
+-  const std::string downText = (btn4 && btn4[0] != '\0') ? std::string(btn4) : "";
+-
+-  // Ensure button hints always "win" visually even if other elements accidentally render into this area.
+-  renderer.fillRect(leftGroupX, hintY, groupWidth, hintHeight, false);
+-  renderer.fillRect(rightGroupX, hintY, groupWidth, hintHeight, false);
+-
+-  renderer.drawRoundedRect(leftGroupX, hintY, groupWidth, hintHeight, 2, kBottomRadius, true);
+-  const int selectWidth = renderer.getTextWidth(kGuideFontId, selectText.c_str(), EpdFontFamily::REGULAR);
+-  const int downWidth = renderer.getTextWidth(kGuideFontId, downText.c_str(), EpdFontFamily::REGULAR);
+-  constexpr int innerEdgePadding = 16;
+-
+-  const int backX = leftGroupX + innerEdgePadding;
+-  const int selectX = leftGroupX + groupWidth - innerEdgePadding - selectWidth;
+-  const int upX = rightGroupX + innerEdgePadding;
+-  const int downX = rightGroupX + groupWidth - innerEdgePadding - downWidth;
+-
+-  if (!backDisabled) {
+-    renderer.drawText(kGuideFontId, backX, textY, backLabel.c_str(), true, EpdFontFamily::REGULAR);
+-  }
+-  renderer.drawText(kGuideFontId, selectX, textY, selectText.c_str(), true, EpdFontFamily::REGULAR);
+-
+-  renderer.drawRoundedRect(rightGroupX, hintY, groupWidth, hintHeight, 2, kBottomRadius, true);
+-
+-  renderer.drawText(kGuideFontId, upX, textY, upText.c_str(), true, EpdFontFamily::REGULAR);
+-  renderer.drawText(kGuideFontId, downX, textY, downText.c_str(), true, EpdFontFamily::REGULAR);
+-
+   renderer.setOrientation(origOrientation);
+ }
