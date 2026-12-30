@@ -978,7 +978,12 @@ void HomeActivity::render(RenderLock&&) {
   const int hintH = std::max(42, metrics.buttonHintsHeight);
   const int footY = pageHeight - hintH;  // 758 on 800px portrait
 
-  // 1. Header (y=0..42, 2px bottom rule) — clean X4C // OS left, NO center badge, HH:MM + 3-seg battery right.
+  // 1. Header (y=0..42, 2px bottom rule) — X4C // OS left, streak center once daily goal is met, HH:MM + battery right.
+  const uint32_t goalMin = homeDailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
+                               ? homeDailyGoalMinutes
+                               : inkcards::kDefaultDailyGoalMinutes;
+  const std::string streakLbl =
+      (homeTodayMinutes >= goalMin && homeStreakDays > 0u) ? (std::to_string(homeStreakDays) + "D STREAK") : "";
   char homeClockBuf[10] = {};
   const bool hasHomeClock = halClock.formatTime(homeClockBuf, sizeof(homeClockBuf), false);
   if (hasHomeClock) {
@@ -987,7 +992,8 @@ void HomeActivity::render(RenderLock&&) {
       lastRenderedClockMinute = clk.tm_hour * 60 + clk.tm_min;
     }
   }
-  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS", nullptr, pctStr.c_str(), true, battPct, p,
+  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS",
+                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
                          UI_10_FONT_ID, SMALL_FONT_ID, sidePad, hasHomeClock ? homeClockBuf : nullptr);
 
   // 2. Hero Band (y=44..316): hard vertical split
@@ -1048,9 +1054,6 @@ void HomeActivity::render(RenderLock&&) {
   const int barY = isPortrait ? 286 : (thumbY + maxCoverH + 10);
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
-    const uint32_t goalMin = homeDailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
-                                 ? homeDailyGoalMinutes
-                                 : inkcards::kDefaultDailyGoalMinutes;
 
     // Bold Title (up to 2 wrapped lines strictly inside x=186..460)
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
