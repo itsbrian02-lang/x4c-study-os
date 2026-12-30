@@ -2443,7 +2443,22 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   {
     extern void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw);
-    x4cDrawReaderHudPill(renderer, getProgressBasisPoints());
+    // Align top-right timer telemetry with renderStatusBar()'s end-of-page progress (`pageEndPercent()`).
+    const int hudBp = (epub && section && section->estimatedTotalPages() > 0)
+                          ? (onLastPageOfBook()
+                                 ? 10000
+                                 : std::clamp(
+                                       static_cast<int>(
+                                           epub->calculateProgress(
+                                               currentSpineIndex,
+                                               std::clamp(static_cast<float>(section->currentPage + 1) /
+                                                              static_cast<float>(section->estimatedTotalPages()),
+                                                          0.0f, 1.0f)) *
+                                               10000.0f +
+                                           0.5f),
+                                       0, 9999))
+                          : getProgressBasisPoints();
+    x4cDrawReaderHudPill(renderer, hudBp);
   }
   const auto tBwRender = millis();
 

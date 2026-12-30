@@ -2245,11 +2245,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       self->currentFootnote.number[0] = '\0';
       self->currentFootnoteLinkTextLen = 0;
 
-      // Apply underline style to visually indicate the link.
+      // Apply underline by default unless the book CSS explicitly overrides text-decoration.
       StyleStackEntry entry;
       entry.depth = self->depth;
       entry.hasTextDecoration = true;
-      entry.textDecoration = CssTextDecoration::Underline;
+      entry.textDecoration = cssStyle.hasTextDecoration() ? cssStyle.textDecoration : CssTextDecoration::Underline;
       applyInlinePresentationToEntry(entry, cssStyle);
       applyDirectionToEntry(entry, cssStyle);
       applyVerticalAlignToEntry(entry, cssStyle);

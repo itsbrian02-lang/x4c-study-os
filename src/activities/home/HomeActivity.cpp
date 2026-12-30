@@ -1182,7 +1182,7 @@ void HomeActivity::render(RenderLock&&) {
     constexpr int lw = 224;          // x=20..244
     constexpr int gutterW = 16;      // x=244..260
     constexpr int leafBoxX = lx + lw + gutterW;  // 260
-    constexpr int leafBoxW = (sidePad + innerW) - leafBoxX;  // 200 (x=260..460)
+    const int leafBoxW = (sidePad + innerW) - leafBoxX;  // 200 (x=260..460)
     const int rowH2 = bandH >= 220 ? 42 : 36;
     const int ledgerTotalH = smallLh + 8 + 4 * rowH2;
     const int hdrY = bandY + (bandH - ledgerTotalH) / 2;

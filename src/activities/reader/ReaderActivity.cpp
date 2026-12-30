@@ -378,7 +378,11 @@ int x4cReaderHeaderReservedPx(const GfxRenderer& renderer) {
 // max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx()) so glyphs keep a tight 4px gap
 // below the pill without double-stacking screenMargin.
 void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
-  if (s_readStartBp < 0 && curBpRaw >= 0) s_readStartBp = curBpRaw;
+  if (curBpRaw >= 0 && (s_readStartBp < 0 || curBpRaw < s_readStartBp)) {
+    s_readStartBp = curBpRaw;
+    s_readStartMs = millis();
+    s_readSessionPages = 0u;
+  }
   const uint32_t nowMs = millis();
   const bool showFocusAck = s_focusBannerUntilMs != 0u && static_cast<int32_t>(s_focusBannerUntilMs - nowMs) > 0;
   const bool showHlAck = s_hlBannerUntilMs != 0u && static_cast<int32_t>(s_hlBannerUntilMs - nowMs) > 0;
@@ -395,7 +399,7 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
       pill = dur.empty() ? "0m" : dur;
     }
     // Append remaining-book estimate only after meaningful progress (>=3 turns, >=120s, >=1.0% moved)
-    // so short front-matter/TOC flips never produce contradictory jumps against the bottom status bar.
+    // using a clean middot + `left` label (no stray `+` or `~` that looks like `-` on 1-bit e-ink).
     if (!showFocusAck && !showHlAck && s_readStartMs > 0u && s_readSessionPages >= 3u &&
         ((nowMs - s_readStartMs) / 1000u) >= 120u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 100) {
       const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
@@ -405,7 +409,7 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
           (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
           (static_cast<uint64_t>(deltaBp) * 60u));
       const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
-      if (!estDur.empty()) pill += " | ~" + estDur;
+      if (!estDur.empty()) pill += " \xC2\xB7 " + estDur + " left";
     }
     const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
     const int px = renderer.getScreenWidth() - pw - 8;
