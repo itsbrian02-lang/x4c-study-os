@@ -95,79 +95,6 @@ std::string findExistingCoverPath(const RecentBook& bk, int targetHeight) {
   return "";
 }
 
-// Draws the real EPUB cover bitmap with aspect-fill center crop inside a tightly hugged 3D hardcover frame
-// matching SHELF (zero white letterbox voids, dark banded spine, page-edge stack, shadow & ribbon).
-bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int y, int maxW, int maxH,
-                         bool drawRibbon, const x4c::Palette& pal, int& outW, int& outH,
-                         uint8_t activeOmniPart = 0u) {
-  outW = maxW;
-  outH = maxH;
-  std::string path;
-  if (activeOmniPart > 0u) {
-    char omniBuf[64] = {};
-    if (x4c::resolveOmnibusCoverPath(bk.path.c_str(), activeOmniPart, omniBuf, sizeof(omniBuf))) {
-      path = omniBuf;
-    }
-  }
-  if (path.empty()) {
-    path = findExistingCoverPath(bk, maxH);
-  }
-  if (path.empty()) return false;
-  constexpr int kSpineW = 10;
-  constexpr int kEdgeW = 5;
-  constexpr int kShOff = 5;
-  const int maxCovW = std::max(16, maxW - kSpineW - kEdgeW - 2);
-  const int maxCovH = std::max(24, maxH - 4);
-  HalFile cf;
-  bool drawn = false;
-  if (Storage.openFileForRead("HOME", path, cf) && cf) {
-    Bitmap bmp(cf);
-    if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
-      const float bw = static_cast<float>(bmp.getWidth());
-      const float bh = static_cast<float>(bmp.getHeight());
-      const float targetAspect = static_cast<float>(maxCovW) / static_cast<float>(maxCovH);
-      const float bmpAspect = bw / bh;
-      float cropX = 0.0f;
-      float cropY = 0.0f;
-      if (!bmp.is1Bit()) {
-        if (bmpAspect > targetAspect) {
-          cropX = std::max(0.0f, std::min(0.45f, 1.0f - (targetAspect / bmpAspect)));
-        } else if (bmpAspect < targetAspect) {
-          cropY = std::max(0.0f, std::min(0.45f, 1.0f - (bmpAspect / targetAspect)));
-        }
-      }
-      const float effW = bw * (1.0f - cropX);
-      const float effH = bh * (1.0f - cropY);
-      float fit = std::min(static_cast<float>(maxCovW) / effW, static_cast<float>(maxCovH) / effH);
-      if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap never upscales
-      const int drawW = std::max(1, static_cast<int>(std::floor(effW * fit)));
-      const int drawH = std::max(1, static_cast<int>(std::floor(effH * fit)));
-      const int frameW = drawW + kSpineW + kEdgeW + 2;
-      const int frameH = drawH + 4;
-      const int fx = x;
-      const int fy = y + std::max(0, (maxH - frameH) / 2);
-      const int covX = fx + kSpineW + 2;
-      const int covY = fy + 2;
-      r.fillRect(fx, fy, frameW, frameH, pal.bg);
-      const auto clip = r.getClipRect();
-      const int left = std::max(covX, clip[0]);
-      const int top = std::max(covY, clip[1]);
-      r.setClipRect(left, top, std::max(0, std::min(covX + drawW, clip[0] + clip[2]) - left),
-                    std::max(0, std::min(covY + drawH, clip[1] + clip[3]) - top));
-      r.fillRect(covX, covY, drawW, drawH, false);
-      drawn = r.drawBitmap(bmp, covX, covY, drawW, drawH, cropX, cropY);
-      r.setClipRect(clip[0], clip[1], clip[2], clip[3]);
-      if (drawn) {
-        x4c::drawHardcoverChrome(r, fx, fy, frameW, frameH, kSpineW, kEdgeW, kShOff, drawRibbon, pal);
-        outW = frameW;
-        outH = frameH;
-      }
-    }
-  }
-  x4c::safeClose(cf);
-  return drawn;
-}
-
 // Streams raw 224x284 1bpp strip (28 B/row, MSB-first, 1=white, 0=black) directly from SD
 // using a 28-byte stack buffer (zero heap/Flash bitmap arrays, safeClose() only).
 // Fails gracefully (leaves right band blank) if SD is unmounted or the file is missing/malformed.
@@ -517,6 +444,24 @@ struct QuadPt {
   int y;
 };
 
+struct Home3dBookGeo {
+  QuadPt hl;
+  QuadPt fr;
+  QuadPt frBotR;
+  QuadPt spBotH;
+  bool coverFill;
+  bool tooling;
+
+  QuadPt frontPt(float u, float v) const {
+    const float tx = static_cast<float>(hl.x) + static_cast<float>(fr.x - hl.x) * u;
+    const float ty = static_cast<float>(hl.y) + static_cast<float>(fr.y - hl.y) * u;
+    const float bxf = static_cast<float>(spBotH.x) + static_cast<float>(frBotR.x - spBotH.x) * u;
+    const float byf = static_cast<float>(spBotH.y) + static_cast<float>(frBotR.y - spBotH.y) * u;
+    return QuadPt{static_cast<int>(std::lroundf(tx + (bxf - tx) * v)),
+                  static_cast<int>(std::lroundf(ty + (byf - ty) * v))};
+  }
+};
+
 void fillHomeQuad(const GfxRenderer& r, const QuadPt pts[4], bool ink) {
   int yMin = pts[0].y;
   int yMax = pts[0].y;
@@ -554,37 +499,36 @@ void fillHomeQuad(const GfxRenderer& r, const QuadPt pts[4], bool ink) {
   }
 }
 
-// Sculpted 3D 3/4-perspective clothbound hardcover book tilted back at ~45 deg (zero Flash bitmaps).
-// Shows curved ribbed left spine, fanned top paper edges, angled front board with gilt double border,
-// centered title medallion (wrapped + truncated per line), hanging ribbon & stippled shadow.
-void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
-                                  const x4c::Palette& p, bool drawRibbon) {
+// Unified physical 3D 3/4-perspective clothbound book chassis shared by BOTH real projected EPUB covers
+// and sculpted fallback covers (zero Flash bitmaps, zero heap).
+Home3dBookGeo drawHome3dBookChassis(const GfxRenderer& r, int x, int y, int w, int h, const x4c::Palette& p,
+                                   bool drawRibbon) {
   const bool coverFill = p.night ? p.bg : p.ink;
   const bool tooling = p.night ? p.ink : p.bg;
   const bool pageBg = p.bg;
   const bool pageLine = p.ink;
 
-  const int topPad = y + 8;
+  const int topPad = y + 4;
   const int blX = x + 6;
   const int blY = topPad + 18;
-  const int hlX = x + 32;
+  const int hlX = x + 31;
   const int hlY = topPad + 34;
-  const int frX = x + w - 8;
+  const int frX = x + w - 7;
   const int frY = topPad + 18;
   const int brX = frX - 24;
-  const int brY = topPad + 4;
+  const int brY = topPad + 3;
 
-  const int frontH = std::max(72, h - 66);
+  const int frontH = std::max(84, h - 62);
   const QuadPt spBotL = {blX, blY + frontH - 6};
   const QuadPt spBotH = {hlX, hlY + frontH};
   const QuadPt frBotR = {frX, frY + frontH - 10};
 
-  // 1. Grounded stippled contact shadow receding back-right beneath the standing book.
+  // 1. Grounded contact + cast stippled shadow receding back-right beneath the standing book.
   const QuadPt shPts[4] = {
-      {spBotL.x + 4, spBotL.y + 6},
+      {spBotL.x + 2, spBotL.y + 5},
       {spBotH.x + 2, spBotH.y + 7},
-      {frBotR.x + 10, frBotR.y + 5},
-      {frBotR.x - 8, frBotR.y - 4},
+      {frBotR.x + 10, frBotR.y + 4},
+      {frBotR.x - 10, frBotR.y - 5},
   };
   int shYMin = shPts[0].y;
   int shYMax = shPts[0].y;
@@ -621,86 +565,231 @@ void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int
       }
     }
   }
+  r.drawLine(spBotL.x, spBotL.y + 1, spBotH.x, spBotH.y + 1, 2, p.ink);
+  r.drawLine(spBotH.x, spBotH.y + 1, frBotR.x, frBotR.y + 1, 2, p.ink);
 
-  // 2. Top fanned paper page block between front and back boards.
-  const QuadPt pageTopPts[4] = {{blX + 2, blY}, {brX, brY + 2}, {frX - 2, frY}, {hlX, hlY}};
+  // 2. Top recessed fanned paper page block framed by dark outer board overhang lip + cloth headband.
+  const QuadPt pageTopPts[4] = {{blX + 3, blY + 1}, {brX + 1, brY + 3}, {frX - 3, frY + 1}, {hlX, hlY - 1}};
   fillHomeQuad(r, pageTopPts, pageBg);
-  for (int k = 1; k < 5; ++k) {
-    const float t = static_cast<float>(k) / 5.0f;
-    const int lx0 = static_cast<int>(std::lroundf(static_cast<float>(hlX) + static_cast<float>(blX + 2 - hlX) * t));
-    const int ly0 = static_cast<int>(std::lroundf(static_cast<float>(hlY) + static_cast<float>(blY - hlY) * t));
-    const int lx1 = static_cast<int>(std::lroundf(static_cast<float>(frX - 2) + static_cast<float>(brX - (frX - 2)) * t));
-    const int ly1 = static_cast<int>(std::lroundf(static_cast<float>(frY) + static_cast<float>(brY + 2 - frY) * t));
+  for (int k = 1; k < 6; ++k) {
+    const float t = static_cast<float>(k) / 6.0f;
+    const int lx0 = static_cast<int>(std::lroundf(static_cast<float>(hlX) + static_cast<float>(blX + 3 - hlX) * t));
+    const int ly0 = static_cast<int>(std::lroundf(static_cast<float>(hlY - 1) + static_cast<float>(blY + 1 - (hlY - 1)) * t));
+    const int lx1 = static_cast<int>(std::lroundf(static_cast<float>(frX - 3) + static_cast<float>(brX + 1 - (frX - 3)) * t));
+    const int ly1 = static_cast<int>(std::lroundf(static_cast<float>(frY + 1) + static_cast<float>(brY + 3 - (frY + 1)) * t));
     r.drawLine(lx0, ly0, lx1, ly1, 1, pageLine);
   }
-  r.drawLine(blX, blY - 1, brX, brY, 2, p.ink);
+  r.drawLine(blX + 1, blY - 1, brX, brY, 2, p.ink);
   r.drawLine(brX, brY, frX, frY - 1, 2, p.ink);
+  r.fillRect(blX + 10, blY + 2, 10, 3, p.ink);
 
-  // 3. Curved ribbed left spine.
+  // 3. Curved rounded left spine with cylindrical halftone shading, raised cords, and diamonds.
   const QuadPt spinePts[4] = {{blX, blY}, {hlX, hlY}, spBotH, spBotL};
   fillHomeQuad(r, spinePts, coverFill);
-  for (int k = 0; k < 2; ++k) {
-    r.drawLine(blX + 4 + k, blY + 4, spBotL.x + 4 + k, spBotL.y - 4, 1, tooling);
+  for (int rowFrac = 6; rowFrac < 95; rowFrac += 3) {
+    const float t = static_cast<float>(rowFrac) / 100.0f;
+    const float syL = static_cast<float>(blY) + static_cast<float>(spBotL.y - blY) * t;
+    const float syR = static_cast<float>(hlY) + static_cast<float>(spBotH.y - hlY) * t;
+    for (int uI : {14, 24, 34}) {
+      if (uI == 14 || ((rowFrac / 3) & 1) == 0) {
+        const float u = static_cast<float>(uI) / 100.0f;
+        const int sx = static_cast<int>(std::lroundf(static_cast<float>(blX) + static_cast<float>(hlX - blX) * u));
+        const int sy = static_cast<int>(std::lroundf(syL + (syR - syL) * u));
+        r.drawPixel(sx, sy, tooling);
+      }
+    }
   }
   for (int k = 1; k < 5; ++k) {
     const float t = static_cast<float>(k) / 5.0f;
     const int cy0 = static_cast<int>(std::lroundf(static_cast<float>(blY) + static_cast<float>(spBotL.y - blY) * t));
     const int cy1 = static_cast<int>(std::lroundf(static_cast<float>(hlY) + static_cast<float>(spBotH.y - hlY) * t));
-    r.drawLine(blX + 2, cy0 - 2, hlX - 2, cy1 - 2, 2, tooling);
+    r.drawLine(blX + 2, cy0 - 2, hlX - 2, cy1 - 2, 1, tooling);
+    r.drawLine(blX + 2, cy0, hlX - 2, cy1, 1, coverFill);
     r.drawLine(blX + 2, cy0 + 2, hlX - 2, cy1 + 2, 1, tooling);
+    if (k < 4) {
+      const float dt = (static_cast<float>(k) + 0.5f) / 5.0f;
+      const int dx = (blX + hlX) / 2;
+      const float topMidY = static_cast<float>(blY + hlY) * 0.5f;
+      const float botMidY = static_cast<float>(spBotL.y + spBotH.y) * 0.5f;
+      const int dy = static_cast<int>(std::lroundf(topMidY + (botMidY - topMidY) * dt));
+      for (int d = -2; d <= 2; ++d) {
+        const int sp = 2 - std::abs(d);
+        r.drawPixel(dx - sp, dy + d, tooling);
+        r.drawPixel(dx + sp, dy + d, tooling);
+      }
+    }
   }
   r.drawLine(blX, blY, spBotL.x, spBotL.y, 2, p.ink);
   r.drawLine(blX, blY, hlX, hlY, 2, p.ink);
   r.drawLine(spBotL.x, spBotL.y, spBotH.x, spBotH.y, 2, p.ink);
 
-  // 4. Angled front board.
+  // 4. Angled front board + hinge groove + crisp outer rim.
   const QuadPt frontPts[4] = {{hlX, hlY}, {frX, frY}, frBotR, spBotH};
   fillHomeQuad(r, frontPts, coverFill);
-
-  auto fpt = [&](float u, float v) -> QuadPt {
-    const float tx = static_cast<float>(hlX) + static_cast<float>(frX - hlX) * u;
-    const float ty = static_cast<float>(hlY) + static_cast<float>(frY - hlY) * u;
-    const float bxf = static_cast<float>(spBotH.x) + static_cast<float>(frBotR.x - spBotH.x) * u;
-    const float byf = static_cast<float>(spBotH.y) + static_cast<float>(frBotR.y - spBotH.y) * u;
-    return QuadPt{static_cast<int>(std::lroundf(tx + (bxf - tx) * v)),
-                  static_cast<int>(std::lroundf(ty + (byf - ty) * v))};
-  };
-
-  // Double gilt border projected onto the 3D front face.
-  static constexpr float kInsets[2][2] = {{0.08f, 0.055f}, {0.13f, 0.09f}};
-  for (int i = 0; i < 2; ++i) {
-    const float iu = kInsets[i][0];
-    const float iv = kInsets[i][1];
-    const QuadPt c0 = fpt(iu, iv);
-    const QuadPt c1 = fpt(1.0f - iu, iv);
-    const QuadPt c2 = fpt(1.0f - iu, 1.0f - iv);
-    const QuadPt c3 = fpt(iu, 1.0f - iv);
-    r.drawLine(c0.x, c0.y, c1.x, c1.y, 1, tooling);
-    r.drawLine(c1.x, c1.y, c2.x, c2.y, 1, tooling);
-    r.drawLine(c2.x, c2.y, c3.x, c3.y, 1, tooling);
-    r.drawLine(c3.x, c3.y, c0.x, c0.y, 1, tooling);
-  }
-
-  // Sparse stippled cloth texture inside the inner gilt frame.
-  for (int iv = 12; iv <= 88; iv += 5) {
-    const float v = static_cast<float>(iv) / 100.0f;
-    const float uShift = (((iv / 5) & 1) != 0) ? 0.025f : 0.0f;
-    for (int iu = 17; iu <= 83; iu += 6) {
-      const float u = static_cast<float>(iu) / 100.0f + uShift;
-      const QuadPt pt = fpt(u, v);
-      r.drawPixel(pt.x, pt.y, tooling);
-    }
-  }
-
   r.drawLine(hlX + 2, hlY + 2, spBotH.x + 2, spBotH.y - 2, 1, tooling);
   r.drawLine(hlX, hlY, frX, frY, 2, p.ink);
   r.drawLine(frX, frY, frBotR.x, frBotR.y, 2, p.ink);
   r.drawLine(spBotH.x, spBotH.y, frBotR.x, frBotR.y, 2, p.ink);
   r.drawLine(hlX, hlY, spBotH.x, spBotH.y, 2, p.ink);
 
-  // 5. Crisp centered title medallion (wider 80% span, truncated cleanly per line).
-  const QuadPt mc = fpt(0.5f, 0.46f);
-  const int pw = std::max(28, static_cast<int>(static_cast<float>(frX - hlX) * 0.80f));
+  const Home3dBookGeo geo = {{hlX, hlY}, {frX, frY}, frBotR, spBotH, coverFill, tooling};
+
+  // 5. Hanging V-notched bookmark ribbon emerging from inside bottom board lip.
+  if (drawRibbon && h >= 120) {
+    const QuadPt rb = geo.frontPt(0.28f, 1.0f);
+    constexpr int kRibW = 10;
+    constexpr int kRibH = 16;
+    for (int ry = 0; ry < kRibH; ++ry) {
+      const int notch = (ry >= kRibH - 5) ? (ry - (kRibH - 5)) : 0;
+      if (notch == 0) {
+        r.fillRect(rb.x, rb.y + ry, kRibW, 1, p.ink);
+        if (!p.night) {
+          r.drawPixel(rb.x + 1, rb.y + ry, tooling);
+          r.drawPixel(rb.x + kRibW - 2, rb.y + ry, tooling);
+        }
+      } else {
+        const int sw = std::max(1, (kRibW / 2) - notch);
+        r.fillRect(rb.x, rb.y + ry, sw, 1, p.ink);
+        r.fillRect(rb.x + kRibW - sw, rb.y + ry, sw, 1, p.ink);
+      }
+    }
+  }
+  return geo;
+}
+
+// Projects a real EPUB cover Bitmap flush onto the angled 3D front board (single sequential pass via
+// Bitmap::readNextRow + RowWindow, exact half-open [ceil(y0), ceil(y1)) vertical partitioning for zero holes
+// at any scale, 2x2 Bayer ordered dither, physical positive polarity in both themes).
+bool projectRealCoverOnto3dBoard(const GfxRenderer& r, const Bitmap& bmp, const Home3dBookGeo& geo,
+                                 const x4c::Palette& p) {
+  const int bw = bmp.getWidth();
+  const int bh = bmp.getHeight();
+  const int rowBytes = bmp.getRowBytes();
+  if (bw <= 0 || bh <= 0 || rowBytes <= 0) return false;
+
+  const size_t dataBytes = static_cast<size_t>((bw + 3) / 4);
+  auto rowBuf = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(rowBytes));
+  auto rowData = makeUniqueNoThrow<uint8_t[]>(dataBytes);
+  if (!rowBuf || !rowData) return false;
+
+  const QuadPt q[4] = {geo.frontPt(0.065f, 0.032f), geo.frontPt(0.960f, 0.032f), geo.frontPt(0.960f, 0.968f),
+                       geo.frontPt(0.065f, 0.968f)};
+  const int xl = q[0].x;
+  const int xr = q[1].x;
+  const int spanX = std::max(1, xr - xl);
+  const float ytL = static_cast<float>(q[0].y);
+  const float ytR = static_cast<float>(q[1].y);
+  const float ybL = static_cast<float>(q[3].y);
+  const float ybR = static_cast<float>(q[2].y);
+
+  // Aspect-fill center crop matching the projected jacket face.
+  const float targetAspect = static_cast<float>(spanX) / std::max(1.0f, static_cast<float>(q[3].y - q[0].y));
+  const float srcAspect = static_cast<float>(bw) / static_cast<float>(bh);
+  float cropX0 = 0.0f;
+  float cropY0 = 0.0f;
+  float cropW = static_cast<float>(bw);
+  float cropH = static_cast<float>(bh);
+  if (!bmp.is1Bit()) {
+    if (srcAspect > targetAspect) {
+      cropW = static_cast<float>(bh) * targetAspect;
+      cropX0 = (static_cast<float>(bw) - cropW) * 0.5f;
+    } else if (srcAspect < targetAspect) {
+      cropH = static_cast<float>(bw) / targetAspect;
+      cropY0 = (static_cast<float>(bh) - cropH) * 0.5f;
+    }
+  }
+
+  // Clear jacket face to physical white paper (so covers stay natural positive artwork in Night Ink).
+  fillHomeQuad(r, q, false);
+
+  static constexpr uint8_t kBayer[2][2] = {{0u, 2u}, {3u, 1u}};
+  const bool topDown = bmp.isTopDown();
+  const int cropYMin = static_cast<int>(cropY0);
+  const int cropYMax = std::min(bh - 1, static_cast<int>(std::ceil(cropY0 + cropH)) - 1);
+
+  for (int bmpRow = 0; bmpRow < bh; ++bmpRow) {
+    std::memset(rowData.get(), 0, dataBytes);
+    if (bmp.readNextRow(rowData.get(), rowBuf.get()) != BmpReaderError::Ok) {
+      return false;
+    }
+    const int sy = topDown ? bmpRow : (bh - 1 - bmpRow);
+    if (sy < cropYMin || sy > cropYMax) continue;
+
+    const float v0 = std::max(0.0f, (static_cast<float>(sy) - cropY0) / cropH);
+    const float v1 = std::min(1.0f, (static_cast<float>(sy + 1) - cropY0) / cropH);
+    if (v1 <= v0) continue;
+
+    for (int dx = xl; dx <= xr; ++dx) {
+      const float u = static_cast<float>(dx - xl) / static_cast<float>(spanX);
+      const float yt = ytL + (ytR - ytL) * u;
+      const float yb = ybL + (ybR - ybL) * u;
+      const float spanY = std::max(1.0f, yb - yt);
+      const int dy0 = static_cast<int>(std::ceil(yt + spanY * v0));
+      const int dy1 = static_cast<int>(std::ceil(yt + spanY * v1));
+      if (dy1 <= dy0) continue;
+
+      int sx = static_cast<int>(cropX0 + u * cropW);
+      if (sx < 0) sx = 0;
+      if (sx >= bw) sx = bw - 1;
+      const uint8_t lvl = static_cast<uint8_t>((rowData[static_cast<size_t>(sx >> 2)] >> (6 - ((sx & 3) * 2))) & 3u);
+      for (int dy = dy0; dy < dy1; ++dy) {
+        bool isBlack = false;
+        if (lvl == 0u) {
+          isBlack = true;
+        } else if (lvl == 1u) {
+          isBlack = (kBayer[dy & 1][dx & 1] < 3u);
+        } else if (lvl == 2u) {
+          isBlack = (kBayer[dy & 1][dx & 1] == 0u);
+        }
+        r.drawPixel(dx, dy, isBlack);
+      }
+    }
+  }
+
+  // Crisp physical hinge crease shadow & jacket hairline frame inside the board lip.
+  r.drawLine(q[0].x, q[0].y, q[3].x, q[3].y, 1, true);
+  const bool frameInk = p.night ? p.ink : true;
+  for (int i = 0; i < 4; ++i) {
+    const QuadPt& a = q[i];
+    const QuadPt& b = q[(i + 1) & 3];
+    r.drawLine(a.x, a.y, b.x, b.y, 1, frameInk);
+  }
+  return true;
+}
+
+// Sculpted clothbound cover tooling + centered title medallion when no real cover BMP exists.
+void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int h, const char* title,
+                                  const x4c::Palette& p, bool drawRibbon) {
+  const Home3dBookGeo geo = drawHome3dBookChassis(r, x, y, w, h, p, drawRibbon);
+  const bool coverFill = geo.coverFill;
+  const bool tooling = geo.tooling;
+
+  static constexpr float kInsets[2][2] = {{0.08f, 0.05f}, {0.13f, 0.085f}};
+  for (int i = 0; i < 2; ++i) {
+    const float iu = kInsets[i][0];
+    const float iv = kInsets[i][1];
+    const QuadPt c0 = geo.frontPt(iu, iv);
+    const QuadPt c1 = geo.frontPt(1.0f - iu, iv);
+    const QuadPt c2 = geo.frontPt(1.0f - iu, 1.0f - iv);
+    const QuadPt c3 = geo.frontPt(iu, 1.0f - iv);
+    r.drawLine(c0.x, c0.y, c1.x, c1.y, 1, tooling);
+    r.drawLine(c1.x, c1.y, c2.x, c2.y, 1, tooling);
+    r.drawLine(c2.x, c2.y, c3.x, c3.y, 1, tooling);
+    r.drawLine(c3.x, c3.y, c0.x, c0.y, 1, tooling);
+  }
+
+  for (int iv = 12; iv <= 88; iv += 5) {
+    const float v = static_cast<float>(iv) / 100.0f;
+    const float uShift = (((iv / 5) & 1) != 0) ? 0.025f : 0.0f;
+    for (int iu = 17; iu <= 83; iu += 6) {
+      const float u = static_cast<float>(iu) / 100.0f + uShift;
+      const QuadPt pt = geo.frontPt(u, v);
+      r.drawPixel(pt.x, pt.y, tooling);
+    }
+  }
+
+  const QuadPt mc = geo.frontPt(0.5f, 0.46f);
+  const int pw = std::max(28, static_cast<int>(static_cast<float>(geo.fr.x - geo.hl.x) * 0.78f));
   const int textAvail = std::max(12, pw - 8);
   const int sLh = r.getLineHeight(SMALL_FONT_ID);
   const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
@@ -720,27 +809,34 @@ void drawHomeLeatherFallbackCover(const GfxRenderer& r, int x, int y, int w, int
     r.drawText(SMALL_FONT_ID, px0 + std::max(3, (pw - lw) / 2), ty, ln.c_str(), tooling, EpdFontFamily::BOLD);
     ty += sLh;
   }
+}
 
-  // 6. Hanging V-notched bookmark ribbon emerging from bottom hinge edge.
-  if (drawRibbon && h >= 120) {
-    const QuadPt rb = fpt(0.28f, 1.0f);
-    constexpr int kRibW = 10;
-    constexpr int kRibH = 15;
-    for (int ry = 0; ry < kRibH; ++ry) {
-      const int notch = (ry >= kRibH - 5) ? (ry - (kRibH - 5)) : 0;
-      if (notch == 0) {
-        r.fillRect(rb.x, rb.y + ry, kRibW, 1, p.ink);
-        if (!p.night) {
-          r.drawPixel(rb.x + 1, rb.y + ry, tooling);
-          r.drawPixel(rb.x + kRibW - 2, rb.y + ry, tooling);
-        }
-      } else {
-        const int sw = std::max(1, (kRibW / 2) - notch);
-        r.fillRect(rb.x, rb.y + ry, sw, 1, p.ink);
-        r.fillRect(rb.x + kRibW - sw, rb.y + ry, sw, 1, p.ink);
-      }
+// Draws the real EPUB cover bitmap projected directly onto the unified 3D hardcover book chassis.
+bool drawRealCoverOn3dBook(const GfxRenderer& r, const RecentBook& bk, int x, int y, int maxW, int maxH,
+                           bool drawRibbon, const x4c::Palette& pal, uint8_t activeOmniPart = 0u) {
+  std::string path;
+  if (activeOmniPart > 0u) {
+    char omniBuf[64] = {};
+    if (x4c::resolveOmnibusCoverPath(bk.path.c_str(), activeOmniPart, omniBuf, sizeof(omniBuf))) {
+      path = omniBuf;
     }
   }
+  if (path.empty()) {
+    path = findExistingCoverPath(bk, maxH);
+  }
+  if (path.empty()) return false;
+
+  HalFile cf;
+  bool drawn = false;
+  if (Storage.openFileForRead("HOME", path, cf) && cf) {
+    Bitmap bmp(cf);
+    if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
+      const Home3dBookGeo geo = drawHome3dBookChassis(r, x, y, maxW, maxH, pal, drawRibbon);
+      drawn = projectRealCoverOnto3dBoard(r, bmp, geo, pal);
+    }
+  }
+  x4c::safeClose(cf);
+  return drawn;
 }
 
 }  // namespace
@@ -1433,7 +1529,7 @@ void HomeActivity::render(RenderLock&&) {
     firstRenderDone = true;
     return;
   }
-  // BOOKWORM v14.3 HomeActivity — Grid-locked 480x800 Swiss monograph × woodcut zine front page
+  // BOOKWORM v14.4 HomeActivity — Unified 3D hardcover book, single-line index, woodcut leaf spread
   const auto p = x4c::makePalette(homeThemeId);
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
@@ -1485,9 +1581,10 @@ void HomeActivity::render(RenderLock&&) {
       homeLastBookOmniTotal >= 2u
           ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
           : 0u;
-  const bool coverDrawn = !recentBooks.empty() &&
-                          drawRealCoverInSlot(renderer, recentBooks.front(), coverX, coverY, maxCoverW, maxCoverH,
-                                              (heroProg > 0 && heroProg < 100), p, coverW, coverH, heroOmniPart);
+  const bool coverDrawn =
+      !recentBooks.empty() &&
+      drawRealCoverOn3dBook(renderer, recentBooks.front(), coverX, coverY, coverW, coverH,
+                            (heroProg > 0 && heroProg < 100), p, heroOmniPart);
   if (!coverDrawn) {
     const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
     drawHomeLeatherFallbackCover(renderer, coverX, coverY, coverW, coverH, fTitle, p,
