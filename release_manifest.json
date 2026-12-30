@@ -1,7 +1,7 @@
 {
-  "version": "v14.4",
-  "generatedAt": "2026-12-30T18:04:02.941493+00:00",
-  "baseCommit": "e4dcefb",
+  "version": "v14.5",
+  "generatedAt": "2026-12-30T18:11:26.543995+00:00",
+  "baseCommit": "bf41970",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -13,11 +13,11 @@
   },
   "sourceAudit": {
     "filesScanned": 44,
-    "safeCloseCalls": 118,
+    "safeCloseCalls": 123,
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "8c44539c5f59e3a182d0d325a98acb48ba08bd46e1853e9e5fd1bf0ed24250e5"
+    "treeSha256": "cbc93c42a9ce90936fa003ac32ef6fc9308ae0ef7127baa2fd557f0b2c313c3d"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -68,9 +68,21 @@
       "bytes": 48000,
       "sha256": "915effcbd17f8899435a45e8d681bc63e6c6dd3f342fbad8154bf8b51fea7208"
     },
+    "home_book.bin": {
+      "bytes": 4256,
+      "sha256": "af65d741bb2adcec63499737b5eafce911c272dd663f60496dc8d0cf6a849cae"
+    },
     "home_leaf.bin": {
       "bytes": 7952,
       "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
+    },
+    "shelf_book.bin": {
+      "bytes": 7904,
+      "sha256": "438805a2078195000de4e3bf942d5d522017691e30727aad8984c89cbc3cc629"
+    },
+    "shelf_wood.bin": {
+      "bytes": 4800,
+      "sha256": "42a6c65528cbc26ec31a03b78be09e087c1c5012be6492a1e2be924efb9c7e4d"
     }
   },
   "sdHomeLeaf": {
