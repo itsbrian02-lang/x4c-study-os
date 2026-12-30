@@ -1141,28 +1141,33 @@ void GamesActivity::render(RenderLock&&) {
         break;
       }
 
-      // BOOKWORM v1.0: varied antique engraved 3D books (shelf_book[_1.._3].bin), real matching side previews
-      // (home_book[_1.._3].bin), carved oak shelf (shelf_wood.bin), and engraved woodcut spines (spine_0..3.bin).
+      // 6 distinct antique engraved 3D books (shelf_book[_1.._5].bin), real matching side previews
+      // (home_book[_1.._5].bin), carved oak shelf (shelf_wood.bin), and matching woodcut spines (spine_0..5.bin).
       const int totalBooks = static_cast<int>(shelfVisible.size());
       const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
       const bool curDone = cur.progress >= 99;
       const char* woodPlatePath =
           p.night ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
 
-      auto drawEngravedBook = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
-        const int plateW = isHero ? 208 : 152;
-        const int plateH = isHero ? 304 : 224;
-        const int px = bx + (bw - plateW) / 2;
-        const int py = by + std::max(0, (bh - plateH) / 2);
+      auto editionHashFor = [](const ShelfItem& bkItem, uint8_t* outActPart = nullptr) -> uint32_t {
         const uint8_t actPart =
             bkItem.omniTotal >= 2u
                 ? x4c::computeActiveOmnibusPart(bkItem.omniDone, bkItem.omniTotal,
                                                 static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress))))
                 : 0u;
-        const uint32_t coverHash =
-            (bkItem.omniTotal >= 2u && actPart > 0u)
-                ? (bkItem.bookHash + static_cast<uint32_t>(actPart - 1u))
-                : bkItem.bookHash;
+        if (outActPart != nullptr) *outActPart = actPart;
+        return (bkItem.omniTotal >= 2u && actPart > 0u)
+                   ? (bkItem.bookHash + static_cast<uint32_t>(actPart - 1u))
+                   : bkItem.bookHash;
+      };
+
+      auto drawEngravedBook = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
+        const int plateW = isHero ? 208 : 152;
+        const int plateH = isHero ? 304 : 224;
+        const int px = bx + (bw - plateW) / 2;
+        const int py = by + std::max(0, (bh - plateH) / 2);
+        uint8_t actPart = 0u;
+        const uint32_t coverHash = editionHashFor(bkItem, &actPart);
         const char* varPath = x4c::bookPlatePath(p.night, isHero, coverHash);
         const char* basePath = isHero
                                    ? (p.night ? "/screensavers/shelf_book.bin" : "/screensavers/light/shelf_book.bin")
@@ -1181,7 +1186,7 @@ void GamesActivity::render(RenderLock&&) {
           }
           return;
         }
-        if ((coverHash % 4u) != 0u &&
+        if ((coverHash % x4c::kBookEditionCount) != 0u &&
             x4c::streamPlateBin(renderer, basePath, px, py, plateW, plateH, p.ink, p.night)) {
           x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), tCx, tCy, tW, tH, -0.195f, true, false);
           if (bkItem.omniTotal >= 2u && actPart > 0u) {
@@ -1328,7 +1333,8 @@ void GamesActivity::render(RenderLock&&) {
         const int bkIdx = winStart + sIdx;
         const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
         const bool isActive = (bkIdx == shelfSel);
-        const int spH = 122 + static_cast<int>((sp.bookHash >> 4) % 31u);
+        const uint32_t edHash = editionHashFor(sp);
+        const int spH = 124 + static_cast<int>((edHash >> 4) % 29u);
         const int bottomY = isActive ? (kPlankSeatY - kActiveLift) : kPlankSeatY;
         layouts[sIdx] = SpineLayout{bkIdx, curSpX, kSpineW, spH, bottomY, bottomY - spH, isActive};
         curSpX += kSpineW + kSpineGap;
@@ -1356,7 +1362,8 @@ void GamesActivity::render(RenderLock&&) {
           }
         }
 
-        const char* spPath = x4c::spinePlatePath(p.night, sp.bookHash);
+        const uint32_t edHash = editionHashFor(sp);
+        const char* spPath = x4c::spinePlatePath(p.night, edHash);
         const bool drewPlate = x4c::streamSpinePlateBin(renderer, spPath, spX, spY, spH, p.ink, p.night);
         if (!drewPlate) {
           // Minimal fallback spine if SD plate files are missing.
@@ -1366,11 +1373,11 @@ void GamesActivity::render(RenderLock&&) {
         }
 
         // Physical text polarity inside the spotless middle cartouche of each engraved spine edition:
-        // Ivory vellum (variant 1) uses black ink; dark editions (0/2/3) use white ink.
-        const bool textInk = drewPlate ? x4c::bookPlateUsesBlackTitle(sp.bookHash) : (isActive ? p.bg : p.ink);
+        // Ivory vellum (1) and botanical parchment (5) use black ink; dark editions (0/2/3/4) use white ink.
+        const bool textInk = drewPlate ? x4c::bookPlateUsesBlackTitle(edHash) : (isActive ? p.bg : p.ink);
 
-        const int titleTopY = spY + 30;
-        const int titleBottomY = spBot - 52;
+        const int titleTopY = spY + 48;
+        const int titleBottomY = spBot - 48;
         if (titleBottomY - titleTopY >= 14) {
           const std::string spTitle = formatSpineTitle(sp.title);
           x4c::drawVerticalTitleOnSpine(renderer, spTitle.c_str(), spX + (spW / 2), titleTopY, titleBottomY,

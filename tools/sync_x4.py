@@ -1339,6 +1339,29 @@ def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) 
             print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
             errors += 1
 
+    # Verify UI book/spine/wood plates in screensavers/ and screensavers/light/ (never slot*.bin in light/)
+    ui_plate_ok = 0
+    ui_plate_total = 0
+    for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
+        lp_dir = assets_root / sub
+        sp_dir = sd_root / sub
+        if not lp_dir.is_dir():
+            continue
+        plates = sorted(
+            p for p in lp_dir.glob("*.bin")
+            if p.name != "home_leaf.bin" and not re.match(r"^slot\d+\.bin$", p.name)
+        )
+        for lp in plates:
+            ui_plate_total += 1
+            sp = sp_dir / lp.name
+            if sp.is_file() and sp.stat().st_size == lp.stat().st_size and \
+                    hashlib.sha256(sp.read_bytes()).hexdigest() == hashlib.sha256(lp.read_bytes()).hexdigest():
+                ui_plate_ok += 1
+            else:
+                print(f"  MISMATCH UI PLATE {label}/{lp.name}")
+                errors += 1
+    print(f"SD UI PLATES: {ui_plate_ok}/{ui_plate_total} verified")
+
     ref_local = assets_root / "refsheets"
     if ref_local.is_dir():
         ref_ok = 0
@@ -1688,6 +1711,19 @@ def main() -> int:
             dst_doc.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_doc, dst_doc)
             print(f"Synced {src_doc} -> {dst_doc} ({dst_doc.stat().st_size} B)")
+        synced_plates = 0
+        for sub in ("screensavers", "screensavers/light"):
+            src_dir = Path("dist/sd_assets") / sub
+            if not src_dir.is_dir():
+                continue
+            dst_dir = sd_root / sub
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for lp in sorted(src_dir.glob("*.bin")):
+                if re.match(r"^slot\d+\.bin$", lp.name):
+                    continue
+                shutil.copy2(lp, dst_dir / lp.name)
+                synced_plates += 1
+        print(f"Synced {synced_plates} UI plate(s) -> {sd_root / 'screensavers'}")
         if not (args.verify or args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return 0
 

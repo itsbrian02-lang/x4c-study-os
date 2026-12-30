@@ -102,7 +102,10 @@ void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const Plat
 // titleInk=false is physical white ink (dark editions 0/2/3); titleInk=true is physical black ink (ivory edition 1).
 void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, int centerY, int bedW, int bedH,
                           float slope = -0.195f, bool allowScale2 = true, bool titleInk = false);
-// Deterministic antique book edition helpers (0=baroque dark, 1=ivory vellum, 2=quarter-bound cloth, 3=obsidian).
+// Deterministic antique book edition helpers (6 distinct woodcut bindings 0..5):
+//   0=Victorian Baroque dark, 1=Ivory Vellum (black ink), 2=Half-Leather & Linen,
+//   3=Art Deco cloth, 4=Medieval Gothic Clasp Folio, 5=Botanical Field Press (black ink).
+constexpr uint32_t kBookEditionCount = 6u;
 const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash);
 const char* spinePlatePath(bool isNight, uint32_t bookHash);
 bool bookPlateUsesBlackTitle(uint32_t bookHash);

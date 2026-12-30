@@ -425,8 +425,8 @@ void drawHomeIconV2(const GfxRenderer& r, int iconKind, int x, int y, bool fg, b
   }
 }
 
-// Streams SD-authored antique engraved 3D book plate (home_book[_1.._3].bin, 152x224 = 4,256 B)
-// chosen deterministically by (bookHash + activeOmniPart - 1) % 4 so each omnibus partition gets its own
+// Streams SD-authored antique engraved 3D book plate (home_book[_1.._5].bin, 152x224 = 4,256 B)
+// chosen deterministically by (bookHash + activeOmniPart - 1) % 6 so each omnibus partition gets its own
 // engraved edition and Home matches the Bookshelf volume identically.
 void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNull, int x, int y, int maxW, int maxH,
                                  const char* fallbackTitle, int heroProg, const x4c::Palette& p,
@@ -451,7 +451,7 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
       }
       return;
     }
-    if ((coverHash % 4u) != 0u && x4c::streamPlateBin(r, basePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
+    if ((coverHash % x4c::kBookEditionCount) != 0u && x4c::streamPlateBin(r, basePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
       x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, false);
       if (omniTotal >= 2u && activeOmniPart > 0u) {
         x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, false);

@@ -1345,7 +1345,7 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
 }
 
 const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
-  const uint32_t v = bookHash % 4u;
+  const uint32_t v = bookHash % kBookEditionCount;
   if (isShelf) {
     if (isNight) {
       switch (v) {
@@ -1355,6 +1355,10 @@ const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
           return "/screensavers/shelf_book_2.bin";
         case 3u:
           return "/screensavers/shelf_book_3.bin";
+        case 4u:
+          return "/screensavers/shelf_book_4.bin";
+        case 5u:
+          return "/screensavers/shelf_book_5.bin";
         default:
           return "/screensavers/shelf_book.bin";
       }
@@ -1366,6 +1370,10 @@ const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
         return "/screensavers/light/shelf_book_2.bin";
       case 3u:
         return "/screensavers/light/shelf_book_3.bin";
+      case 4u:
+        return "/screensavers/light/shelf_book_4.bin";
+      case 5u:
+        return "/screensavers/light/shelf_book_5.bin";
       default:
         return "/screensavers/light/shelf_book.bin";
     }
@@ -1378,6 +1386,10 @@ const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
         return "/screensavers/home_book_2.bin";
       case 3u:
         return "/screensavers/home_book_3.bin";
+      case 4u:
+        return "/screensavers/home_book_4.bin";
+      case 5u:
+        return "/screensavers/home_book_5.bin";
       default:
         return "/screensavers/home_book.bin";
     }
@@ -1389,13 +1401,17 @@ const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash) {
       return "/screensavers/light/home_book_2.bin";
     case 3u:
       return "/screensavers/light/home_book_3.bin";
+    case 4u:
+      return "/screensavers/light/home_book_4.bin";
+    case 5u:
+      return "/screensavers/light/home_book_5.bin";
     default:
       return "/screensavers/light/home_book.bin";
   }
 }
 
 const char* spinePlatePath(bool isNight, uint32_t bookHash) {
-  const uint32_t v = bookHash % 4u;
+  const uint32_t v = bookHash % kBookEditionCount;
   if (isNight) {
     switch (v) {
       case 1u:
@@ -1404,6 +1420,10 @@ const char* spinePlatePath(bool isNight, uint32_t bookHash) {
         return "/screensavers/spine_2.bin";
       case 3u:
         return "/screensavers/spine_3.bin";
+      case 4u:
+        return "/screensavers/spine_4.bin";
+      case 5u:
+        return "/screensavers/spine_5.bin";
       default:
         return "/screensavers/spine_0.bin";
     }
@@ -1415,12 +1435,19 @@ const char* spinePlatePath(bool isNight, uint32_t bookHash) {
       return "/screensavers/light/spine_2.bin";
     case 3u:
       return "/screensavers/light/spine_3.bin";
+    case 4u:
+      return "/screensavers/light/spine_4.bin";
+    case 5u:
+      return "/screensavers/light/spine_5.bin";
     default:
       return "/screensavers/light/spine_0.bin";
   }
 }
 
-bool bookPlateUsesBlackTitle(uint32_t bookHash) { return (bookHash % 4u) == 1u; }
+bool bookPlateUsesBlackTitle(uint32_t bookHash) {
+  const uint32_t v = bookHash % kBookEditionCount;
+  return v == 1u || v == 5u;
+}
 
 bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int targetH, bool ink,
                          bool drawBit) {
@@ -1428,7 +1455,7 @@ bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int 
   constexpr int kSrcH = 152;
   constexpr uint32_t kRowBytes = 6u;  // 48 / 8
   constexpr uint32_t kExpectedBytes = kRowBytes * static_cast<uint32_t>(kSrcH);
-  if (!path || targetH < 88) return false;
+  if (!path || targetH < 104) return false;
   if (targetH > kSrcH) targetH = kSrcH;
 
   HalFile f;
@@ -1441,10 +1468,10 @@ bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int 
     return false;
   }
 
-  // Keep rounded arch cap (rows 0..28) and bottom cords/rosette (rows 100..151) intact;
-  // trim only from the uniform middle title panel (rows 29..99) for crisp varied heights.
-  constexpr int kTopKeep = 29;
-  constexpr int kBotStart = 100;
+  // Keep ornate woodcut crown (rows 0..47) and foot/medallion/laurels (rows 104..151) intact;
+  // trim only from the uniform middle title panel (rows 48..103) for crisp varied heights.
+  constexpr int kTopKeep = 48;
+  constexpr int kBotStart = 104;
   constexpr int kBotKeep = kSrcH - kBotStart;  // 52
   const int midKeep = targetH - kTopKeep - kBotKeep;
   const int midSkip = (kBotStart - kTopKeep) - midKeep;
