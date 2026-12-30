@@ -56,7 +56,7 @@ jobs:
           python3 tools/csv2deck.py --verify /tmp/torture.deck
       - name: Run cppcheck, strict sanitizer host tests, fault injection, and BMP gate
         run: |
-          cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
+          cppcheck --language=c++ --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
             --suppress=missingIncludeSystem --suppress=missingInclude --suppress=unknownMacro \
             -Ilib/inkcards_core -Isrc/activities/games -Itools/sim \
             lib/inkcards_core tools/sim src/activities/games/MorningEditionUtil.h \
