@@ -3928,10 +3928,10 @@ index 09dcd9d..a7ff318 100644
  };
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
-index 0000000..715ccdc
+index 0000000..a6d81bd
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,1270 @@
+@@ -0,0 +1,1318 @@
 +#pragma once
 +
 +#include <GfxRenderer.h>
@@ -5133,6 +5133,54 @@ index 0000000..715ccdc
 +  }
 +}
 +
++// Shared 3D hardcover chrome (drop shadow, banded left spine, groove/crease, right page-edge stack,
++// outer 2px border, and optional V-notched hanging bookmark ribbon) wrapped tightly around a cover rect.
++inline void drawHardcoverChrome(const GfxRenderer& r, int fx, int fy, int fw, int fh, int spineW, int edgeW,
++                                int shOff, bool drawRibbon, const Palette& p) {
++  // 1. Offset bottom-right stippled drop shadow
++  for (int sy = fy + shOff; sy < fy + fh + shOff; sy += 2) {
++    for (int sx = fx + fw; sx < fx + fw + shOff; sx += 2) r.drawPixel(sx, sy, p.ink);
++  }
++  for (int sy = fy + fh; sy < fy + fh + shOff; ++sy) {
++    for (int sx = fx + shOff; sx < fx + fw + shOff; sx += 2) r.drawPixel(sx + (sy & 1), sy, p.ink);
++  }
++  // 2. Dark banded left spine + highlight groove + crease
++  r.fillRect(fx + 2, fy + 2, std::max(2, spineW - 2), fh - 4, p.ink);
++  const int topBandY = fy + std::max(8, fh / 14);
++  const int botBandY = fy + fh - std::max(10, fh / 13);
++  r.fillRect(fx + 3, topBandY, std::max(2, spineW - 4), 2, p.bg);
++  r.fillRect(fx + 3, botBandY, std::max(2, spineW - 4), 2, p.bg);
++  r.fillRect(fx + spineW, fy + 2, 1, fh - 4, p.bg);
++  r.fillRect(fx + spineW + 1, fy + 2, 1, fh - 4, p.ink);
++  // 3. Right page-edge stack with vertical paper hairlines
++  const int edgeX = fx + fw - edgeW;
++  r.fillRect(edgeX, fy + 2, edgeW, fh - 4, p.bg);
++  r.fillRect(edgeX, fy + 2, 1, fh - 4, p.ink);
++  if (edgeW >= 4) r.fillRect(edgeX + 2, fy + 3, 1, fh - 6, p.ink);
++  if (edgeW >= 6) r.fillRect(edgeX + 4, fy + 4, 1, fh - 8, p.ink);
++  // 4. Crisp 2px outer border
++  r.drawRect(fx, fy, fw, fh, 2, p.ink);
++  // 5. Optional hanging V-notched bookmark ribbon (when 0 < progress < 100)
++  if (drawRibbon && fw >= 90 && fh >= 120) {
++    const int ribW = (fw >= 180) ? 18 : 14;
++    const int ribH = (fh >= 250) ? 38 : 28;
++    const int notchH = (fh >= 250) ? 9 : 7;
++    const int ribX = edgeX - ribW - 6;
++    const int ribY = fy - 1;
++    for (int ry = 0; ry < ribH; ++ry) {
++      const int notch = (ry >= ribH - notchH) ? (ry - (ribH - notchH)) : 0;
++      if (notch == 0) {
++        r.fillRect(ribX, ribY + ry, ribW, 1, p.ink);
++      } else {
++        const int sideW = std::max(1, (ribW / 2) - notch);
++        r.fillRect(ribX, ribY + ry, sideW, 1, p.ink);
++        r.fillRect(ribX + ribW - sideW, ribY + ry, sideW, 1, p.ink);
++      }
++    }
++    r.drawRect(ribX + 1, ribY + 1, ribW - 2, ribH - notchH - 1, 1, p.bg);
++  }
++}
++
 +// Unified X4C Chrome design system shared across all menus & stock screens.
 +namespace chrome {
 +
@@ -5203,7 +5251,7 @@ index 0000000..715ccdc
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..647de17 100644
+index 9e59ed5..0a13ebf 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5331,7 +5379,7 @@ index 9e59ed5..647de17 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.11 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.12 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5611,10 +5659,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..55315f7
+index 0000000..5b85d22
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2326 @@
+@@ -0,0 +1,2319 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -7280,7 +7328,7 @@ index 0000000..55315f7
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.11",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.12",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
@@ -7389,6 +7437,7 @@ index 0000000..55315f7
 +
 +      auto findShelfCover = [](const std::string& basePath, int targetH) -> std::string {
 +        if (basePath.empty()) return "";
++        if (Storage.exists(basePath.c_str())) return basePath;
 +        const std::string pHi =
 +            UITheme::getCoverThumbPath(basePath, UITheme::getInstance().getMetrics().homeCoverHeight);
 +        if (!pHi.empty() && Storage.exists(pHi.c_str())) return pHi;
@@ -7412,76 +7461,68 @@ index 0000000..55315f7
 +                                 bkItem.progress);
 +          return;
 +        }
-+        // Real EPUB cover BMP framed inside 3D hardcover (left spine + right page stack + shadow + ribbon)
-+        const int shOff = isHero ? 6 : 4;
-+        for (int sy = by + shOff; sy < by + bh + shOff; sy += 2) {
-+          for (int sx = bx + bw; sx < bx + bw + shOff; sx += 2) renderer.drawPixel(sx, sy, p.ink);
-+        }
-+        for (int sy = by + bh; sy < by + bh + shOff; ++sy) {
-+          for (int sx = bx + shOff; sx < bx + bw + shOff; sx += 2) renderer.drawPixel(sx + (sy & 1), sy, p.ink);
-+        }
++        // Aspect-fill crop + tightly hugged 3D hardcover frame (ZERO white letterbox gaps inside template!).
 +        const int spineW = isHero ? 14 : 10;
 +        const int edgeW = isHero ? 6 : 4;
-+        renderer.fillRect(bx, by, bw, bh, p.bg);
-+        // Dark banded left spine + highlight groove + crease
-+        renderer.fillRect(bx + 2, by + 2, spineW - 2, bh - 4, p.ink);
-+        renderer.fillRect(bx + 3, by + 22, std::max(2, spineW - 4), 2, p.bg);
-+        renderer.fillRect(bx + 3, by + bh - 24, std::max(2, spineW - 4), 2, p.bg);
-+        renderer.fillRect(bx + spineW, by + 2, 1, bh - 4, p.bg);
-+        renderer.fillRect(bx + spineW + 1, by + 2, 1, bh - 4, p.ink);
-+        // Right page-edge stack with vertical paper hairlines
-+        const int edgeX = bx + bw - edgeW;
-+        renderer.fillRect(edgeX, by + 2, edgeW, bh - 4, p.bg);
-+        renderer.fillRect(edgeX, by + 2, 1, bh - 4, p.ink);
-+        if (edgeW >= 4) renderer.fillRect(edgeX + 2, by + 3, 1, bh - 6, p.ink);
-+        if (edgeW >= 6) renderer.fillRect(edgeX + 4, by + 4, 1, bh - 8, p.ink);
-+        // Clipped cover bitmap interior
-+        const int covX = bx + spineW + 2;
-+        const int covY = by + 2;
-+        const int covW = std::max(12, edgeX - covX);
-+        const int covH = std::max(16, bh - 4);
++        const int shOff = isHero ? 6 : 4;
++        const int maxCovW = std::max(16, bw - spineW - edgeW - 2);
++        const int maxCovH = std::max(24, bh - 4);
++        bool drewBmp = false;
 +        HalFile cf;
 +        if (Storage.openFileForRead("GAM", bmpPath, cf) && cf) {
 +          Bitmap bmp(cf);
 +          if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
 +            const float fbw = static_cast<float>(bmp.getWidth());
 +            const float fbh = static_cast<float>(bmp.getHeight());
-+            float fit = std::min(static_cast<float>(covW) / fbw, static_cast<float>(covH) / fbh);
-+            if (fit > 1.0f) fit = 1.0f;
-+            const int dW = std::max(1, static_cast<int>(fbw * fit));
-+            const int dH = std::max(1, static_cast<int>(fbh * fit));
-+            const int dX = covX + (covW - dW) / 2;
-+            const int dY = covY + (covH - dH) / 2;
++            const float targetAspect = static_cast<float>(maxCovW) / static_cast<float>(maxCovH);
++            const float bmpAspect = fbw / fbh;
++            float cropX = 0.0f;
++            float cropY = 0.0f;
++            if (!bmp.is1Bit()) {
++              if (bmpAspect > targetAspect) {
++                cropX = std::max(0.0f, std::min(0.45f, 1.0f - (targetAspect / bmpAspect)));
++              } else if (bmpAspect < targetAspect) {
++                cropY = std::max(0.0f, std::min(0.45f, 1.0f - (bmpAspect / targetAspect)));
++              }
++            }
++            const float effW = fbw * (1.0f - cropX);
++            const float effH = fbh * (1.0f - cropY);
++            float fit = std::min(static_cast<float>(maxCovW) / effW, static_cast<float>(maxCovH) / effH);
++            if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap never upscales
++            const int dW = std::max(1, static_cast<int>(std::floor(effW * fit)));
++            const int dH = std::max(1, static_cast<int>(std::floor(effH * fit)));
++            const int frameW = dW + spineW + edgeW + 2;
++            const int frameH = dH + 4;
++            const int fx = bx + (bw - frameW) / 2;
++            const int fy = by + (bh - frameH) / 2;
++            const int covX = fx + spineW + 2;
++            const int covY = fy + 2;
++            renderer.fillRect(fx, fy, frameW, frameH, p.bg);
 +            const auto prevClip = renderer.getClipRect();
-+            const int cL = std::max(dX, prevClip[0]);
-+            const int cT = std::max(dY, prevClip[1]);
-+            const int cW = std::max(0, std::min(dX + dW, prevClip[0] + prevClip[2]) - cL);
-+            const int cH = std::max(0, std::min(dY + dH, prevClip[1] + prevClip[3]) - cT);
++            const int cL = std::max(covX, prevClip[0]);
++            const int cT = std::max(covY, prevClip[1]);
++            const int cW = std::max(0, std::min(covX + dW, prevClip[0] + prevClip[2]) - cL);
++            const int cH = std::max(0, std::min(covY + dH, prevClip[1] + prevClip[3]) - cT);
 +            renderer.setClipRect(cL, cT, cW, cH);
-+            renderer.fillRect(dX, dY, dW, dH, false);
-+            (void)renderer.drawBitmap(bmp, dX, dY, dW, dH);
++            renderer.fillRect(covX, covY, dW, dH, false);
++            drewBmp = renderer.drawBitmap(bmp, covX, covY, dW, dH, cropX, cropY);
 +            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
++            if (drewBmp) {
++              x4c::drawHardcoverChrome(renderer, fx, fy, frameW, frameH, spineW, edgeW, shOff,
++                                       (isHero && bkItem.progress > 0 && bkItem.progress < 100), p);
++            }
 +          }
 +        }
 +        safeClose(cf);
-+        renderer.drawRect(bx, by, bw, bh, 2, p.ink);
-+        // Hanging V-notched bookmark ribbon on hero when 0 < progress < 100
-+        if (isHero && bkItem.progress > 0 && bkItem.progress < 100) {
-+          const int ribX = edgeX - 24;
-+          const int ribY = by - 1;
-+          const int ribW = 18;
-+          const int ribH = 38;
-+          for (int ry = 0; ry < ribH; ++ry) {
-+            const int notch = (ry >= ribH - 9) ? (ry - (ribH - 9)) : 0;
-+            if (notch == 0) {
-+              renderer.fillRect(ribX, ribY + ry, ribW, 1, p.ink);
-+            } else {
-+              const int sw = std::max(1, (ribW / 2) - notch);
-+              renderer.fillRect(ribX, ribY + ry, sw, 1, p.ink);
-+              renderer.fillRect(ribX + ribW - sw, ribY + ry, sw, 1, p.ink);
-+            }
-+          }
-+          renderer.drawRect(ribX + 1, ribY + 1, ribW - 2, ribH - 10, 1, p.bg);
++        if (!drewBmp) {
++          const std::string bdg = bkItem.progress >= 99
++                                      ? std::string("DONE")
++                                      : (bkItem.progress == 0 ? std::string("NEW")
++                                                              : (std::to_string(bkItem.progress) + "%"));
++          x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
++                                 bkItem.author.empty() ? nullptr : bkItem.author.c_str(),
++                                 bdg.c_str(), bkItem.bookHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero,
++                                 bkItem.progress);
 +        }
 +      };
 +
@@ -8246,7 +8287,7 @@ index 4b691b6..f8fb4bc 100644
  
  void FileBrowserActivity::drawFooter() {
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..9421046 100644
+index 2d8d7d5..25369eb 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,15 @@
@@ -8273,7 +8314,7 @@ index 2d8d7d5..9421046 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +33,294 @@
+@@ -25,18 +33,320 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8405,9 +8446,10 @@ index 2d8d7d5..9421046 100644
 +  }
 +};
 +
-+// Resolve highest-resolution existing cover BMP path for the current book (prefers homeCoverHeight=400).
++// Resolve highest-resolution existing cover BMP path (prefers full-res cover.bmp, then homeCoverHeight=400, then 226).
 +std::string findExistingCoverPath(const RecentBook& bk, int targetHeight) {
 +  if (bk.coverBmpPath.empty()) return "";
++  if (Storage.exists(bk.coverBmpPath.c_str())) return bk.coverBmpPath;
 +  const std::string pHi = UITheme::getCoverThumbPath(bk.coverBmpPath, UITheme::getInstance().getMetrics().homeCoverHeight);
 +  if (!pHi.empty() && Storage.exists(pHi.c_str())) return pHi;
 +  const std::string p1 = UITheme::getCoverThumbPath(bk.coverBmpPath, targetHeight);
@@ -8417,14 +8459,19 @@ index 2d8d7d5..9421046 100644
 +  return "";
 +}
 +
-+// Draws the real EPUB cover bitmap matching GfxRenderer's exact non-upscaling fit scale and outputs
-+// the tightly hugged (outW, outH) dimensions so zero white margin/void surrounds the cover on any theme.
++// Draws the real EPUB cover bitmap with aspect-fill center crop inside a tightly hugged 3D hardcover frame
++// matching SHELF (zero white letterbox voids, dark banded spine, page-edge stack, shadow & ribbon).
 +bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int y, int maxW, int maxH,
-+                         int& outW, int& outH) {
++                         bool drawRibbon, const x4c::Palette& pal, int& outW, int& outH) {
 +  outW = maxW;
 +  outH = maxH;
 +  const std::string path = findExistingCoverPath(bk, maxH);
 +  if (path.empty()) return false;
++  constexpr int kSpineW = 10;
++  constexpr int kEdgeW = 5;
++  constexpr int kShOff = 5;
++  const int maxCovW = std::max(16, maxW - kSpineW - kEdgeW - 2);
++  const int maxCovH = std::max(24, maxH - 4);
 +  HalFile cf;
 +  bool drawn = false;
 +  if (Storage.openFileForRead("HOME", path, cf) && cf) {
@@ -8432,22 +8479,42 @@ index 2d8d7d5..9421046 100644
 +    if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
 +      const float bw = static_cast<float>(bmp.getWidth());
 +      const float bh = static_cast<float>(bmp.getHeight());
-+      float fit = std::min(static_cast<float>(maxW) / bw, static_cast<float>(maxH) / bh);
-+      if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap/drawBitmap1Bit never upscale
-+      const int drawW = std::max(1, static_cast<int>(std::floor(bw * fit)));
-+      const int drawH = std::max(1, static_cast<int>(std::floor(bh * fit)));
++      const float targetAspect = static_cast<float>(maxCovW) / static_cast<float>(maxCovH);
++      const float bmpAspect = bw / bh;
++      float cropX = 0.0f;
++      float cropY = 0.0f;
++      if (!bmp.is1Bit()) {
++        if (bmpAspect > targetAspect) {
++          cropX = std::max(0.0f, std::min(0.45f, 1.0f - (targetAspect / bmpAspect)));
++        } else if (bmpAspect < targetAspect) {
++          cropY = std::max(0.0f, std::min(0.45f, 1.0f - (bmpAspect / targetAspect)));
++        }
++      }
++      const float effW = bw * (1.0f - cropX);
++      const float effH = bh * (1.0f - cropY);
++      float fit = std::min(static_cast<float>(maxCovW) / effW, static_cast<float>(maxCovH) / effH);
++      if (fit > 1.0f) fit = 1.0f;  // GfxRenderer::drawBitmap never upscales
++      const int drawW = std::max(1, static_cast<int>(std::floor(effW * fit)));
++      const int drawH = std::max(1, static_cast<int>(std::floor(effH * fit)));
++      const int frameW = drawW + kSpineW + kEdgeW + 2;
++      const int frameH = drawH + 4;
++      const int fx = x;
++      const int fy = y + std::max(0, (maxH - frameH) / 2);
++      const int covX = fx + kSpineW + 2;
++      const int covY = fy + 2;
++      r.fillRect(fx, fy, frameW, frameH, pal.bg);
 +      const auto clip = r.getClipRect();
-+      const int left = std::max(x, clip[0]);
-+      const int top = std::max(y, clip[1]);
-+      r.setClipRect(left, top, std::max(0, std::min(x + drawW, clip[0] + clip[2]) - left),
-+                    std::max(0, std::min(y + drawH, clip[1] + clip[3]) - top));
-+      // Paint white backing ONLY under the exact rendered bitmap rect (0px inner margin, zero white void).
-+      r.fillRect(x, y, drawW, drawH, false);
-+      drawn = r.drawBitmap(bmp, x, y, drawW, drawH);
++      const int left = std::max(covX, clip[0]);
++      const int top = std::max(covY, clip[1]);
++      r.setClipRect(left, top, std::max(0, std::min(covX + drawW, clip[0] + clip[2]) - left),
++                    std::max(0, std::min(covY + drawH, clip[1] + clip[3]) - top));
++      r.fillRect(covX, covY, drawW, drawH, false);
++      drawn = r.drawBitmap(bmp, covX, covY, drawW, drawH, cropX, cropY);
 +      r.setClipRect(clip[0], clip[1], clip[2], clip[3]);
 +      if (drawn) {
-+        outW = drawW;
-+        outH = drawH;
++        x4c::drawHardcoverChrome(r, fx, fy, frameW, frameH, kSpineW, kEdgeW, kShOff, drawRibbon, pal);
++        outW = frameW;
++        outH = frameH;
 +      }
 +    }
 +  }
@@ -8569,7 +8636,7 @@ index 2d8d7d5..9421046 100644
    return count;
  }
  
-@@ -299,8 +583,110 @@ void HomeActivity::onEnter() {
+@@ -299,8 +609,110 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8680,7 +8747,7 @@ index 2d8d7d5..9421046 100644
  
    // Trigger first update
    requestUpdate();
-@@ -353,6 +739,41 @@ void HomeActivity::freeCoverBuffer() {
+@@ -353,6 +765,41 @@ void HomeActivity::freeCoverBuffer() {
  }
  
  void HomeActivity::loop() {
@@ -8722,7 +8789,7 @@ index 2d8d7d5..9421046 100644
    const int menuCount = getMenuItemCount();
    const auto& metrics = UITheme::getInstance().getMetrics();
  
-@@ -364,7 +785,8 @@ void HomeActivity::loop() {
+@@ -364,7 +811,8 @@ void HomeActivity::loop() {
      const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
      switch (indexToMenuItem(menuIndex, slotItem())) {
        case HomeMenuItem::FILE_BROWSER:
@@ -8732,7 +8799,7 @@ index 2d8d7d5..9421046 100644
          break;
        case HomeMenuItem::LIBRARY:
          onLibraryOpen();
-@@ -376,16 +798,150 @@ void HomeActivity::loop() {
+@@ -376,16 +824,150 @@ void HomeActivity::loop() {
          onOpdsBrowserOpen();
          break;
        case HomeMenuItem::FILE_TRANSFER:
@@ -8884,7 +8951,7 @@ index 2d8d7d5..9421046 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1111,293 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1137,289 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -8949,22 +9016,29 @@ index 2d8d7d5..9421046 100644
 +    if (halClock.localTime(clk) && clk.tm_year >= 120) {
 +      lastRenderedClockMinute = clk.tm_hour * 60 + clk.tm_min;
 +    }
-+  }
+   }
 +  x4c::drawHomeStatusBar(renderer, pageWidth, headerBottom, "X4C", "// OS",
 +                         streakLbl.empty() ? nullptr : streakLbl.c_str(), pctStr.c_str(), true, battPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID, sidePad, hasHomeClock ? homeClockBuf : nullptr);
-+
-+  // 2. Hero Section (v12.8 RESUME hero: y=48..252, left 130x178 3D hardcover + right info column).
-+  const int thumbX = isPortrait ? 18 : sidePad;
+ 
+-  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
+-    // Insert Continue Reading at the top if enabled in theme
+-    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
+-    menuIcons.insert(menuIcons.begin(), Book);
++  // 2. Hero Section (v12.12 balanced 480x800 vertical rhythm: y=42..290).
++  const int thumbX = sidePad;            // 20
 +  const int thumbY = isPortrait ? 58 : (headerBottom + 10);
-+  const int maxCoverW = isPortrait ? 130 : 100;
-+  const int maxCoverH = isPortrait ? 178 : 146;
++  const int maxCoverW = isPortrait ? 140 : 100;
++  const int maxCoverH = isPortrait ? 196 : 146;
 +  const bool cardSelected = (!recentBooks.empty() && selectorIndex == 0);
++  const int heroProg = !recentBooks.empty() && continueReadingProgress >= 0
++                           ? (continueReadingProgress > 100 ? 100 : continueReadingProgress)
++                           : 0;
 +  int coverW = maxCoverW;
 +  int coverH = maxCoverH;
 +  const bool coverDrawn = !recentBooks.empty() &&
 +                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, maxCoverW, maxCoverH,
-+                                              coverW, coverH);
++                                              (heroProg > 0 && heroProg < 100), p, coverW, coverH);
 +  if (!coverDrawn) {
 +    const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
 +    const char* fAuth = (recentBooks.empty() || recentBooks.front().author.empty())
@@ -8978,29 +9052,29 @@ index 2d8d7d5..9421046 100644
 +      }
 +    }
 +    x4c::drawHardcoverBook(renderer, thumbX, thumbY, coverW, coverH, fTitle, fAuth, nullptr, fHash, p,
-+                           SMALL_FONT_ID, SMALL_FONT_ID, true);
-+  } else {
-+    // 3D frame: left spine crease, right 4px page-edge stack, 4px drop shadow around real bitmap cover
-+    for (int sy = thumbY + 4; sy < thumbY + coverH + 4; sy += 2) {
-+      for (int sx = thumbX + coverW; sx < thumbX + coverW + 4; sx += 2) renderer.drawPixel(sx, sy, p.ink);
-+    }
-+    for (int sy = thumbY + coverH; sy < thumbY + coverH + 4; ++sy) {
-+      for (int sx = thumbX + 4; sx < thumbX + coverW + 4; sx += 2) renderer.drawPixel(sx + (sy & 1), sy, p.ink);
-+    }
-+    renderer.fillRect(thumbX + coverW - 4, thumbY + 1, 4, coverH - 2, p.bg);
-+    renderer.fillRect(thumbX + coverW - 4, thumbY + 1, 1, coverH - 2, p.ink);
-+    renderer.fillRect(thumbX + coverW - 2, thumbY + 2, 1, coverH - 4, p.ink);
-+    renderer.fillRect(thumbX + 6, thumbY + 1, 1, coverH - 2, p.ink);
-+    renderer.drawRect(thumbX, thumbY, coverW, coverH, 1, p.ink);
-+  }
-+
-+  const int infoX = isPortrait ? 166 : (thumbX + coverW + 16);
-+  const int infoRight = pageWidth - (isPortrait ? 18 : sidePad);  // 462
-+  const int infoW = std::max(80, infoRight - infoX);              // 296
++                           SMALL_FONT_ID, SMALL_FONT_ID, true, heroProg);
+   }
+ 
+-  GUI.drawButtonMenu(
+-      renderer,
+-      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
+-           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
+-                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
+-      static_cast<int>(menuItems.size()),
+-      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
+-      [&menuItems](int index) { return std::string(menuItems[index]); },
+-      [&menuIcons](int index) { return menuIcons[index]; });
++  const int infoX = thumbX + coverW + (isPortrait ? 18 : 16);
++  const int infoRight = pageWidth - sidePad;  // 460
++  const int infoW = std::max(80, infoRight - infoX);
 +  const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
++  const int ui10Lh = renderer.getLineHeight(UI_10_FONT_ID);
 +  const int titleLh = renderer.getLineHeight(UI_12_FONT_ID);
-+
-+  // Outlined RESUME pill (y=58, 82x24px; solid inverted when focused).
+ 
+-  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
+-                                            tr(STR_DIR_DOWN));
+-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
++  // Outlined RESUME pill (solid inverted when focused).
 +  const char* pillTxt = recentBooks.empty() ? "READING" : "RESUME";
 +  const int pillW = 82;
 +  const int pillH = 24;
@@ -9015,71 +9089,77 @@ index 2d8d7d5..9421046 100644
 +                      EpdFontFamily::BOLD);
 +  }
 +
-+  int heroProg = 0;
-+  const int barY = isPortrait ? 222 : (thumbY + coverH + 10);
++  const int barY = isPortrait ? 268 : (thumbY + maxCoverH + 10);
 +  if (!recentBooks.empty()) {
 +    const auto& bk = recentBooks.front();
-+    heroProg = continueReadingProgress >= 0 ? (continueReadingProgress > 100 ? 100 : continueReadingProgress) : 0;
 +    const uint32_t goalMin = homeDailyGoalMinutes >= 60u ? homeDailyGoalMinutes : 60u;
-+    const int ringR = 34;
-+    const int ringCx = 414;
-+    const int ringCy = 176;
-+    const int textMaxW = isPortrait ? std::max(100, ringCx - ringR - 10 - infoX) : infoW;
 +
-+    // Bold Title (up to 2 wrapped lines, y=90..140)
++    // Bold Title (up to 2 wrapped lines right below pill)
 +    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
-+    int ty = isPortrait ? 90 : (thumbY + pillH + 5);
++    int ty = thumbY + pillH + (isPortrait ? 8 : 5);
 +    for (const auto& ln : titleLines) {
 +      renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
 +      ty += titleLh;
 +    }
 +
-+    // Author Line (y=144, omitted cleanly if empty)
-+    if (!bk.author.empty()) {
-+      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, textMaxW);
-+      renderer.drawText(SMALL_FONT_ID, infoX, isPortrait ? 144 : (ty + 2), auth.c_str(), p.ink,
-+                        EpdFontFamily::REGULAR);
++    // Author Line positioned dynamically below Title (ZERO overlap ever!)
++    int authorBottom = ty;
++    if (!bk.author.empty() && ty + 4 + smallLh < barY - 76) {
++      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
++      renderer.drawText(SMALL_FONT_ID, infoX, ty + 4, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
++      authorBottom = ty + 4 + smallLh;
 +    }
 +
-+    // Telemetry Line (y=198): `25% · 4h 16m · 1/5 Omnibus` or `25% · 4h 16m`
++    // Lower hero open zone (authorBottom .. barY): Telemetry left + Goal Ring right (r=34)
++    const int zoneTop = std::max(authorBottom + 8, isPortrait ? 176 : (authorBottom + 4));
++    const int zoneBot = isPortrait ? 254 : (barY - 6);
++    const int zoneMidY = (zoneTop + zoneBot) / 2;
++    const int ringR = 34;
++    const int ringCx = infoRight - ringR;  // 426
++    const int ringCy = std::max(zoneTop + ringR, std::min(zoneBot - ringR, zoneMidY));
++    const int textMaxW = isPortrait ? std::max(90, ringCx - ringR - 12 - infoX) : infoW;
++
 +    const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
 +                                         ? homeLastBookMinutes
 +                                         : 0u;
 +    const std::string bookDur = (matchedBookMins == 0u)
 +                                    ? std::string("0m")
 +                                    : inkcards::ReadingStats::formatDuration(matchedBookMins);
-+    std::string tele = std::to_string(heroProg) + "% · " + bookDur;
-+    if (homeLastBookOmniTotal >= 2u) {
-+      tele += " · " + std::to_string(homeLastBookOmniDone) + "/" + std::to_string(homeLastBookOmniTotal) + " Omni";
++    const std::string teleMain = truncateToWidth(renderer, UI_10_FONT_ID, std::to_string(heroProg) + "% · " + bookDur,
++                                                 textMaxW);
++    const bool hasOmni = (homeLastBookOmniTotal >= 2u);
++    const int teleTotalH = hasOmni ? (ui10Lh + 4 + smallLh) : ui10Lh;
++    const int teleY = zoneMidY - teleTotalH / 2;
++    renderer.drawText(UI_10_FONT_ID, infoX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
++    if (hasOmni) {
++      const std::string omniLbl = std::to_string(homeLastBookOmniDone) + "/" +
++                                  std::to_string(homeLastBookOmniTotal) + " Omnibus";
++      renderer.drawText(SMALL_FONT_ID, infoX, teleY + ui10Lh + 4, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
 +    }
-+    const std::string teleShown = truncateToWidth(renderer, SMALL_FONT_ID, tele, textMaxW);
-+    renderer.drawText(SMALL_FONT_ID, infoX, isPortrait ? 198 : (barY - smallLh - 6), teleShown.c_str(), p.ink,
-+                      EpdFontFamily::BOLD);
 +
-+    // Daily Goal Ring (cx=414, cy=176, r=34)
 +    if (isPortrait) {
 +      x4c::drawCircularGoalRing(renderer, ringCx, ringCy, ringR, 5, homeTodayMinutes, goalMin, p, SMALL_FONT_ID);
-+    }
-+
-+    // Progress Bar (x=166..462, y=222, h=8)
-+    renderer.drawRect(infoX, barY, infoW, 8, 1, p.ink);
-+    if (heroProg > 0) {
-+      const int maxFillW = infoW - 4;
-+      const int fillW = std::max(4, (maxFillW * heroProg) / 100);
-+      renderer.fillRect(infoX + 2, barY + 2, std::min(maxFillW, fillW), 4, p.ink);
 +    }
 +  } else {
 +    const int titleTop = thumbY + pillH + 14;
 +    renderer.drawText(UI_12_FONT_ID, infoX, titleTop, "Open Library", p.ink, EpdFontFamily::BOLD);
 +    renderer.drawText(SMALL_FONT_ID, infoX, titleTop + titleLh + 6, "No active book yet", p.ink,
 +                      EpdFontFamily::REGULAR);
-+    renderer.drawRect(infoX, barY, infoW, 8, 1, p.ink);
-   }
-+  // 2px full-width section rule terminating RESUME hero
-+  const int heroRuleY = isPortrait ? 252 : (barY + 16);
++  }
+ 
+-  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
++  // Full-width Progress Bar (x=20..460, y=268, h=8)
++  renderer.drawRect(sidePad, barY, innerW, 8, 1, p.ink);
++  if (heroProg > 0) {
++    const int maxFillW = innerW - 4;
++    const int fillW = std::max(4, (maxFillW * heroProg) / 100);
++    renderer.fillRect(sidePad + 2, barY + 2, std::min(maxFillW, fillW), 4, p.ink);
++  }
++  // 2px full-width section rule at y=290
++  const int heroRuleY = isPortrait ? 290 : (barY + 16);
 +  renderer.fillRect(0, heroRuleY, pageWidth, 2, p.ink);
 +
-+  // 3. Symmetrical 2x3 Command Grid (v12.8: 01 SHELF, 02 LIBRARY, 03 NEWS, 04 INKCARDS, 05 READ HUB, 06 SYSTEM)
++  // 3. Symmetrical 2x3 Command Grid (y=292..460: 3 rows x 56px = 168px)
 +  struct TileSpec {
 +    const char* label;
 +    int iconKind;
@@ -9091,18 +9171,14 @@ index 2d8d7d5..9421046 100644
 +
 +  const int cols = 2;
 +  const int rows = (static_cast<int>(tiles.size()) + 1) / cols;
-+  const int listTop = heroRuleY + 2;  // 288
-+  const int rowH = isPortrait ? 54 : 44;
++  const int listTop = heroRuleY + 2;  // 292
++  const int rowH = isPortrait ? 56 : 44;
 +  const int listH = rows * rowH;      // 162 for 3 rows
 +  const int listRuleY = listTop + listH;  // 450
 +  const int colW = pageWidth / cols;
 +  const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 +  const int labelLh = renderer.getLineHeight(UI_10_FONT_ID);
- 
--  if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
--    // Insert Continue Reading at the top if enabled in theme
--    menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
--    menuIcons.insert(menuIcons.begin(), Book);
++
 +  for (int i = 0; i < static_cast<int>(tiles.size()); ++i) {
 +    const int col = i % cols;
 +    const int row = i / cols;
@@ -9133,7 +9209,7 @@ index 2d8d7d5..9421046 100644
 +  // Crisp 1px internal row hairlines + single 1px center column rule.
 +  for (int rIdx = 1; rIdx < rows; ++rIdx) {
 +    renderer.fillRect(0, listTop + rIdx * rowH - 1, pageWidth, 1, p.ink);
-   }
++  }
 +  renderer.fillRect(colW, listTop, 1, listH, p.ink);
 +  // 2px full-width rule at y=488 terminating command grid.
 +  renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
@@ -9169,24 +9245,12 @@ index 2d8d7d5..9421046 100644
 +                        EpdFontFamily::BOLD);
 +      renderer.fillRect(lx, ry + rowH2 - 1, lw, 1, p.ink);
 +    }
- 
--  GUI.drawButtonMenu(
--      renderer,
--      Rect{content.x, metrics.homeTopPadding + metrics.homeCoverTileHeight + metrics.homeMenuTopOffset, content.width,
--           pageHeight - (metrics.headerHeight + metrics.homeTopPadding + metrics.verticalSpacing +
--                         metrics.homeMenuTopOffset + metrics.buttonHintsHeight)},
--      static_cast<int>(menuItems.size()),
--      metrics.homeContinueReadingInMenu ? selectorIndex : selectorIndex - recentBooks.size(),
--      [&menuItems](int index) { return std::string(menuItems[index]); },
--      [&menuIcons](int index) { return menuIcons[index]; });
++
 +    const bool isNight = (homeThemeId == 1u);
 +    const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
 +    streamHomeLeafBin(renderer, leafPath, 252, bandY, bandH, p.ink, isNight);
 +  }
- 
--  const auto labels = mappedInput.mapLabels(recentBooks.empty() ? "" : tr(STR_RESUME), tr(STR_SELECT), tr(STR_DIR_UP),
--                                            tr(STR_DIR_DOWN));
--  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
++
 +  // Quick-Command Overlay (hold Select)
 +  if (quickCmdOpen) {
 +    const int ow = std::min(340, innerW - 12);
@@ -9210,8 +9274,7 @@ index 2d8d7d5..9421046 100644
 +                        i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +    }
 +  }
- 
--  renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
++
 +  // 5. Flat, borderless footer rail above single 2px top rule (Resume . Select . Up . Down).
 +  const char* footLabels[4] = {
 +      quickCmdOpen ? "Close" : (recentBooks.empty() ? "" : "Resume"),
