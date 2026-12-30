@@ -1,9 +1,14 @@
-# X4C Study OS v12.7 — Hardware QA & Soak Checklist
+# X4C Study OS v12.8 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.7 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.8 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **v12.8 `06 SYSTEM` & Unified `X4cChrome` Polarity Fix:** Confirm `06 SYSTEM`, `FILE // TRANSFER`, `FILE // BROWSE`, `SYS // <Section>`, and all borderless footers render crisp black-on-white (and white-on-black in Night Ink) with zero white-on-white blank screens.
+- [ ] **v12.8 `STATS // YEAR` Ghost-Bucket Sanitization:** Confirm phantom October (`O`) bars disappear automatically on boot/load when `sum(yearlyMinutes) > totalMinutes`, leaving exact December (`D`) minutes from the 30-day history.
+- [ ] **v12.8 True Bookworm `SHELF`:** Confirm full-bleed 1-bit covers (`14×14` checkerboard, `10px` 45° diagonal, `16px` diamond lattice, `8/6` vertical bars), V-notched hanging bookmark ribbon, light receding side peeks, `6px` bracketed shelf plank with `14×14` brackets, textured spines, and apostrophe-safe monograms (`HG`, `AS`, `AC`, `CM`, `FS`).
+- [ ] **v12.8 Home `RESUME` Hero, `03 NEWS` & 6 Custom Icons:** Confirm `130×178` 3D hardcover + author + `r=34` goal ring + omnibus telemetry on Home, renamed `03 NEWS` (no overlap), and 6 procedural `24×24` icons.
+- [ ] **v12.8 `PRESS // MORNING ED.` Real Headlines:** Confirm miniature broadsheet card extracts up to 3 real TOC headlines from the selected EPUB (cached per path).
 - [ ] **v12.7 Unified `X4cChrome` & Borderless Footers:** Confirm `SYS // SYSTEM`, `FILE // TRANSFER` (`01 USB Drive` first), `FILE // BROWSE`, and `LIB // INDEX` use crisp 44px headers, solid-black inverted selection bars (zero grey dither), and borderless 52px pipe-separated footers across Base/Lyra/RoundedRaff themes.
 - [ ] **v12.7 Zero-Redundancy Home & `READ // HUB`:** Confirm Home 2×3 grid shows `01 SHELF`, `02 LIBRARY`, `03 MORNING ED.` (with READY dot when an issue exists), `04 INKCARDS`, `05 READ HUB`, `06 SYSTEM`; confirm `READ // HUB` has 3 rows (`Reading Stats`, `Field Notes Inbox`, `Highlights`) + live Today's Snapshot card.
 - [ ] **v12.7 Editorial 3D Hardcover & Living Spine Shelf:** Confirm 4 jacket templates (Penguin Tri-Band, Folio Cloth, Swiss Modernist, Diagonal Editorial), right page-edge stack, article-stripped monograms, variable spine widths/heights, 4px mini progress bars, and telemetry-only band below hero cover (no duplicate title/author).

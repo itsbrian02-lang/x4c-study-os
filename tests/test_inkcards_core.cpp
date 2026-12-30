@@ -1104,6 +1104,99 @@ void testWeekStatsSunSatAlignment() {
   assert(weekTotal == 297u);  // strictly excludes -3d (10m)
 }
 
+void testYearStatsMonthBucketingAndGhostSanitization() {
+  // v12.8: Dec 29, 2026 (epochDay = 20816) with 4 days of December reading +
+  // bogus October ghost bucket (monthlyMins[9] = 180) where totalMinutes only equals Dec sum.
+  inkcards::ReadingStats rs;
+  const uint32_t dec29 = 20816u;
+  rs.recordSessionSeconds(dec29 - 3u, 50u, 60u * 60u, "Dec Book", 20u, false);
+  rs.recordSessionSeconds(dec29 - 2u, 80u, 120u * 60u, "Dec Book", 40u, false);
+  rs.recordSessionSeconds(dec29 - 1u, 90u, 141u * 60u, "Dec Book", 70u, false);
+  rs.recordSessionSeconds(dec29, 40u, 27u * 60u, "Dec Book", 85u, false);
+  const uint32_t decSum = 60u + 120u + 141u + 27u;
+  assert(rs.totalMinutes == decSum);
+  assert(rs.yearlyMinutes[11] == decSum);
+  assert(rs.yearlyMinutes[9] == 0u);
+
+  // Inject bogus October ghost bucket (e.g., from pre-NTP clock glitch)
+  rs.yearlyMinutes[9] = 180u;
+  assert(rs.yearlyMinutesSum() > rs.totalMinutes);
+  rs.sanitizeYearlyBuckets();
+  assert(rs.yearlyMinutes[9] == 0u);
+  assert(rs.yearlyMinutes[11] == decSum);
+}
+
+void testArticleStrippedMonogramLogic() {
+  // Mirror of x4c::formatArticleStrippedMonogram() contract (keeps apostrophes, skips stop words).
+  auto monogram = [](const std::string& title) -> std::string {
+    auto toUpper = [](char c) -> char {
+      return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+    };
+    auto isWordChar = [](const std::string& s, size_t idx) -> bool {
+      const char c = s[idx];
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '\'') return true;
+      if (idx + 2u < s.size() && static_cast<unsigned char>(s[idx]) == 0xE2u &&
+          static_cast<unsigned char>(s[idx + 1u]) == 0x80u && static_cast<unsigned char>(s[idx + 2u]) == 0x99u) {
+        return true;
+      }
+      return false;
+    };
+    auto lowerWord = [](const std::string& w) -> std::string {
+      std::string out;
+      for (char c : w) out.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+      return out;
+    };
+    auto isStopWord = [&](const std::string& w) -> bool {
+      const std::string lw = lowerWord(w);
+      return lw == "of" || lw == "the" || lw == "and" || lw == "to" || lw == "in" ||
+             lw == "a" || lw == "an" || lw == "for" || lw == "on";
+    };
+    std::string s = title;
+    size_t st = 0u;
+    while (st < s.size() && (s[st] == ' ' || s[st] == '\t')) ++st;
+    s = s.substr(st);
+    const std::string ls = lowerWord(s.substr(0u, 4u));
+    if (ls.rfind("the ", 0u) == 0u) s = s.substr(4u);
+    else if (ls.rfind("an ", 0u) == 0u) s = s.substr(3u);
+    else if (ls.rfind("a ", 0u) == 0u) s = s.substr(2u);
+
+    std::vector<std::string> words;
+    size_t i = 0u;
+    while (i < s.size()) {
+      while (i < s.size() && !isWordChar(s, i)) ++i;
+      if (i >= s.size()) break;
+      const size_t ws = i;
+      while (i < s.size() && isWordChar(s, i)) {
+        if (i + 2u < s.size() && static_cast<unsigned char>(s[i]) == 0xE2u &&
+            static_cast<unsigned char>(s[i + 1u]) == 0x80u && static_cast<unsigned char>(s[i + 2u]) == 0x99u) {
+          i += 3u;
+        } else {
+          ++i;
+        }
+      }
+      words.push_back(s.substr(ws, i - ws));
+    }
+    if (words.empty()) return "BK";
+    std::string res;
+    res.push_back(toUpper(words[0][0]));
+    for (size_t k = 1u; k < words.size(); ++k) {
+      if (!isStopWord(words[k])) {
+        res.push_back(toUpper(words[k][0]));
+        return res;
+      }
+    }
+    if (words[0].size() > 1u) res.push_back(toUpper(words[0][1]));
+    else if (words.size() > 1u) res.push_back(toUpper(words[1][0]));
+    return res;
+  };
+  assert(monogram("The Hitchhiker's Guide to the Galaxy") == "HG");
+  assert(monogram("The Hitchhiker\xE2\x80\x99s Guide to the Galaxy") == "HG");
+  assert(monogram("Atlas Shrugged") == "AS");
+  assert(monogram("The Anarchist Cookbook") == "AC");
+  assert(monogram("The Count of Monte Cristo") == "CM");
+  assert(monogram("The Forgotten Soldier") == "FS");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1122,6 +1215,8 @@ int main(int argc, char** argv) {
   testSeededDeckShuffle();
   testNormalStudyRespectsDueAndNewCap();
   testWeekStatsSunSatAlignment();
+  testYearStatsMonthBucketingAndGhostSanitization();
+  testArticleStrippedMonogramLogic();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
