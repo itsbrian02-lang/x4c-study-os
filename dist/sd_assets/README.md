@@ -1,4 +1,4 @@
-# X4C Study OS — SD-Only Assets (`dist/sd_assets/`)
+# X4C Study OS v14.0 — SD-Only Assets (`dist/sd_assets/`)
 
 All heavy `800×480` 1-bit monochrome plates live on the microSD card (zero embedded Flash arrays). Each `.bin` file is exactly **`48,000` bytes** (MSB-first, bit `0` = black, bit `1` = white, upright `480×800` rotated into the X4 Classic's `800×480` panel via `phyX = ly, phyY = 479 - lx`).
 
@@ -47,7 +47,11 @@ Four `800×480` 1-bit reference sheets (`48,000 B` each):
 
 ## Owner's Manual (`/inkcards/docs/`)
 
-- `user_manual.epub` — Deterministic EPUB compiled from `USER_MANUAL.md` via `python tools/build_manual_epub.py`.
+- `user_manual.epub` — Deterministic EPUB compiled from `USER_MANUAL.md` via `python tools/build_manual_epub.py`. Accessible from **06 SYSTEM -> User Manual**.
+
+## Field Notes (`/notes/`)
+
+Optional `.md` and `.txt` notes displayed in **04 JOURNAL -> Field Notes**.
 
 ## Verification
 
@@ -55,4 +59,4 @@ Four `800×480` 1-bit reference sheets (`48,000 B` each):
 python tools/sync_x4.py --verify --sd-root D:\
 ```
 
-Checks all 12 canonical sleep slots, dark/light `home_leaf.bin`, 4 reference sheets, `user_manual.epub`, `omni_covers/*.bmp`, fonts, and `release_manifest.json` (`sourceAudit`).
+Checks all 12 canonical sleep slots, dark/light `home_leaf.bin`, 4 reference sheets, `user_manual.epub`, `omni_covers/*.bmp`, fonts, and `release_manifest.json` (`sourceAudit`). Exits `1` if an explicitly provided `--sd-root` is not mounted.

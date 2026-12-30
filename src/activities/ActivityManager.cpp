@@ -326,20 +326,36 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   }
 }
 
+static bool s_booksUseIndexView = false;  // Session-RAM toggle between 3D Shelf (default) and 5-tab Index.
+
 void ActivityManager::goToInkCards() {
   replaceActivity(std::make_unique<InkCardsActivity>(renderer, mappedInput));
 }
 
-void ActivityManager::goToGames() {
-  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::ReadHub));
+void ActivityManager::goToBooks() {
+  if (s_booksUseIndexView) {
+    (void)goToLibrary();
+  } else {
+    goToReadShelf();
+  }
 }
 
 void ActivityManager::goToReadShelf() {
+  s_booksUseIndexView = false;
   replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::ReadShelf));
 }
 
 void ActivityManager::goToMorningEdition() {
   replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::MorningEdition));
+}
+
+void ActivityManager::goToJournal() {
+  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::Journal));
+}
+
+void ActivityManager::goToStatsFromHome() {
+  InkCardsActivity::openReadingStatsNext(true);
+  replaceActivity(std::make_unique<InkCardsActivity>(renderer, mappedInput));
 }
 
 void ActivityManager::goToSleepManager(bool push) {
@@ -386,6 +402,7 @@ void ActivityManager::goToFileBrowser(std::string path) {
 }
 
 bool ActivityManager::goToLibrary() {
+  s_booksUseIndexView = true;
   auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
   if (!activity) {
     LOG_ERR("ACT", "OOM: library activity");
@@ -447,9 +464,9 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
     const auto& activityName = currentActivity->name;
     if (activityName == "FileBrowser") {
-      initialMenuItem = HomeMenuItem::FILE_BROWSER;
+      initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     } else if (activityName == "Library") {
-      initialMenuItem = HomeMenuItem::LIBRARY;
+      initialMenuItem = HomeMenuItem::FILE_BROWSER;
     } else if (activityName == "PluginCatalog") {
       initialMenuItem = HomeMenuItem::PLUGINS;
     } else if (activityName == "OpdsBookBrowser") {

@@ -56,8 +56,8 @@ class LibraryListActivity final : public UiTabListActivity {
   bool handleCustomInput() override;
   bool handleButtons() override;
   void navigateButtons() override;
-  // The FreeInkUI header owns both the title and search touch target.
-  void drawChrome() override {}
+  // Exact 44px X4C BOOKS header matching ReadShelf (inverted once for Night Ink).
+  void drawChrome() override;
   void drawFooter() override;
   // OptionPopup is a self-contained modal: it owns rendering (and the button
   // hints) whenever it is up.

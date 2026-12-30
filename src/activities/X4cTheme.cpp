@@ -524,7 +524,7 @@ void formatArticleStrippedMonogram(const std::string& title, char out[3]) {
 
 void drawHomeIcon(const GfxRenderer& r, int iconId, int x, int y, bool fg, bool bg) {
   switch (iconId) {
-    case 0:  // SHELF
+    case 0:  // 01 BOOKS (row of upright books)
       r.fillRect(x + 2, y + 20, 20, 2, fg);
       r.fillRect(x + 3, y + 2, 5, 18, fg);
       r.fillRect(x + 4, y + 5, 3, 1, bg);
@@ -535,18 +535,7 @@ void drawHomeIcon(const GfxRenderer& r, int iconId, int x, int y, bool fg, bool 
       r.fillRect(x + 16, y + 4, 5, 16, fg);
       r.fillRect(x + 17, y + 7, 3, 1, bg);
       break;
-    case 1:  // LIBRARY
-      for (int row = 0; row < 7; ++row) {
-        const int halfW = (row * 10) / 6;
-        r.fillRect(x + 12 - halfW, y + 2 + row, halfW * 2, 1, fg);
-      }
-      r.fillRect(x + 2, y + 8, 20, 2, fg);
-      r.fillRect(x + 4, y + 10, 3, 10, fg);
-      r.fillRect(x + 10, y + 10, 4, 10, fg);
-      r.fillRect(x + 17, y + 10, 3, 10, fg);
-      r.fillRect(x + 2, y + 20, 20, 2, fg);
-      break;
-    case 2:  // NEWS
+    case 1:  // 02 NEWS (folded broadsheet newspaper)
       r.drawRect(x + 2, y + 2, 20, 20, 2, fg);
       r.fillRect(x + 4, y + 4, 16, 4, fg);
       r.fillRect(x + 4, y + 10, 7, 2, fg);
@@ -555,24 +544,33 @@ void drawHomeIcon(const GfxRenderer& r, int iconId, int x, int y, bool fg, bool 
       r.fillRect(x + 13, y + 10, 7, 5, fg);
       r.fillRect(x + 13, y + 17, 7, 1, fg);
       break;
-    case 3:  // INKCARDS
+    case 2:  // 03 STUDY (stacked flashcards)
       r.drawRect(x + 6, y + 2, 15, 15, 1, fg);
       r.fillRect(x + 3, y + 6, 15, 15, bg);
       r.drawRect(x + 3, y + 6, 15, 15, 2, fg);
       r.drawLine(x + 6, y + 14, x + 9, y + 17, 2, fg);
       r.drawLine(x + 9, y + 17, x + 15, y + 10, 2, fg);
       break;
-    case 4:  // READ HUB
-      r.drawRect(x + 2, y + 4, 20, 16, 2, fg);
-      r.fillRect(x + 11, y + 4, 2, 16, fg);
-      r.fillRect(x + 5, y + 8, 4, 1, fg);
-      r.fillRect(x + 5, y + 11, 4, 1, fg);
-      r.fillRect(x + 5, y + 14, 4, 1, fg);
-      r.fillRect(x + 14, y + 14, 2, 4, fg);
-      r.fillRect(x + 17, y + 11, 2, 7, fg);
-      r.fillRect(x + 20, y + 8, 1, 10, fg);
+    case 3:  // 04 JOURNAL (notebook + pen)
+      r.drawRect(x + 3, y + 2, 15, 20, 2, fg);
+      r.fillRect(x + 1, y + 5, 4, 2, fg);
+      r.fillRect(x + 1, y + 11, 4, 2, fg);
+      r.fillRect(x + 1, y + 17, 4, 2, fg);
+      r.fillRect(x + 7, y + 7, 8, 2, fg);
+      r.fillRect(x + 7, y + 11, 7, 1, fg);
+      r.fillRect(x + 7, y + 14, 5, 1, fg);
+      // Pen angled on right edge
+      r.drawLine(x + 21, y + 4, x + 14, y + 17, 2, fg);
+      r.fillRect(x + 13, y + 17, 2, 2, fg);
       break;
-    default: {  // 5 SYSTEM gear
+    case 4:  // 05 STATS (bar chart)
+      r.fillRect(x + 2, y + 20, 20, 2, fg);
+      r.fillRect(x + 2, y + 2, 2, 18, fg);
+      r.fillRect(x + 6, y + 12, 3, 8, fg);
+      r.fillRect(x + 11, y + 7, 3, 13, fg);
+      r.fillRect(x + 16, y + 3, 3, 17, fg);
+      break;
+    default: {  // 06 SYSTEM (gear)
       const int cx = x + 12;
       const int cy = y + 12;
       r.fillRect(cx - 2, y + 1, 4, 4, fg);

@@ -744,7 +744,7 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
   extern int x4cReaderHeaderReservedPx(const GfxRenderer& renderer);
-  orientedMarginTop += SETTINGS.screenMargin + x4cReaderHeaderReservedPx(renderer);
+  orientedMarginTop += std::max<int>(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer));
   orientedMarginLeft += SETTINGS.screenMargin;
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
                                                                       orientedMarginLeft, orientedMarginTop);
@@ -1897,7 +1897,7 @@ void EpubReaderActivity::renderBook() {
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
                                    &orientedMarginLeft);
   extern int x4cReaderHeaderReservedPx(const GfxRenderer& renderer);
-  orientedMarginTop += SETTINGS.screenMargin + x4cReaderHeaderReservedPx(renderer);
+  orientedMarginTop += std::max<int>(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer));
   orientedMarginLeft += SETTINGS.screenMargin;
   orientedMarginRight += SETTINGS.screenMargin;
 

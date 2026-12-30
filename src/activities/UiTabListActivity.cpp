@@ -151,11 +151,9 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     tabProps.contentInset.right = tabPillMaxPad;
   }
 
-  // Legacy Lyra two-state treatment: with the selection on the tab band, the
-  // band fills gray and the active tab is a solid pill; with the selection
-  // down in the list, the band is plain and the active tab keeps a gray box
-  // with an underline. The 1px rule under the band is always there, drawn
-  // full-width below (not by tabBar, whose rect is inset for side padding).
+  // Crisp 1-bit tab bar (zero dithered grey highlight boxes or band wash):
+  //   focused:   solid black inverted active pill with white icon
+  //   unfocused: clean white background with crisp 2px black bottom underline
   fui::StyleSet tabStyles;
   tabStyles.explicitlySet = true;
   tabStyles.normal.foreground = fui::Paint::solid(fui::Color::Black);
@@ -163,14 +161,8 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
     tabStyles.selected.background = fui::Paint::solid(fui::Color::Black);
     tabStyles.selected.foreground = fui::Paint::solid(fui::Color::White);
     tabStyles.selected.radius = screen.theme().listRowRadius;
-  } else if (metrics.tabPillFullSlot) {
-    // Legacy RoundedRaff unfocused treatment: same pill, dimmed to dark gray,
-    // text stays inverted; no underline.
-    tabStyles.selected.background = fui::Paint::dither(fui::Color::DarkGray);
-    tabStyles.selected.foreground = fui::Paint::solid(fui::Color::White);
-    tabStyles.selected.radius = screen.theme().listRowRadius;
   } else {
-    tabStyles.selected.background = fui::Paint::dither(fui::Color::LightGray);
+    tabStyles.selected.background = fui::Paint::solid(fui::Color::White);
     tabStyles.selected.foreground = fui::Paint::solid(fui::Color::Black);
     tabProps.selectedUnderline = 2;
   }
@@ -186,11 +178,6 @@ void UiTabListActivity::buildTabBar(UiScreen& screen) {
   const fui::Rect tabRect{static_cast<int16_t>(contentTabRect.x - safeRect.x), contentTabRect.y,
                           static_cast<int16_t>(contentTabRect.width + frameRect.width - safeRect.width),
                           contentTabRect.height};
-  // Focused band wash is the Lyra treatment; legacy RoundedRaff keeps the
-  // band plain in both states.
-  if (tabsFocused && !metrics.tabPillFullSlot) {
-    screen.target().fill(tabRect, fui::Paint::dither(fui::Color::LightGray));
-  }
   // Leave space on both sides of the tab labels and selection highlights.
   // Draw the line below the tabs across the full background width.
   const auto divider = static_cast<int16_t>(std::max(1, metrics.headerUnderlineSize));

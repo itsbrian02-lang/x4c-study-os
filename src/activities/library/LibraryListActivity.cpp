@@ -29,6 +29,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
+#include "activities/X4cTheme.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/CatalogScreens.h"
@@ -1167,9 +1168,9 @@ void LibraryListActivity::applyFilter() {
   filteredCount = matchCount;
 }
 
-// Staged back-out, shared by the Back button and the header's back arrow:
-// clear the search, expand collapsed groups, return focus to the tabs, then
-// leave for home.
+// Staged back-out shared by Back and the header back arrow:
+// clear active search, expand collapsed groups, otherwise exit straight to Home
+// (never ping-ponging to the 3D Shelf sub-view).
 void LibraryListActivity::handleBackAction() {
   auto& nav = activeNav();
   if (!query.empty()) {
@@ -1180,12 +1181,8 @@ void LibraryListActivity::handleBackAction() {
     requestUpdate();
   } else if (groupsCollapsed) {
     restoreExpandedList();
-  } else if (!tabsFocused() && !degraded) {
-    // Keep the current list and viewport while returning focus to the tabs.
-    nav.selected = 0;
-    requestUpdate();
   } else {
-    onGoHome();
+    activityManager.goHome(HomeMenuItem::FILE_BROWSER);
   }
 }
 
@@ -1249,11 +1246,6 @@ bool LibraryListActivity::handleCustomInput() {
 
 bool LibraryListActivity::handleButtons() {
   const int count = listCount();
-  // Long-press Up opens X4C ReadShelf without modifying UiTabListActivity internals.
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
-    activityManager.goToReadShelf();
-    return true;
-  }
 
   // Every hold action fires at the threshold, mid-hold, including the ones
   // that open a dialog (remove-recent, delete). The release that follows is
@@ -1289,44 +1281,42 @@ bool LibraryListActivity::handleButtons() {
     return true;
   }
 
+  // Unified 01 BOOKS 1-tap switching & search (matches Back | Open | Shelf | Search footer).
+  if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
+    activityManager.goToReadShelf();
+    return true;
+  }
+  if (mappedInput.wasReleased(MappedInputManager::Button::Right) && !degraded) {
+    openSearch();
+    return true;
+  }
+
   return false;
 }
 
 void LibraryListActivity::navigateButtons() {
+  // Bind explicitly to the physical side keys (Up/Down) so front Left/Right
+  // stay dedicated to 1-tap Shelf switching and Search without collision.
   const int count = listCount();
-  if (mappedInput.wasPressed(MappedInputManager::Button::NavNext) ||
-      mappedInput.wasPressed(MappedInputManager::Button::NavPrevious)) {
+  const int ringSize = count + 1;
+  if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
+      mappedInput.wasPressed(MappedInputManager::Button::Up)) {
     navigationStartedOnTabs = tabsFocused();
   }
-  buttonNavigator.onNextPress([this, count] {
-    if (count > 0) moveRingTo(ringPos() == count ? 1 : ringPos() + 1);
-  });
-  buttonNavigator.onPreviousPress([this, count] {
-    if ((!navigationStartedOnTabs || degraded) && count > 0) {
-      moveRingTo(ringPos() <= 1 ? count : ringPos() - 1);
-    }
-  });
-  // Search is an activation: defer it so holding Previous can still step tabs.
-  buttonNavigator.onPreviousRelease([this] {
-    if (navigationStartedOnTabs && tabsFocused() && !degraded) openSearch();
-  });
-  // A held button steps tabs while the strip has focus (the base behaviour
-  // Settings keeps) and page-jumps once the selection is down in the rows,
-  // where fast travel through a long shelf is what a hold means.
-  buttonNavigator.onNextContinuous([this, count] {
-    if (navigationStartedOnTabs) {
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [this, count, ringSize] {
+    if (navigationStartedOnTabs && mappedInput.getHeldTime() >= 450ul) {
       activeNav().selected = 0;
       stepTab(1);
     } else if (count > 0) {
-      moveRingTo(ButtonNavigator::nextPageIndex(selectedEntry(), count, activeNav().pageRows()) + 1);
+      moveRingTo(ButtonNavigator::nextIndex(ringPos(), ringSize));
     }
   });
-  buttonNavigator.onPreviousContinuous([this, count] {
-    if (navigationStartedOnTabs) {
+  buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [this, count, ringSize] {
+    if (navigationStartedOnTabs && mappedInput.getHeldTime() >= 450ul) {
       activeNav().selected = 0;
       stepTab(-1);
     } else if (count > 0) {
-      moveRingTo(ButtonNavigator::previousPageIndex(selectedEntry(), count, activeNav().pageRows()) + 1);
+      moveRingTo(ButtonNavigator::previousIndex(ringPos(), ringSize));
     }
   });
 }
@@ -1485,29 +1475,45 @@ void LibraryListActivity::formatAuthorHeading(const std::string& author, std::st
   }
 }
 
-void LibraryListActivity::buildHeader(UiScreen& screen) {
-  CatalogHeaderButton search;
-  CatalogHeaderButton rebuild;
-  if (!degraded) {
-    search = {fui::bitmapFromIcon(icon_search_32), ACTION_SEARCH};
-    // Button boards reach rebuild through the row options menu.
-    if (mappedInput.hasTouch()) rebuild = {fui::bitmapFromIcon(icon_refresh_cw_32), ACTION_REBUILD};
+void LibraryListActivity::buildHeader(UiScreen&) {
+  // Owned by drawChrome() so BOOKS // <TAB> (N) matches ReadShelf's exact 44px bar.
+}
+
+void LibraryListActivity::drawChrome() {
+  const x4c::Palette p = x4c::makePalette(0u);  // White canvas; UiListActivity inverts once for Night Ink.
+  const uint16_t battPct = powerManager.getBatteryPercentage();
+  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
+  char pctBuf[8] = {};
+  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
+  const char* sec = headerSearchTitle.empty() ? headerSectionName(activeTabIndex) : headerSearchTitle.c_str();
+  std::string leftMuted = std::string("// ") + sec;
+  if (headerSearchTitle.empty()) {
+    const size_t shownCount = isReadTab() ? readEntries.size() : static_cast<size_t>(activeBookTotal);
+    leftMuted += " (" + std::to_string(shownCount) + ")";
   }
-  catalogScreenHeader(screen, renderer, headerTitle(), search, rebuild, ACTION_BACK);
+  x4c::drawStatusBar(renderer, renderer.getScreenWidth(), "BOOKS", leftMuted.c_str(), nullptr,
+                     showPct ? pctBuf : nullptr, true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
+  // Subtle vector search icon beside the status block when the index supports search.
+  if (!degraded) {
+    const int sx = renderer.getScreenWidth() - x4c::kEdgeMargin - (showPct ? 128 : 92);
+    if (sx > 240) {
+      drawMidpointCircle(renderer, sx + 5, 19, 4, p.ink);
+      renderer.drawLine(sx + 8, 22, sx + 12, 26, 2, p.ink);
+    }
+  }
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  // The position readout owns the line above the hints; rows must not overlap
-  // it.
-  constexpr int READOUT_GAP = 4;  // the list's fold sits just above the readout's line box
+  // The position readout owns the line above the exact 52px footer; rows must not overlap it.
+  constexpr int READOUT_GAP = 4;
+  constexpr int kBooksFooterH = 52;
   const int16_t readoutReserved = static_cast<int16_t>(renderer.getLineHeight(SMALL_FONT_ID) + READOUT_GAP);
   const Rect area = UITheme::getContentArea(renderer);
   const auto bottomInset = static_cast<int16_t>(renderer.getScreenHeight() - area.y - area.height);
   buildHeader(screen);
   screen.setContentMarginFromScreen(
-      fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight), 0,
-                  static_cast<int16_t>(bottomInset + metrics.buttonHintsHeight + readoutReserved), 0});
+      fui::Insets{static_cast<int16_t>(x4c::kHeaderH), 0,
+                  static_cast<int16_t>(bottomInset + kBooksFooterH + readoutReserved), 0});
 
   if (!degraded) buildTabBar(screen);
   if (bookRowCount() == 0) {
@@ -1547,20 +1553,20 @@ void LibraryListActivity::drawPositionReadout() const {
     const char* positionFormat = groupsCollapsed ? tr(STR_LIBRARY_GROUP_POSITION) : tr(STR_LIBRARY_POSITION);
     snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
   }
-  const auto& metrics = UITheme::getInstance().getMetrics();
+  constexpr int kBooksFooterH = 52;
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
   // Bottom-right of the viewable area, clear of the bezel and rounded corner.
   const Rect area = UITheme::getContentArea(renderer);
   const int right = std::max(renderer.getScreenWidth() - area.x - area.width, bottomCornerClearance());
   const int x = renderer.getScreenWidth() - right - width - SIDE_PADDING;
-  const int y = area.y + area.height - metrics.buttonHintsHeight - renderer.getLineHeight(SMALL_FONT_ID);
+  const int y = area.y + area.height - kBooksFooterH - renderer.getLineHeight(SMALL_FONT_ID);
   renderer.drawText(SMALL_FONT_ID, x, y, buf, true);
 }
 
 const char* LibraryListActivity::headerTitle() const {
   if (!headerSearchTitle.empty()) return headerSearchTitle.c_str();
   if (!headerShelfTitle.empty()) return headerShelfTitle.c_str();
-  return degraded ? "LIB // UNSORTED" : "LIB // INDEX";
+  return degraded ? "BOOKS // UNSORTED" : "BOOKS // INDEX";
 }
 
 void LibraryListActivity::drawHoldHelp() const {
@@ -1576,11 +1582,11 @@ void LibraryListActivity::drawHoldHelp() const {
     help = tr(STR_LIBRARY_HOLD_GROUPS);
   if (!help) return;
 
-  const auto& metrics = UITheme::getInstance().getMetrics();
+  constexpr int kBooksFooterH = 52;
   const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
   const Rect area = UITheme::getContentArea(renderer);
   const int left = std::max(area.x, bottomCornerClearance());
-  const int y = area.y + area.height - metrics.buttonHintsHeight - lineHeight;
+  const int y = area.y + area.height - kBooksFooterH - lineHeight;
   GUI.drawHelpText(renderer,
                    Rect{left + SIDE_PADDING, y, renderer.getScreenWidth() / 2 - left - SIDE_PADDING, lineHeight}, help);
 }
@@ -1596,7 +1602,6 @@ void LibraryListActivity::drawLibraryTabIcons() const {
   if (degraded || lastTabSlotsRect.width <= 0 || lastTabSlotsRect.height <= 0) return;
   const int count = tabCount();
   if (count <= 0) return;
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const bool focused = tabsFocused();
   const int slotW = lastTabSlotsRect.width / count;
   const int slotY = lastTabSlotsRect.y;
@@ -1608,8 +1613,8 @@ void LibraryListActivity::drawLibraryTabIcons() const {
     const int sx = lastTabSlotsRect.x + i * slotW;
     const int ix = sx + (slotW - contentW) / 2;
     const int iy = slotY + (slotH - 16) / 2;
-    // Match UiTabListActivity active pill polarity (white icon on solid dark pill, black icon otherwise).
-    const bool iconInk = selected ? !(focused || metrics.tabPillFullSlot) : true;
+    // Match crisp 1-bit UiTabListActivity polarity: white icon on solid black focused pill, black otherwise.
+    const bool iconInk = !(selected && focused);
     drawTabVectorIcon(renderer, i, ix, iy, iconInk);
     if (showArrow) {
       drawSortTriangle(renderer, ix + 21, iy + 6, isDescendingTab(i, descendingTabs), iconInk);
@@ -1622,13 +1627,12 @@ void LibraryListActivity::drawFooter() {
   drawPositionReadout();
   drawHoldHelp();
 
-  const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty();
-  const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
-  const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
-  const bool canSearch = tabsFocused() && !degraded;
-  const auto labels = mappedInput.mapLabels(backLabel, tabsFocused() ? tr(STR_TOGGLE) : confirmLabel,
-                                            canSearch ? tr(STR_SEARCH) : tr(STR_DIR_UP), tr(STR_DIR_DOWN));
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  const x4c::Palette p = x4c::makePalette(0u);  // White canvas; UiListActivity inverts once for Night Ink.
+  const char* backLabel = "Back";
+  const char* confirmLabel = tabsFocused() ? "Tab" : (groupsCollapsed ? tr(STR_SELECT) : "Open");
+  const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, "Shelf", degraded ? "" : "Search");
+  x4c::chrome::drawFooter(renderer, renderer.getScreenWidth(), renderer.getScreenHeight(), 52, labels.btn1,
+                          labels.btn2, labels.btn3, labels.btn4, p, SMALL_FONT_ID);
 }
 
 // --- X4C Genre sidecar cache (GRN1 + CRC32) & sort persistence -------------
@@ -1986,11 +1990,11 @@ void LibraryListActivity::rebuildShelfLists() {
   }
   const char* secName = headerSectionName(activeTabIndex);
   if (isReadTab()) {
-    headerShelfTitle = std::string(secName) + " (" + std::to_string(readEntries.size()) + ")";
+    headerShelfTitle = std::string("BOOKS // ") + secName + " (" + std::to_string(readEntries.size()) + ")";
   } else if (degraded) {
-    headerShelfTitle = std::string(tr(STR_LIBRARY_TITLE_UNSORTED)) + " (" + std::to_string(activeBookTotal) + ")";
+    headerShelfTitle = std::string("BOOKS // UNSORTED (") + std::to_string(activeBookTotal) + ")";
   } else {
-    headerShelfTitle = std::string(secName) + " (" + std::to_string(activeBookTotal) + ")";
+    headerShelfTitle = std::string("BOOKS // ") + secName + " (" + std::to_string(activeBookTotal) + ")";
   }
   applyFilter();
 }

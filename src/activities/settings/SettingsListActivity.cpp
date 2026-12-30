@@ -8,6 +8,7 @@
 
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
+#include "SetDateTimeActivity.h"
 #include "activities/ActivityManager.h"
 #include "activities/X4cTheme.h"
 #include "components/UITheme.h"
@@ -25,18 +26,20 @@ constexpr int16_t ICON_SIZE = 32;
 constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
     &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
 };
-// Exact v12.7 SYS // SYSTEM top-level order:
-// 01 File Transfer, 02 File Browser, 03 Display, 04 Reader, 05 Controls, 06 Library, 07 Connectivity, 08 System
+// X4C OS v14.0 SYS // SYSTEM — strictly device & files (9 items):
+// 01 File Transfer, 02 File Browser, 03 Display & Theme, 04 Reader, 05 Controls,
+// 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual
 constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
-    "File Transfer", "File Browser", "Display",      "Reader",
-    "Controls",      "Library",      "Connectivity", "System",
+    "File Transfer",        "File Browser", "Display & Theme", "Reader", "Controls",
+    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual",
 };
 constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
-    "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper, "EPUB",
 };
 constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
-    SettingsSection::End,     SettingsSection::End,    SettingsSection::Display, SettingsSection::Reader,
-    SettingsSection::Controls, SettingsSection::Library, SettingsSection::Network, SettingsSection::General,
+    SettingsSection::End,     SettingsSection::End, SettingsSection::Display, SettingsSection::Reader,
+    SettingsSection::Controls, SettingsSection::End, SettingsSection::End,    SettingsSection::End,
+    SettingsSection::End,
 };
 }  // namespace
 
@@ -104,8 +107,24 @@ void SettingsListActivity::activateIndex(const int index) {
     activityManager.goToFileBrowser();
     return;
   }
-  if (index >= 2 && index < kSystemMenuCount) {
+  if (index >= 2 && index <= 4) {
     openSection(kSysSections[index]);
+    return;
+  }
+  if (index == 5) {
+    activityManager.goToSleepManager(true);
+    return;
+  }
+  if (index == 6) {
+    activityManager.pushActivity(std::make_unique<SetDateTimeActivity>(renderer, mappedInput));
+    return;
+  }
+  if (index == 7) {
+    activityManager.goToDiagnostics(true);
+    return;
+  }
+  if (index == 8) {
+    activityManager.goToReader("/inkcards/docs/user_manual.epub");
   }
 }
 

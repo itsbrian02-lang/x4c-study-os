@@ -47,8 +47,6 @@
 namespace {
 const char* homeThemeName(uint8_t id) { return (id == 1u) ? "NIGHT" : "PAPER"; }
 
-const char* homeSleepModeName(uint8_t m) { return (m == inkcards::kSleepModePin) ? "PIN" : "CYCLE"; }
-
 void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
   inkcards::SystemPrefs prefs;
   (void)x4c::loadSystemPrefs(prefs);
@@ -278,7 +276,7 @@ int HomeActivity::getMenuItemCount() const {
     if (slotItem() != HomeMenuItem::NONE) count++;
     return count;
   }
-  // X4C 2x3 Home command grid always has 6 tiles (01 SHELF..06 SYSTEM), zero ghost 7th slot.
+  // X4C 2x3 Home command grid always has 6 tiles (01 BOOKS..06 SYSTEM), zero ghost 7th slot.
   return static_cast<int>(recentBooks.size()) + 6;
 }
 
@@ -685,10 +683,8 @@ void HomeActivity::loop() {
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
     switch (indexToMenuItem(menuIndex, slotItem())) {
       case HomeMenuItem::FILE_BROWSER:
-        activityManager.goToReadShelf();
-        break;
       case HomeMenuItem::LIBRARY:
-        onLibraryOpen();
+        activityManager.goToBooks();
         break;
       case HomeMenuItem::PLUGINS:
         onPluginsOpen();
@@ -705,8 +701,11 @@ void HomeActivity::loop() {
       case HomeMenuItem::INKCARDS:
         activityManager.goToInkCards();
         break;
-      case HomeMenuItem::READ_HUB:
-        activityManager.goToGames();
+      case HomeMenuItem::JOURNAL:
+        activityManager.goToJournal();
+        break;
+      case HomeMenuItem::STATS:
+        activityManager.goToStatsFromHome();
         break;
       default:
         break;
@@ -732,42 +731,23 @@ void HomeActivity::loop() {
       return;
     }
     buttonNavigator.onNext([this] {
-      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 7);
+      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 5);
       requestUpdate();
     });
     buttonNavigator.onPrevious([this] {
-      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 7);
+      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 5);
       requestUpdate();
     });
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       const int pick = quickCmdSel;
       if (pick == 0) {
-        quickCmdOpen = false;
-        activityManager.goToSleep(false);
-        return;
-      }
-      if (pick == 1) {
-        quickCmdOpen = false;
-        activityManager.goToInkCards();
-        return;
-      }
-      if (pick == 2) {
-        quickCmdOpen = false;
-        activityManager.goToGames();
-        return;
-      }
-      if (pick == 3) {
         homeThemeId = (homeThemeId == 1u) ? 0u : 1u;
         saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
+        quickCmdOpen = false;
         requestUpdate();
         return;
       }
-      if (pick == 4) {
-        quickCmdOpen = false;
-        activityManager.goToMorningEdition();
-        return;
-      }
-      if (pick == 5) {
+      if (pick == 1) {
         // NEW DAY: offline-proof +1 logical day rollover.
         if (x4c::batteryAllowsWrite()) {
           inkcards::ReadingStats rs;
@@ -784,12 +764,20 @@ void HomeActivity::loop() {
         requestUpdate();
         return;
       }
-      if (pick == 6) {
-        homeSleepPolarityMode = (homeSleepPolarityMode == inkcards::kSleepModePin) ? inkcards::kSleepModeCycle
-                                                                                    : inkcards::kSleepModePin;
-        SleepActivity::setSleepPolarityMode(homeSleepPolarityMode);
-        saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
+      if (pick == 2) {
+        quickCmdOpen = false;
+        activityManager.goToFileTransfer();
+        return;
+      }
+      if (pick == 3) {
+        quickCmdOpen = false;
+        forceFullRefreshOnce = true;
         requestUpdate();
+        return;
+      }
+      if (pick == 4) {
+        quickCmdOpen = false;
+        activityManager.goToSleep(false);
         return;
       }
       return;
@@ -970,7 +958,7 @@ void HomeActivity::render(RenderLock&&) {
     firstRenderDone = true;
     return;
   }
-  // X4C OS v13.0 HomeActivity
+  // X4C OS v14.0 HomeActivity
   const auto p = x4c::makePalette(homeThemeId);
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
@@ -1131,8 +1119,8 @@ void HomeActivity::render(RenderLock&&) {
     int iconKind;
   };
   const std::vector<TileSpec> tiles = {
-      {"SHELF", 0},    {"LIBRARY", 1},  {"NEWS", 2},
-      {"INKCARDS", 3}, {"READ HUB", 4}, {"SYSTEM", 5},
+      {"BOOKS", 0}, {"NEWS", 1},  {"STUDY", 2},
+      {"JOURNAL", 3}, {"STATS", 4}, {"SYSTEM", 5},
   };
 
   const int cols = 2;
@@ -1164,11 +1152,11 @@ void HomeActivity::render(RenderLock&&) {
     const int lx = tx + (sel ? 62 : 60);
     const int ly = ty + (rowH - labelLh) / 2;
     renderer.drawText(UI_10_FONT_ID, lx, ly, tiles[i].label, fg, EpdFontFamily::BOLD);
-    // Quiet right-aligned instrument index numeral (01..06), plus READY dot on 03 MORNING ED.
+    // Quiet right-aligned instrument index numeral (01..06), plus READY dot on 02 NEWS.
     char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
     const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxBuf, EpdFontFamily::REGULAR);
     renderer.drawText(SMALL_FONT_ID, tx + cw - iw - 16, ty + (rowH - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
-    if (i == 2 && homeMorningEdReady) {
+    if (i == 1 && homeMorningEdReady) {
       renderer.fillRect(tx + cw - iw - 28, ty + (rowH / 2) - 3, 6, 6, fg);
     }
   }
@@ -1218,10 +1206,11 @@ void HomeActivity::render(RenderLock&&) {
     streamHomeLeafBin(renderer, leafPath, leafX, bandY, bandH, p.ink, isNight);
   }
 
-  // Quick-Command Overlay (hold Select)
+  // Quick-Command Overlay (hold Select) — 5 instant actions only.
   if (quickCmdOpen) {
     const int ow = std::min(340, innerW - 12);
-    const int oh = 350;
+    const int rowH = 44;
+    const int oh = 44 + 5 * rowH + 14;
     const int ox = (pageWidth - ow) / 2;
     const int oy = (pageHeight - hintH - oh) / 2;
     renderer.fillRect(ox - 4, oy - 4, ow + 8, oh + 8, p.bg);
@@ -1230,13 +1219,10 @@ void HomeActivity::render(RenderLock&&) {
     const std::string tTag = homeThemeName(homeThemeId);
     const int tw = renderer.getTextWidth(SMALL_FONT_ID, tTag.c_str(), EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
-    const std::string sTag = homeSleepModeName(homeSleepPolarityMode);
-    static const char* kCmds[7] = {"SLEEP NOW", "INKCARDS", "READ HUB", "THEME TOGGLE",
-                                   "MORNING ED.", "NEW DAY (+1)", "SLEEP MODE"};
-    const char* kTags[7] = {"SLP", "DECK", "HUB", tTag.c_str(), "NEWS", "DAY+", sTag.c_str()};
+    static const char* kCmds[5] = {"TOGGLE NIGHT INK", "NEW DAY (+1)", "QUICK TRANSFER", "FULL REFRESH", "SLEEP NOW"};
+    const char* kTags[5] = {tTag.c_str(), "DAY+", "XFER", "REFR", "SLP"};
     const int rowY0 = oy + 44;
-    const int rowH = 42;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 5; ++i) {
       x4c::drawIndexRow(renderer, ox + 12, rowY0 + i * rowH, ow - 24, rowH, i + 1, kCmds[i], kTags[i],
                         i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
     }
@@ -1253,9 +1239,11 @@ void HomeActivity::render(RenderLock&&) {
                          quickCmdOpen || !recentBooks.empty());
 
   const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != homeThemeId);
-  renderer.displayBuffer(themeChanged ? HalDisplay::FULL_REFRESH
-                                      : ((cleanInitialRefresh && !firstRenderDone) ? HalDisplay::HALF_REFRESH
-                                                                                   : HalDisplay::FAST_REFRESH));
+  const bool wantFull = themeChanged || forceFullRefreshOnce;
+  forceFullRefreshOnce = false;
+  renderer.displayBuffer(wantFull ? HalDisplay::FULL_REFRESH
+                                  : ((cleanInitialRefresh && !firstRenderDone) ? HalDisplay::HALF_REFRESH
+                                                                               : HalDisplay::FAST_REFRESH));
   lastRenderedThemeId = homeThemeId;
   firstRenderDone = true;
   if (!recentsLoaded && !recentsLoading) {

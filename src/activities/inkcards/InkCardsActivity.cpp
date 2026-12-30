@@ -207,6 +207,7 @@ bool InkCardsActivity::saveConfig() {
 
 namespace {
 bool s_openReadingStatsNext = false;
+bool s_openReadingStatsFromHome = false;
 int s_lastDeckSel = 0;
 
 bool saveDeckShuffleAndCadence(bool shuffleOn, uint8_t cadenceIdx) {
@@ -241,7 +242,10 @@ bool loadReviewStoreWithBak(const std::string& rev, inkcards::ReviewStore& st) {
 }
 }  // namespace
 
-void InkCardsActivity::openReadingStatsNext() { s_openReadingStatsNext = true; }
+void InkCardsActivity::openReadingStatsNext(bool fromHome) {
+  s_openReadingStatsNext = true;
+  s_openReadingStatsFromHome = fromHome;
+}
 
 void InkCardsActivity::onEnter() {
   LOG_INF("INK", "onEnter start");
@@ -249,7 +253,7 @@ void InkCardsActivity::onEnter() {
   flipsSinceFullRefresh = 0;
   dayOverride = 0;
   hasUndo = false;
-  statsFromReadHub = false;
+  statsFromHome = false;
   uiThemeId = 1u;
   {
     inkcards::SystemPrefs prefs;
@@ -271,9 +275,9 @@ void InkCardsActivity::onEnter() {
   LOG_INF("INK", "onEnter show count=%u", static_cast<unsigned>(decks.size()));
   if (s_openReadingStatsNext) {
     s_openReadingStatsNext = false;
-    statsFromReadHub = true;
-    statsShowReading = true;
-    statsWindowMode = 1u;  // default to 30D when entering Reading Stats
+    statsFromHome = s_openReadingStatsFromHome;
+    s_openReadingStatsFromHome = false;
+    statsTab = 0u;  // default to WEEK on unified 5-tab STATS
     computeGlobalStats();
     show(Screen::Stats);
   } else {
@@ -943,14 +947,13 @@ void InkCardsActivity::loop() {
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
     if (screen == Screen::Decks) {
-      statsFromReadHub = false;
-      statsShowReading = false;
+      statsFromHome = false;
+      statsTab = 4u;  // CARDS tab when opened from 03 STUDY
       computeGlobalStats();
       return show(Screen::Stats);
     }
     if (screen == Screen::Stats) {
-      if (statsShowReading) statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
-      else statsShowReading = true;
+      statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
       return requestUpdate();
     }
     if (screen == Screen::Tools) {
@@ -1000,8 +1003,8 @@ void InkCardsActivity::loop() {
     }
     if (screen == Screen::Decks) return onGoHome();
     if (screen == Screen::Stats) {
-      if (statsFromReadHub) {
-        activityManager.goToGames();
+      if (statsFromHome) {
+        activityManager.goHome(HomeMenuItem::STATS);
         return;
       }
       return show(Screen::Decks);
@@ -1034,24 +1037,18 @@ void InkCardsActivity::loop() {
     }
     case Screen::Stats:
       if (slot == 0) {
-        if (statsFromReadHub) {
-          activityManager.goToGames();
+        if (statsFromHome) {
+          activityManager.goHome(HomeMenuItem::STATS);
           return;
         }
         return show(Screen::Decks);
       }
-      if (slot == 1 && statsShowReading) {
-        statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
+      if (slot == 1) {
+        statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
       } else if (slot == 2) {
-        statsShowReading = !statsShowReading;
-      } else if (slot == 3) {
-        if (statsShowReading) {
-          statsWindowMode = static_cast<uint8_t>((statsWindowMode + 1u) % 3u);
-        } else {
-          statsShowReading = true;
-        }
+        statsTab = static_cast<uint8_t>((statsTab + 4u) % 5u);
       } else {
-        statsShowReading = !statsShowReading;
+        statsTab = (statsTab == 4u) ? 0u : 4u;
       }
       return requestUpdate();
     case Screen::Modes: {
@@ -1265,7 +1262,7 @@ void InkCardsActivity::render(RenderLock&&) {
       const char* sortLbl = deckSortMode == 1u ? "LAST" : "A-Z";
       const std::string badge = total > 10 ? (std::string(sortLbl) + " P" + std::to_string(page) + "/" + std::to_string(pages))
                                            : (std::string(sortLbl) + " " + std::to_string(total));
-      x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// DECKS", badge.c_str(), "STATS>", false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "STUDY", "// DECKS", badge.c_str(), "STATS>", false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       if (decks.empty()) {
         x4c::drawCardFrame(renderer, pad, y + 12, innerW, 110, p, false);
@@ -1290,7 +1287,71 @@ void InkCardsActivity::render(RenderLock&&) {
       uint32_t readPulse[7];
       for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
       const int pulseH = 66;
-      if (statsShowReading) {
+      if (statsTab == 3u) {
+        // BOOKS tab: full Book Ledger breakdown from books_stats.rev (BKLD v2)
+        x4c::drawStatusBar(renderer, screenW, "STATS", "// BOOKS", "4/5", "LEDGER", false, 0u, p,
+                           UI_10_FONT_ID, SMALL_FONT_ID);
+        uint32_t ratedCount = 0u;
+        uint32_t ratingSum = 0u;
+        uint32_t omnibusDoneTotal = 0u;
+        uint32_t totalBookPages = 0u;
+        uint32_t totalBookSecs = 0u;
+        for (const auto& br : bookLedger.records()) {
+          totalBookPages += br.pagesRead;
+          totalBookSecs += br.totalSeconds;
+          if (br.rating >= 1u && br.rating <= 5u) {
+            ++ratedCount;
+            ratingSum += br.rating;
+          }
+          if (br.omnibusSubCount >= 2u) {
+            omnibusDoneTotal += br.completedSubBookCount();
+          }
+        }
+        std::string avgRatingStr = "--";
+        if (ratedCount > 0u) {
+          const uint32_t tenths = (ratingSum * 10u) / ratedCount;
+          avgRatingStr = std::to_string(tenths / 10u) + "." + std::to_string(tenths % 10u) + "*";
+        }
+        x4c::drawCardFrame(renderer, pad, y, innerW, 96, p, false);
+        const std::string bKpi = std::to_string(bookLedger.totalFinishedCredits()) + " finished  |  " +
+                                 std::to_string(bookLedger.recordCount()) + " tracked";
+        renderer.drawText(UI_12_FONT_ID, pad + 14, y + 14, bKpi.c_str(), p.ink, EpdFontFamily::BOLD);
+        const std::string bSub1 = "TIME: " + (totalBookSecs < 60u ? std::string("0m")
+                                                                  : inkcards::ReadingStats::formatDuration(totalBookSecs / 60u)) +
+                                  "   PAGES: " + std::to_string(totalBookPages);
+        const std::string bSub2 = "RATED: " + std::to_string(ratedCount) + " (AVG " + avgRatingStr +
+                                  ")   OMNIBUS: " + std::to_string(omnibusDoneTotal);
+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 48, bSub1.c_str(), p.ink);
+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 70, bSub2.c_str(), p.ink);
+        y += 110;
+        const auto top = bookLedger.topBooks(9u);
+        if (top.empty()) {
+          renderer.drawText(SMALL_FONT_ID, pad, y + 12, "Read a book session to populate ledger.", p.ink);
+        } else {
+          for (size_t i = 0u; i < top.size(); ++i) {
+            if (y + 46 > maxBottomY) break;
+            const auto& br = top[i];
+            const std::string dur = br.totalMinutes() == 0u ? std::string("<1m")
+                                                            : inkcards::ReadingStats::formatDuration(br.totalMinutes());
+            std::string badge;
+            if (br.rating >= 1u && br.rating <= 5u) badge += std::to_string(br.rating) + "* ";
+            if (br.omnibusSubCount >= 2u) {
+              badge += std::to_string(br.completedSubBookCount()) + "/" + std::to_string(br.omnibusSubCount) + " ";
+            } else if (br.isFinished()) {
+              badge += "DONE ";
+            }
+            badge += dur;
+            x4c::drawIndexRow(renderer, pad, y, innerW, 44, static_cast<int>(i + 1),
+                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), false, p, UI_10_FONT_ID,
+                              SMALL_FONT_ID);
+            y += 46;
+          }
+        }
+        set("Back", "Cards", "Prev", "Cards");
+        break;
+      }
+      if (statsTab <= 2u) {
+        const uint8_t statsWindowMode = statsTab;
         readingStats.sanitizeYearlyBuckets();
         const uint32_t effGoal = readingStats.dailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
                                      ? readingStats.dailyGoalMinutes
@@ -1342,10 +1403,10 @@ void InkCardsActivity::render(RenderLock&&) {
           if (mv >= effGoal) ++goalDays30;
         }
 
-        // Tab order: 0=WEEK 1/3, 1=30D 2/3, 2=YEAR 3/3
+        // Tab order: 0=WEEK 1/5, 1=30D 2/5, 2=YEAR 3/5, 3=BOOKS 4/5, 4=CARDS 5/5
         const char* modeHdr = (statsWindowMode == 0u) ? "// WEEK" : (statsWindowMode == 2u ? "// YEAR" : "// 30-DAY");
-        const char* tabLbl = (statsWindowMode == 0u) ? "WEEK 1/3" : (statsWindowMode == 2u ? "YEAR 3/3" : "30D 2/3");
-        const char* nextBtn = (statsWindowMode == 0u) ? "30D" : (statsWindowMode == 1u ? "Year" : "Week");
+        const char* tabLbl = (statsWindowMode == 0u) ? "WEEK 1/5" : (statsWindowMode == 2u ? "YEAR 3/5" : "30D 2/5");
+        const char* nextBtn = (statsWindowMode == 0u) ? "30D" : (statsWindowMode == 1u ? "Year" : "Books");
         x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, "READ", tabLbl, false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
 
@@ -1507,12 +1568,12 @@ void InkCardsActivity::render(RenderLock&&) {
             y += 42;
           }
         }
-        set("Back", nextBtn, "Cards", "Window");
+        set("Back", nextBtn, "Prev", "Cards");
         break;
       }
       const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
       const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
-      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "TAB 1/2", false, 0u, p,
+      x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", rankBadge(reviews), "CARDS 5/5", false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
                          "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
@@ -1564,7 +1625,7 @@ void InkCardsActivity::render(RenderLock&&) {
         y += 16;
       }
       drawBarChart("7-DAY STUDY ACTIVITY", globalStats.last7Days);
-      set("Back", "Reading", "Reading", "Reading");
+      set("Back", "Next", "Prev", "Week");
       break;
     }
     case Screen::Modes: {

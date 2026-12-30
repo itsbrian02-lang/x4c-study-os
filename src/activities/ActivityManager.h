@@ -19,7 +19,7 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS, GAMES, READ_HUB, STATS_30D };
+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, INKCARDS, JOURNAL, STATS };
 
 /**
  * ActivityManager
@@ -90,9 +90,11 @@ class ActivityManager {
   // goTo... functions are convenient wrapper for replaceActivity()
   void goToFileTransfer();
   void goToInkCards();
-  void goToGames();
+  void goToBooks();
   void goToReadShelf();
   void goToMorningEdition();
+  void goToJournal();
+  void goToStatsFromHome();
   void goToSleepManager(bool push = false);
   void goToDiagnostics(bool push = false);
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)

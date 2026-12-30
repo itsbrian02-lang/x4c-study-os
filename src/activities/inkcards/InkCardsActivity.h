@@ -88,9 +88,8 @@ class InkCardsActivity final : public Activity {
   GlobalStats globalStats;
   inkcards::ReadingStats readingStats;
   inkcards::BookLedger bookLedger;
-  bool statsShowReading = false;
-  bool statsFromReadHub = false;
-  uint8_t statsWindowMode = 0u;  // 0=WEEK (1/3), 1=30D (2/3), 2=YEAR (3/3)
+  bool statsFromHome = false;
+  uint8_t statsTab = 0u;  // 0=WEEK, 1=30D, 2=YEAR, 3=BOOKS, 4=CARDS
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
   uint8_t refreshCadenceIdx = 0u;
@@ -162,7 +161,7 @@ class InkCardsActivity final : public Activity {
   void drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total);
 
  public:
-  static void openReadingStatsNext();
+  static void openReadingStatsNext(bool fromHome = true);
   InkCardsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
       : Activity("InkCards", renderer, mappedInput) {}
   void onEnter() override;

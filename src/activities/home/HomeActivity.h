@@ -48,6 +48,7 @@ class HomeActivity final : public Activity {
   bool quickCmdOpen = false;
   int quickCmdSel = 0;
   bool quickCmdSuppressRelease = false;
+  bool forceFullRefreshOnce = false;
   bool coverRendered = false;      // Track if cover has been rendered once
   bool coverBufferStored = false;  // Track if cover buffer is stored
   uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
@@ -71,17 +72,18 @@ class HomeActivity final : public Activity {
     (void)slot;
     switch (item) {
       case HomeMenuItem::FILE_BROWSER:
-        return 0;  // 01 SHELF
       case HomeMenuItem::LIBRARY:
-        return 1;  // 02 LIBRARY
+        return 0;  // 01 BOOKS
       case HomeMenuItem::FILE_TRANSFER:
       case HomeMenuItem::OPDS_BROWSER:
       case HomeMenuItem::PLUGINS:
-        return 2;  // 03 NEWS
+        return 1;  // 02 NEWS
       case HomeMenuItem::INKCARDS:
-        return 3;  // 04 INKCARDS
-      case HomeMenuItem::READ_HUB:
-        return 4;  // 05 READ HUB
+        return 2;  // 03 STUDY
+      case HomeMenuItem::JOURNAL:
+        return 3;  // 04 JOURNAL
+      case HomeMenuItem::STATS:
+        return 4;  // 05 STATS
       case HomeMenuItem::SETTINGS_MENU:
         return 5;  // 06 SYSTEM
       default:
@@ -94,15 +96,15 @@ class HomeActivity final : public Activity {
     (void)slot;
     switch (idx) {
       case 0:
-        return HomeMenuItem::FILE_BROWSER;   // 01 SHELF
+        return HomeMenuItem::FILE_BROWSER;   // 01 BOOKS
       case 1:
-        return HomeMenuItem::LIBRARY;        // 02 LIBRARY
+        return HomeMenuItem::FILE_TRANSFER;  // 02 NEWS
       case 2:
-        return HomeMenuItem::FILE_TRANSFER;  // 03 MORNING ED.
+        return HomeMenuItem::INKCARDS;       // 03 STUDY
       case 3:
-        return HomeMenuItem::INKCARDS;       // 04 INKCARDS
+        return HomeMenuItem::JOURNAL;        // 04 JOURNAL
       case 4:
-        return HomeMenuItem::READ_HUB;       // 05 READ HUB
+        return HomeMenuItem::STATS;          // 05 STATS
       case 5:
         return HomeMenuItem::SETTINGS_MENU;  // 06 SYSTEM
       default:

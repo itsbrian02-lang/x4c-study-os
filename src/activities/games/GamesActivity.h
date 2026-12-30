@@ -8,11 +8,14 @@
 
 #include "activities/Activity.h"
 
-// Reading Hub, 3D Bookshelf, Morning Edition viewer, Highlights, Sleep Art Manager & Diagnostics.
+// Focused X4C OS v14.0 screen host (filename retained to avoid churn across
+// upstream build/audit manifests):
+//   ReadShelf (01 BOOKS 3D shelf), MorningEdition (02 NEWS), Journal (04 JOURNAL:
+//   Highlights, Field Notes, Ratings & Finished Log), SleepManager/SleepGallery, Diagnostics.
 class GamesActivity final : public Activity {
  public:
   enum class LaunchMode : uint8_t {
-    ReadHub,
+    Journal,
     ReadShelf,
     MorningEdition,
     SleepManager,
@@ -21,19 +24,21 @@ class GamesActivity final : public Activity {
 
  private:
   enum class Screen : uint8_t {
-    ReadHub,
+    Journal,
     ReadShelf,
     MorningEdition,
     HighlightsView,
+    FieldNotesView,
+    RatingsLog,
     SleepGallery,
     SleepManager,
     Diagnostics,
   };
 
-  LaunchMode launchMode = LaunchMode::ReadHub;
+  LaunchMode launchMode = LaunchMode::Journal;
   bool directSubScreen = false;
-  Screen screen = Screen::ReadHub;
-  int readHubSel = 0;
+  Screen screen = Screen::Journal;
+  int journalSel = 0;
   int sleepMgrSel = 0;
   int sleepPreviewIdx = 0;
   int movesSinceFullRefresh = 0;
@@ -43,16 +48,41 @@ class GamesActivity final : public Activity {
 
   inkcards::SystemPrefs prefs;
 
-  // ReadHub cached snapshot (loaded outside render)
-  uint32_t snapTodayMins = 0u;
-  uint32_t snapGoalMins = 60u;
-  uint32_t snapStreak = 0u;
+  // Journal cached summary (loaded outside render)
+  uint32_t snapHighlightCount = 0u;
+  uint32_t snapNoteCount = 0u;
+  uint32_t snapRatedCount = 0u;
   uint16_t snapBooksFin = 0u;
-  std::string readHubStatus;
 
   // Highlights viewer (/sync/highlights.md)
   std::string highlightsContent;
   size_t highlightsOffset = 0u;
+
+  // Field Notes viewer (/notes)
+  struct FieldNoteItem {
+    std::string name;
+    std::string fullPath;
+  };
+  std::vector<FieldNoteItem> fieldNotes;
+  int fieldNoteSel = 0;
+  bool fieldNoteOpen = false;
+  std::string fieldNoteContent;
+  size_t fieldNoteOffset = 0u;
+
+  // Ratings & Finished Log (cached from BookLedger in onEnter; paths resolved once)
+  struct LogEntry {
+    uint32_t bookHash = 0u;
+    std::string title;
+    std::string path;
+    uint32_t minutes = 0u;
+    uint8_t rating = 0u;
+    uint8_t progress = 0u;
+    bool finished = false;
+    uint8_t omniDone = 0u;
+    uint8_t omniTotal = 0u;
+  };
+  std::vector<LogEntry> ratingsLog;
+  int ratingsSel = 0;
 
   // Diagnostics self-test & asset health
   std::string selfTestResult = "Press Test SD to verify CRC32";
@@ -97,13 +127,16 @@ class GamesActivity final : public Activity {
   std::vector<std::string> cachedHeadlines;
 
   void savePrefs();
-  void refreshReadHubSnapshot();
+  void refreshJournalSnapshot();
   void rebuildShelfView();
   void loadReadShelf();
   void resolveShelfCovers();
   void loadMorningEditions();
   void refreshMorningHeadlines();
   void loadHighlights();
+  void loadFieldNotes();
+  void openSelectedFieldNote();
+  void loadRatingsLog();
   void refreshDiagnosticsAssets(bool scanFreeSpace = false);
   void runSelfTest();
   void show(Screen s);
@@ -111,7 +144,7 @@ class GamesActivity final : public Activity {
 
  public:
   explicit GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                         LaunchMode mode = LaunchMode::ReadHub)
+                         LaunchMode mode = LaunchMode::Journal)
       : Activity("Games", renderer, mappedInput), launchMode(mode) {}
   void onEnter() override;
   void onExit() override;
