@@ -1,0 +1,49 @@
+"""PlatformIO build middleware for [env:x4c] to drop unused upstream source files.
+
+Excludes:
+  - Non-X4C FreeInkDisplay panel drivers (keeps Ssd1677Driver, Uc8179Driver,
+    Uc8279X4Driver, UcVcom, EpdBus, and FreeInkDisplay for all X4 Classic batches)
+  - Unused NimBLE-Arduino Mesh stack sources (BLE HID page turner never uses Mesh)
+  - Dessen RV32IM sandbox sources (disabled via -DCROSSPOINT_DESSEN_APPS=0 on x4c)
+"""
+
+from pathlib import Path
+
+Import("env")
+
+_UNUSED_DISPLAY_DRIVERS = frozenset({
+    "ed2208m5driver.cpp",
+    "epdiydriver.cpp",
+    "it8951driver.cpp",
+    "lgfxepddriver.cpp",
+    "m5officialdriver.cpp",
+    "papermonodriver.cpp",
+    "ssd2677driver.cpp",
+    "uc8179e1001driver.cpp",
+    "uc8253murphydriver.cpp",
+    "uc8253x3driver.cpp",
+    "uc8279driver.cpp",
+    "uc8279ca4driver.cpp",
+})
+
+_SKIP_COUNTS = {"display": 0, "nimble_mesh": 0, "dessen": 0}
+
+
+def _prune_x4c_node(node):
+    norm = node.get_path().replace("\\", "/").lower()
+    name = Path(norm).name
+    if "/freeinkdisplay/" in norm and "/driver/" in norm and name in _UNUSED_DISPLAY_DRIVERS:
+        _SKIP_COUNTS["display"] += 1
+        return None
+    if "/nimble-arduino/" in norm and "/nimble/host/mesh/" in norm:
+        _SKIP_COUNTS["nimble_mesh"] += 1
+        return None
+    if "/dessen/" in norm and ("/freeink/" in norm or "/vm/" in norm):
+        _SKIP_COUNTS["dessen"] += 1
+        return None
+    return node
+
+
+if env.get("PIOENV") == "x4c":
+    env.AddBuildMiddleware(_prune_x4c_node)
+    print("prune_x4c_deps: active for [env:x4c] (drops non-X4C panel drivers, NimBLE Mesh, Dessen)")
