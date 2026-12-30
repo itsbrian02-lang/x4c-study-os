@@ -40,5 +40,5 @@ flake.*
 # X4C Study OS local Python/sync artifacts
 *.pyc
 *.pyo
-sync/
-sync/backups/
+/sync/
+/sync/backups/
