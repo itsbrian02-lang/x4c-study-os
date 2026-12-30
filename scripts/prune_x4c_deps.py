@@ -29,8 +29,23 @@ _UNUSED_DISPLAY_DRIVERS = frozenset({
 _SKIP_COUNTS = {"display": 0, "nimble_mesh": 0, "dessen": 0}
 
 
+def _resolve_node_path(node):
+    if hasattr(node, "get_path"):
+        return node.get_path()
+    if hasattr(node, "__len__") and len(node) > 0:
+        first = node[0]
+        if hasattr(first, "sources") and first.sources and hasattr(first.sources[0], "get_path"):
+            return first.sources[0].get_path()
+        if hasattr(first, "get_path"):
+            return first.get_path()
+    return None
+
+
 def _prune_x4c_node(node):
-    norm = node.get_path().replace("\\", "/").lower()
+    raw_path = _resolve_node_path(node)
+    if not isinstance(raw_path, str):
+        return node
+    norm = raw_path.replace("\\", "/").lower()
     name = Path(norm).name
     if "/freeinkdisplay/" in norm and "/driver/" in norm and name in _UNUSED_DISPLAY_DRIVERS:
         _SKIP_COUNTS["display"] += 1
