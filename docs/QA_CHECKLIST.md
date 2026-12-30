@@ -1,9 +1,10 @@
-# X4C Study OS v12.10 — Hardware QA & Soak Checklist
+# X4C Study OS v12.11 — Hardware QA & Soak Checklist
 
 Target hardware: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash, 8 MB PSRAM, 800×480 monochrome e-ink, button-only.
 
 ## 1. Boot, Safe Mode, Diagnostics & Refresh Calibration
-- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.10 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] Cold boot renders custom framed woodcut leaf splash (`X4C // OS`, `v12.11 // FIRMWARE BOOT`, hero shrinking-joint battery meter).
+- [ ] **v12.11 Legacy `(day / 30) % 12` October Bucket Migration:** Confirm `ReadingStats::sanitizeYearlyBuckets()` rebuilds `yearlyMinutes` / `yearlyPages` from the 30-day rolling history whenever `rollingMonthlyMinutes() >= totalMinutes` (or `monthlyPages() >= totalPages`), moving the legacy `[9]` (Oct) minutes/pages (`116m` / `291p`) into `[11]` (Dec) even when `sum(yearlyMinutes) == totalMinutes`.
 - [ ] **v12.10 Tightened `PRESS // MORNING ED.` Headlines:** Confirm TOC extractor skips Roman-numeral prefixes (`I. `..`X. `), section/boilerplate names (`Front Page`, `Corroborated Wire`, etc.), and entries `< 18` chars; displays up to **5** real headlines (`cachedHeadlines[5][96]`) in `SMALL_FONT_ID` wrapped to 2 lines cleanly filling the broadsheet card.
 - [ ] **v12.9 Photo-Accurate `SHELF`:** Confirm real EPUB cover BMPs render inside 3D hardcover frames for both the hero book (`230×330`) and clipped peeking side covers (`x=0..44`, `x=436..480`), V-notched hanging bookmark ribbon, `25% | 4h 13m` + `1/5 Omnibus` telemetry, floating `%` under the progress bar, vertical bottom-to-top spine titles (`drawTextRotated90CW`), `<`/`>` flanking arrows, woodgrain 3D shelf plank with brackets, and active inverted spine + pointer triangle.
 - [ ] **v12.8 `06 SYSTEM` & Unified `X4cChrome` Polarity Fix:** Confirm `06 SYSTEM`, `FILE // TRANSFER`, `FILE // BROWSE`, `SYS // <Section>`, and all borderless footers render crisp black-on-white (and white-on-black in Night Ink) with zero white-on-white blank screens.

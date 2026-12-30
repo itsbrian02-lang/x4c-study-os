@@ -2203,10 +2203,10 @@ index 0000000..8866089
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
 new file mode 100644
-index 0000000..552d3e5
+index 0000000..6f19d6a
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,566 @@
+@@ -0,0 +1,572 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2374,8 +2374,10 @@ index 0000000..552d3e5
 +  if (anchor < 10000u) return;
 +  const int curYear = civilFromEpochDay(anchor).year;
 +
-+  if (yearlyMinutesSum() > totalMinutes) {
-+    for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = 0u;
++  const uint32_t rollMins = rollingMonthlyMinutes();
++  const bool allMinsIn30d = (totalMinutes > 0u && rollMins >= totalMinutes);
++  if (yearlyMinutesSum() > totalMinutes || allMinsIn30d) {
++    uint16_t rebuiltMins[12] = {};
 +    for (uint32_t d = 0u; d < 30u; ++d) {
 +      if (anchor < d) break;
 +      const uint32_t day = anchor - d;
@@ -2383,13 +2385,16 @@ index 0000000..552d3e5
 +      const uint32_t mv = minsPerDay30[day % 30u];
 +      if (mv > 0u) {
 +        const size_t mb = yearBucket(day);
-+        yearlyMinutes[mb] = satAddU16(yearlyMinutes[mb], mv);
++        rebuiltMins[mb] = satAddU16(rebuiltMins[mb], mv);
 +      }
 +    }
++    for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = rebuiltMins[i];
 +  }
 +
-+  if (yearlyPagesSum() > totalPages) {
-+    for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = 0u;
++  const uint32_t rollPages = monthlyPages();
++  const bool allPagesIn30d = (totalPages > 0u && rollPages >= totalPages);
++  if (yearlyPagesSum() > totalPages || allPagesIn30d) {
++    uint16_t rebuiltPages[12] = {};
 +    for (uint32_t d = 0u; d < 30u; ++d) {
 +      if (anchor < d) break;
 +      const uint32_t day = anchor - d;
@@ -2397,9 +2402,10 @@ index 0000000..552d3e5
 +      const uint32_t pv = pagesPerDay30[static_cast<size_t>(29u - d)];
 +      if (pv > 0u) {
 +        const size_t mb = yearBucket(day);
-+        yearlyPages[mb] = satAddU16(yearlyPages[mb], pv);
++        rebuiltPages[mb] = satAddU16(rebuiltPages[mb], pv);
 +      }
 +    }
++    for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = rebuiltPages[i];
 +  }
 +}
 +
@@ -2775,7 +2781,7 @@ index 0000000..552d3e5
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.h b/lib/inkcards_core/ReadingStats.h
 new file mode 100644
-index 0000000..d6d3145
+index 0000000..5fcc521
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.h
 @@ -0,0 +1,113 @@
@@ -2801,8 +2807,8 @@ index 0000000..d6d3145
 +//   [120..123] todayMinutes (u32)
 +//   [124..137] minsPerDay[7] (7 * u16, [6] = today)
 +//   [138..197] pagesPerDay30[30] (30 * u16, [29] = today)
-+//   [198..221] yearlyPages[12] (12 * u16, bucket = day / 30 % 12)
-+//   [222..245] yearlyMinutes[12] (12 * u16, bucket = day / 30 % 12)
++//   [198..221] yearlyPages[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
++//   [222..245] yearlyMinutes[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
 +//   [246..249] monthlyMinutes (u32, cached sum of minsPerDay30)
 +//   [250..251] lastFinishedBookHash high16 (u16)
 +//   [252..311] minsPerDay30[30] (30 * u16 ring buffer indexed by day % 30)
@@ -5197,7 +5203,7 @@ index 0000000..715ccdc
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..d6bcf62 100644
+index 9e59ed5..647de17 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5325,7 +5331,7 @@ index 9e59ed5..d6bcf62 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.10 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.11 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5605,7 +5611,7 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..e6f828a
+index 0000000..55315f7
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
 @@ -0,0 +1,2326 @@
@@ -7274,7 +7280,7 @@ index 0000000..e6f828a
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.10",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.11",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;

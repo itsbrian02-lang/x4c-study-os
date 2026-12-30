@@ -1124,6 +1124,24 @@ void testYearStatsMonthBucketingAndGhostSanitization() {
   rs.sanitizeYearlyBuckets();
   assert(rs.yearlyMinutes[9] == 0u);
   assert(rs.yearlyMinutes[11] == decSum);
+
+  // v12.11: Legacy (day / 30) % 12 == 9 bug where sum(yearlyMinutes) == totalMinutes
+  // (116m mis-bucketed into Oct [9] + 232m in Dec [11] == 348m total, all within 30d).
+  inkcards::ReadingStats leg;
+  leg.recordSessionSeconds(dec29 - 3u, 50u, 5u * 60u, "Dec Book", 10u, false);
+  leg.recordSessionSeconds(dec29 - 2u, 200u, 153u * 60u, "Dec Book", 35u, false);
+  leg.recordSessionSeconds(dec29 - 1u, 300u, 163u * 60u, "Dec Book", 75u, false);
+  leg.recordSessionSeconds(dec29, 166u, 27u * 60u, "Dec Book", 90u, false);
+  assert(leg.totalMinutes == 348u && leg.totalPages == 716u);
+  leg.yearlyMinutes[9] = 116u;
+  leg.yearlyMinutes[11] = 232u;
+  leg.yearlyPages[9] = 291u;
+  leg.yearlyPages[11] = 425u;
+  assert(leg.yearlyMinutesSum() == leg.totalMinutes);
+  assert(leg.yearlyPagesSum() == leg.totalPages);
+  leg.sanitizeYearlyBuckets();
+  assert(leg.yearlyMinutes[9] == 0u && leg.yearlyMinutes[11] == 348u);
+  assert(leg.yearlyPages[9] == 0u && leg.yearlyPages[11] == 716u);
 }
 
 void testArticleStrippedMonogramLogic() {
