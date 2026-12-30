@@ -804,16 +804,18 @@ bool Epub::loadSubject(std::string& subject) {
   std::string contentOpfFilePath;
   if (!findContentOpfFile(&contentOpfFilePath, &zip)) return false;
 
-  contentBasePath = contentOpfFilePath.substr(0, contentOpfFilePath.find_last_of('/') + 1);
+  const size_t slash = contentOpfFilePath.find_last_of('/');
+  const std::string basePath = (slash == std::string::npos) ? std::string() : contentOpfFilePath.substr(0u, slash + 1u);
   size_t contentOpfSize = 0;
   if (!zip.getInflatedFileSize(contentOpfFilePath.c_str(), &contentOpfSize)) return false;
 
-  ContentOpfParser opfParser(getCachePath(), getBasePath(), contentOpfSize, nullptr, /*metadataOnly=*/true);
+  ContentOpfParser opfParser(getCachePath(), basePath, contentOpfSize, nullptr, /*metadataOnly=*/true);
   if (!opfParser.setup()) return false;
 
   const bool read = zip.readFileToStream(contentOpfFilePath.c_str(), opfParser, 1024, /*allowEarlyStop=*/true);
   if (!read) return false;
 
+  contentBasePath = basePath;
   subject = utf8ComposeNfc(opfParser.subject);
   return !subject.empty();
 }

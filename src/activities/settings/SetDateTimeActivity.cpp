@@ -6,7 +6,6 @@
 #include <HalDisplay.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
-#include <HighScoreStore.h>
 #include <ReadingStats.h>
 #include <TimeUtil.h>
 
@@ -14,167 +13,25 @@
 #include <cstdio>
 #include <ctime>
 #include <string>
-#include <vector>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "activities/X4cTheme.h"
 #include "fontIds.h"
+#include "util/X4cStorage.h"
 
 namespace {
 
-constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
-constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
-constexpr char kReadingStatsTmp[] = "/inkcards/state/reading_stats.rev.tmp";
-
 bool s_bootContinuityChecked = false;
 
-void dtSafeClose(HalFile& f) { f = HalFile{}; }
-
-class DtByteReader final : public inkcards::ByteReader {
- public:
-  mutable HalFile file;
-  size_t read(void* dst, size_t n) override {
-    if (!file) return 0u;
-    const int got = file.read(dst, n);
-    return got > 0 ? static_cast<size_t>(got) : 0u;
-  }
-  bool seek(uint32_t pos) override { return file && file.seek(pos); }
-  uint32_t position() const override { return file ? static_cast<uint32_t>(file.position()) : 0u; }
-  uint32_t size() const override { return file ? static_cast<uint32_t>(file.size()) : 0u; }
-};
-
-class DtByteWriter final : public inkcards::ByteWriter {
- public:
-  HalFile file;
-  bool ok = true;
-  size_t write(const void* src, size_t n) override {
-    if (!file) {
-      ok = false;
-      return 0u;
-    }
-    const size_t wrote = file.write(src, n);
-    if (wrote != n) ok = false;
-    return wrote;
-  }
-};
-
-uint8_t loadUiThemeId() {
-  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
-  for (const char* path : kPaths) {
-    HalFile rf;
-    if (Storage.exists(path) && Storage.openFileForRead("CLK", path, rf) && rf) {
-      const size_t sz = rf.size();
-      if (sz == games::HighScoreData::kTotalSize) {
-        std::vector<uint8_t> buf(sz);
-        if (rf.read(buf.data(), sz) == static_cast<int>(sz)) {
-          games::HighScoreData hs;
-          if (hs.deserialize(buf.data(), buf.size())) {
-            dtSafeClose(rf);
-            return hs.themeId == 0u ? 0u : 1u;
-          }
-        }
-      }
-    }
-    dtSafeClose(rf);
-  }
-  return 1u;
-}
-
-bool loadReadingStats(inkcards::ReadingStats& out) {
-  DtByteReader pr;
-  DtByteReader bk;
-  const bool hasPr =
-      Storage.exists(kReadingStatsPath) && Storage.openFileForRead("CLK", kReadingStatsPath, pr.file) && pr.file;
-  const bool hasBk =
-      Storage.exists(kReadingStatsBak) && Storage.openFileForRead("CLK", kReadingStatsBak, bk.file) && bk.file;
-  bool ok = false;
-  if (hasPr) {
-    bool usedBk = false;
-    ok = inkcards::ReadingStats::loadWithBackup(pr, hasBk ? &bk : nullptr, out, usedBk);
-  } else if (hasBk) {
-    ok = out.load(bk);
-  }
-  dtSafeClose(pr.file);
-  dtSafeClose(bk.file);
-  return ok;
-}
-
-void civilFromEpochDay(uint32_t epochDay, int& outYear, int& outMonth, int& outDay) {
-  int64_t z = static_cast<int64_t>(epochDay) + 719468;
-  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-  const unsigned doe = static_cast<unsigned>(z - era * 146097);
-  const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
-  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  const unsigned mp = (5 * doy + 2) / 153;
-  const unsigned d = doy - (153 * mp + 2) / 5 + 1;
-  const unsigned m = mp + (mp < 10 ? 3 : -9);
-  y += (m <= 2);
-  outYear = y;
-  outMonth = static_cast<int>(m);
-  outDay = static_cast<int>(d);
-}
-
-uint32_t epochDayFromCivil(int year, int month, int day) {
-  int64_t y = year;
-  const unsigned m = static_cast<unsigned>(month);
-  const unsigned d = static_cast<unsigned>(day);
-  y -= (m <= 2u);
-  const int64_t era = (y >= 0 ? y : y - 399) / 400;
-  const unsigned yoe = static_cast<unsigned>(y - era * 400);
-  const unsigned doy = (153u * (m + (m > 2u ? -3u : 9u)) + 2u) / 5u + d - 1u;
-  const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
-  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
-  return days > 0 ? inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0) : 0u;
-}
-
-int daysInMonth(int year, int month) {
-  static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  if (month < 1 || month > 12) return 31;
-  if (month == 2) {
-    const bool leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
-    return leap ? 29 : 28;
-  }
-  return kDays[month - 1];
-}
-
 void persistLastKnownEpochDay(uint32_t epochDay) {
-  if (epochDay < 10000u || powerManager.getBatteryPercentage() < 10u) return;
-  Storage.mkdir("/inkcards");
-  Storage.mkdir("/inkcards/state");
+  if (epochDay < 10000u || !x4c::batteryAllowsWrite()) return;
   inkcards::ReadingStats st;
-  (void)loadReadingStats(st);
-  if (epochDay <= st.lastKnownEpochDay) return;
+  (void)x4c::loadReadingStats(st);
+  // User explicitly confirmed the manual clock date, so allow updating lastKnownEpochDay backward too.
+  if (epochDay == st.lastKnownEpochDay) return;
   st.lastKnownEpochDay = epochDay;
-
-  DtByteWriter wr;
-  if (!Storage.openFileForWrite("CLK", kReadingStatsTmp, wr.file) || !wr.file) {
-    dtSafeClose(wr.file);
-    return;
-  }
-  const bool saved = st.save(wr) && wr.ok;
-  dtSafeClose(wr.file);
-  if (!saved) {
-    Storage.remove(kReadingStatsTmp);
-    return;
-  }
-  DtByteReader vf;
-  const bool verified = Storage.openFileForRead("CLK", kReadingStatsTmp, vf.file) && vf.file &&
-                        inkcards::ReadingStats::verifyCrc(vf);
-  dtSafeClose(vf.file);
-  if (!verified) {
-    Storage.remove(kReadingStatsTmp);
-    return;
-  }
-  bool rotatedBak = false;
-  if (Storage.exists(kReadingStatsPath)) {
-    rotatedBak = Storage.replaceFile(kReadingStatsPath, kReadingStatsBak);
-  }
-  if (!Storage.replaceFile(kReadingStatsTmp, kReadingStatsPath)) {
-    if (rotatedBak) (void)Storage.replaceFile(kReadingStatsBak, kReadingStatsPath);
-    Storage.remove(kReadingStatsTmp);
-  }
+  (void)x4c::saveReadingStats(st);
 }
 
 }  // namespace
@@ -214,7 +71,7 @@ void SetDateTimeActivity::seedInitialDateTime() {
     if (halClock.localTime(local) && local.tm_year >= 120) {
       year_ = std::clamp(local.tm_year + 1900, 2020, 2099);
       month_ = std::clamp(local.tm_mon + 1, 1, 12);
-      day_ = std::clamp(local.tm_mday, 1, daysInMonth(year_, month_));
+      day_ = std::clamp(local.tm_mday, 1, inkcards::daysInMonth(year_, month_));
       hour_ = std::clamp(local.tm_hour, 0, 23);
       minute_ = std::clamp(local.tm_min, 0, 59);
       return;
@@ -222,10 +79,10 @@ void SetDateTimeActivity::seedInitialDateTime() {
   }
 
   inkcards::ReadingStats st;
-  if (loadReadingStats(st)) {
+  if (x4c::loadReadingStats(st)) {
     const uint32_t seedDay = st.lastKnownEpochDay >= 10000u ? st.lastKnownEpochDay : st.lastReadDay;
     if (seedDay >= 10000u) {
-      civilFromEpochDay(seedDay, year_, month_, day_);
+      inkcards::civilFromEpochDay(seedDay, year_, month_, day_);
       year_ = std::clamp(year_, 2020, 2099);
       month_ = std::clamp(month_, 1, 12);
       clampDay();
@@ -234,7 +91,7 @@ void SetDateTimeActivity::seedInitialDateTime() {
 }
 
 void SetDateTimeActivity::clampDay() {
-  const int maxD = daysInMonth(year_, month_);
+  const int maxD = inkcards::daysInMonth(year_, month_);
   if (day_ > maxD) day_ = maxD;
   if (day_ < 1) day_ = 1;
 }
@@ -254,7 +111,7 @@ void SetDateTimeActivity::adjustField(int delta) {
       clampDay();
       break;
     case FIELD_DAY: {
-      const int maxD = daysInMonth(year_, month_);
+      const int maxD = inkcards::daysInMonth(year_, month_);
       day_ += delta;
       if (day_ < 1) day_ = maxD;
       if (day_ > maxD) day_ = 1;
@@ -282,9 +139,9 @@ void SetDateTimeActivity::applyAndExit() {
     return;
   }
   errorMsg_ = nullptr;
-  const uint32_t chosenDay = epochDayFromCivil(year_, month_, day_);
+  const uint32_t chosenDay = inkcards::epochDayFromCivil(year_, month_, day_);
   persistLastKnownEpochDay(chosenDay);
-  if (powerManager.getBatteryPercentage() >= 10u) {
+  if (x4c::batteryAllowsWrite()) {
     SETTINGS.clockHasBeenSynced = 1;
     SETTINGS.saveToFile();
   }
@@ -305,26 +162,41 @@ void SetDateTimeActivity::skipAndExit() {
 
 void SetDateTimeActivity::onEnter() {
   Activity::onEnter();
-  uiThemeId_ = loadUiThemeId();
+  uiThemeId_ = x4c::loadActiveThemeId();
   focus_ = FIELD_YEAR;
   seedInitialDateTime();
   requestUpdate();
 }
 
 void SetDateTimeActivity::loop() {
-  if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Right)) {
+  // Route buttons through mapLabels() so physical positions match the footer bar in all orientations.
+  static constexpr MappedInputManager::Button kBtns[4] = {
+      MappedInputManager::Button::Back,
+      MappedInputManager::Button::Confirm,
+      MappedInputManager::Button::Left,
+      MappedInputManager::Button::Right,
+  };
+  const auto m = mappedInput.mapLabels("0", "1", "2", "3");
+  const char* at[4] = {m.btn1, m.btn2, m.btn3, m.btn4};
+  int slot = -1;
+  for (int i = 0; i < 4; ++i) {
+    if (!at[i] || at[i][0] < '0' || at[i][0] > '3' || at[i][1] != '\0') continue;
+    if (mappedInput.wasPressed(kBtns[at[i][0] - '0'])) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot == 3 || mappedInput.wasPressed(MappedInputManager::Button::Up)) {
     adjustField(1);
     requestUpdate();
     return;
   }
-  if (mappedInput.wasPressed(MappedInputManager::Button::Down) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Left)) {
+  if (slot == 2 || mappedInput.wasPressed(MappedInputManager::Button::Down)) {
     adjustField(-1);
     requestUpdate();
     return;
   }
-  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+  if (slot == 1) {
     if (focus_ < FIELD_CONFIRM) {
       ++focus_;
       requestUpdate();
@@ -335,7 +207,7 @@ void SetDateTimeActivity::loop() {
     }
     return;
   }
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+  if (slot == 0) {
     if (focus_ > FIELD_YEAR) {
       --focus_;
       requestUpdate();
@@ -352,6 +224,7 @@ void SetDateTimeActivity::render(RenderLock&&) {
   const int pad = x4c::kEdgeMargin;
   const int innerW = w - pad * 2;
 
+  display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   x4c::drawStatusBar(renderer, w, "CLOCK", bootPrompt_ ? "// CONTINUITY" : "// MANUAL", nullptr, nullptr, true,
                      powerManager.getBatteryPercentage(), p, UI_10_FONT_ID, SMALL_FONT_ID);

@@ -69,12 +69,10 @@ bool HalClock::utcNow(time_t& out) const {
 bool HalClock::localTime(struct tm& out) const {
   time_t utc;
   if (utcNow(utc)) {
-    localtime_r(&utc, &out);
-    return true;
+    return localtime_r(&utc, &out) != nullptr;
   }
   if (cachedUtc(utc)) {
-    localtime_r(&utc, &out);
-    return true;
+    return localtime_r(&utc, &out) != nullptr;
   }
   const time_t sysNow = time(nullptr);
   if (sysNow >= 1577836800 && localtime_r(&sysNow, &out) != nullptr && out.tm_year >= 120) {
@@ -152,6 +150,14 @@ bool HalClock::syncFromNTP() {
 }
 
 bool HalClock::setLocalDateTime(int year, int month, int day, int hour, int minute) {
+  if (year < 2020 || year > 2099 || month < 1 || month > 12 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return false;
+  }
+  static constexpr int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  int maxD = kDays[month - 1];
+  if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) maxD = 29;
+  if (day < 1 || day > maxD) return false;
+
   struct tm local = {};
   local.tm_year = year - 1900;
   local.tm_mon = month - 1;
@@ -161,16 +167,13 @@ bool HalClock::setLocalDateTime(int year, int month, int day, int hour, int minu
   local.tm_sec = 0;
   local.tm_isdst = -1;
   const time_t utc = mktime(&local);
-  if (utc <= 0) return false;
-
-  struct timeval tv = {utc, 0};
-  if (settimeofday(&tv, nullptr) != 0) {
-    LOG_ERR("CLK", "settimeofday failed");
-    return false;
-  }
+  if (utc < 1577836800) return false;
 
   struct tm utcTm = {};
-  gmtime_r(&utc, &utcTm);
+  if (gmtime_r(&utc, &utcTm) == nullptr) {
+    LOG_ERR("CLK", "gmtime_r failed");
+    return false;
+  }
   Rtc::DateTime dt;
   dt.year = static_cast<uint16_t>(utcTm.tm_year + 1900);
   dt.month = static_cast<uint8_t>(utcTm.tm_mon + 1);
@@ -180,8 +183,17 @@ bool HalClock::setLocalDateTime(int year, int month, int day, int hour, int minu
   dt.second = static_cast<uint8_t>(utcTm.tm_sec);
   dt.weekday = static_cast<uint8_t>(utcTm.tm_wday);
 
+  // Write hardware RTC FIRST so a failed RTC write never leaves system clock out of sync.
   if (_available && !_sdkRtc.set(dt)) {
     LOG_ERR("CLK", "RTC set failed");
+    return false;
+  }
+
+  struct timeval tv{};
+  tv.tv_sec = utc;
+  tv.tv_usec = 0;
+  if (settimeofday(&tv, nullptr) != 0) {
+    LOG_ERR("CLK", "settimeofday failed");
     return false;
   }
   _cachedUtc = utc;

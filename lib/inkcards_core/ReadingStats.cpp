@@ -1,70 +1,46 @@
 #include "ReadingStats.h"
 
 #include <algorithm>
+#include <cstring>
 
+#include "Fnv.h"
 #include "InkCardsSerialization.h"
+#include "TimeUtil.h"
+#include "Utf8Util.h"
 
 namespace inkcards {
 
 namespace {
-
-uint32_t readU32Le(const uint8_t* p) {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
-         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
-}
-
-uint16_t readU16Le(const uint8_t* p) {
-  return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
-}
-
-void writeU32Le(uint8_t* p, uint32_t v) {
-  p[0] = static_cast<uint8_t>(v & 0xFFu);
-  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
-  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
-}
-
-void writeU16Le(uint8_t* p, uint16_t v) {
-  p[0] = static_cast<uint8_t>(v & 0xFFu);
-  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-}
 
 uint16_t satAddU16(uint16_t cur, uint32_t add) {
   const uint32_t sum = static_cast<uint32_t>(cur) + add;
   return static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, sum));
 }
 
-struct CivilDate {
-  int year;
-  unsigned month;  // 1..12 (Jan=1 .. Dec=12)
-  unsigned day;    // 1..31
-};
-
-// Howard Hinnant's exact civil-from-days algorithm (pure C++17, handles all leap years).
-CivilDate civilFromEpochDay(uint32_t epochDay) {
-  const int64_t z = static_cast<int64_t>(epochDay) + 719468;
-  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-  const unsigned doe = static_cast<unsigned>(z - era * 146097);
-  const unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
-  int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
-  const unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
-  const unsigned mp = (5u * doy + 2u) / 153u;
-  const unsigned d = doy - (153u * mp + 2u) / 5u + 1u;
-  const unsigned m = mp + (mp < 10u ? 3u : -9u);
-  y += (m <= 2u);
-  return CivilDate{y, m, d};
+uint32_t satAddU32(uint32_t cur, uint32_t add) {
+  constexpr uint32_t kMaxU32 = 0xFFFFFFFFu;
+  return (add > kMaxU32 - cur) ? kMaxU32 : (cur + add);
 }
 
 // Day-of-week index for a Unix epoch day (1970-01-01 = Thursday = 4):
 // 0 = Sunday, 1 = Monday, ..., 6 = Saturday.
 size_t weekBucket(uint32_t epochDay) { return static_cast<size_t>((epochDay + 4u) % 7u); }
 
-uint32_t weekStartDay(uint32_t epochDay) { return epochDay - ((epochDay + 4u) % 7u); }
-
 // Distinct Gregorian calendar month bucket: Jan=0, Feb=1, ..., Dec=11.
 size_t yearBucket(uint32_t day) {
-  const CivilDate cd = civilFromEpochDay(day);
-  return (cd.month >= 1u && cd.month <= 12u) ? static_cast<size_t>(cd.month - 1u) : 0u;
+  int y = 0;
+  int m = 0;
+  int d = 0;
+  civilFromEpochDay(day, y, m, d);
+  return (m >= 1 && m <= 12) ? static_cast<size_t>(m - 1) : 0u;
+}
+
+int yearFromEpochDay(uint32_t day) {
+  int y = 0;
+  int m = 0;
+  int d = 0;
+  civilFromEpochDay(day, y, m, d);
+  return y;
 }
 
 bool truncatedTitleEquals(const char* stored, const char* incoming) {
@@ -79,11 +55,8 @@ bool truncatedTitleEquals(const char* stored, const char* incoming) {
 
 uint32_t fnv1aTitleHash(const char* s) {
   if (s == nullptr || s[0] == '\0') return 0u;
-  uint32_t h = 2166136261u;
-  for (size_t i = 0u; i < kReadingStatsTitleCap && s[i] != '\0'; ++i) {
-    h ^= static_cast<uint8_t>(s[i]);
-    h *= 16777619u;
-  }
+  const size_t n = std::min(std::strlen(s), kReadingStatsTitleCap - 1u);
+  const uint32_t h = fnv1a32(s, n);
   return h == 0u ? 1u : h;
 }
 
@@ -92,14 +65,15 @@ uint32_t fnv1aTitleHash(const char* s) {
 void ReadingStats::reset() { *this = ReadingStats{}; }
 
 void ReadingStats::setLastBookTitle(const char* title) {
-  std::memset(lastBookTitle, 0, sizeof(lastBookTitle));
-  if (title == nullptr) return;
-  size_t i = 0u;
-  while (i + 1u < kReadingStatsTitleCap && title[i] != '\0') {
-    lastBookTitle[i] = title[i];
-    ++i;
+  if (title == lastBookTitle) return;
+  if (title == nullptr) {
+    std::memset(lastBookTitle, 0, sizeof(lastBookTitle));
+    return;
   }
-  lastBookTitle[i] = '\0';
+  const size_t srcLen = std::strlen(title);
+  const size_t copyLen = utf8SafePrefixLen(title, srcLen, kReadingStatsTitleCap - 1u);
+  std::memmove(lastBookTitle, title, copyLen);
+  std::memset(lastBookTitle + copyLen, 0, sizeof(lastBookTitle) - copyLen);
 }
 
 std::string ReadingStats::formatDuration(uint32_t totalMinutes) {
@@ -163,47 +137,84 @@ uint32_t ReadingStats::yearlyMinutesSum() const {
 void ReadingStats::sanitizeYearlyBuckets() {
   const uint32_t anchor = lastReadDay != 0u ? lastReadDay : lastKnownEpochDay;
   if (anchor < 10000u) return;
-  const int curYear = civilFromEpochDay(anchor).year;
+  const int curYear = yearFromEpochDay(anchor);
+  const size_t curMonth = yearBucket(anchor);
 
-  const uint32_t rollMins = rollingMonthlyMinutes();
-  const bool allMinsIn30d = (totalMinutes > 0u && rollMins >= totalMinutes);
-  if (allMinsIn30d) {
-    uint16_t rebuiltMins[12] = {};
-    for (uint32_t d = 0u; d < 30u; ++d) {
-      if (anchor < d) break;
-      const uint32_t day = anchor - d;
-      if (civilFromEpochDay(day).year != curYear) continue;
-      const uint32_t mv = minsPerDay30[day % 30u];
-      if (mv > 0u) {
-        const size_t mb = yearBucket(day);
-        rebuiltMins[mb] = satAddU16(rebuiltMins[mb], mv);
+  // Minutes
+  if (totalMinutes == 0u) {
+    for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = 0u;
+  } else {
+    const uint32_t rollMins = rollingMonthlyMinutes();
+    if (rollMins == totalMinutes) {
+      uint16_t rebuiltMins[12] = {};
+      for (uint32_t d = 0u; d < 30u; ++d) {
+        if (anchor < d) break;
+        const uint32_t day = anchor - d;
+        if (yearFromEpochDay(day) != curYear) continue;
+        const uint32_t mv = minsPerDay30[day % 30u];
+        if (mv > 0u) {
+          const size_t mb = yearBucket(day);
+          rebuiltMins[mb] = satAddU16(rebuiltMins[mb], mv);
+        }
+      }
+      for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = rebuiltMins[i];
+    } else if (yearlyMinutesSum() > totalMinutes) {
+      // Heal legacy pre-v12.11 ghost buckets (e.g., spurious October) even for >30d users
+      // by trimming excess strictly from months outside the active 30-day window first.
+      uint32_t excess = yearlyMinutesSum() - totalMinutes;
+      for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
+        const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
+        if (dist <= 1u) continue;
+        const uint32_t drop = std::min<uint32_t>(yearlyMinutes[m], excess);
+        yearlyMinutes[m] = static_cast<uint16_t>(yearlyMinutes[m] - drop);
+        excess -= drop;
+      }
+      if (excess > 0u) {
+        const uint32_t drop = std::min<uint32_t>(yearlyMinutes[curMonth], excess);
+        yearlyMinutes[curMonth] = static_cast<uint16_t>(yearlyMinutes[curMonth] - drop);
       }
     }
-    for (size_t i = 0u; i < 12u; ++i) yearlyMinutes[i] = rebuiltMins[i];
   }
 
-  const uint32_t rollPages = monthlyPages();
-  const bool allPagesIn30d = (totalPages > 0u && rollPages >= totalPages);
-  if (allPagesIn30d) {
-    uint16_t rebuiltPages[12] = {};
-    for (uint32_t d = 0u; d < 30u; ++d) {
-      if (anchor < d) break;
-      const uint32_t day = anchor - d;
-      if (civilFromEpochDay(day).year != curYear) continue;
-      const uint32_t pv = pagesPerDay30[static_cast<size_t>(29u - d)];
-      if (pv > 0u) {
-        const size_t mb = yearBucket(day);
-        rebuiltPages[mb] = satAddU16(rebuiltPages[mb], pv);
+  // Pages
+  if (totalPages == 0u) {
+    for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = 0u;
+  } else {
+    const uint32_t rollPages = monthlyPages();
+    if (rollPages == totalPages) {
+      uint16_t rebuiltPages[12] = {};
+      for (uint32_t d = 0u; d < 30u; ++d) {
+        if (anchor < d) break;
+        const uint32_t day = anchor - d;
+        if (yearFromEpochDay(day) != curYear) continue;
+        const uint32_t pv = pagesPerDay30[static_cast<size_t>(29u - d)];
+        if (pv > 0u) {
+          const size_t mb = yearBucket(day);
+          rebuiltPages[mb] = satAddU16(rebuiltPages[mb], pv);
+        }
+      }
+      for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = rebuiltPages[i];
+    } else if (yearlyPagesSum() > totalPages) {
+      uint32_t excess = yearlyPagesSum() - totalPages;
+      for (size_t m = 0u; m < 12u && excess > 0u; ++m) {
+        const size_t dist = (curMonth >= m) ? (curMonth - m) : (m - curMonth);
+        if (dist <= 1u) continue;
+        const uint32_t drop = std::min<uint32_t>(yearlyPages[m], excess);
+        yearlyPages[m] = static_cast<uint16_t>(yearlyPages[m] - drop);
+        excess -= drop;
+      }
+      if (excess > 0u) {
+        const uint32_t drop = std::min<uint32_t>(yearlyPages[curMonth], excess);
+        yearlyPages[curMonth] = static_cast<uint16_t>(yearlyPages[curMonth] - drop);
       }
     }
-    for (size_t i = 0u; i < 12u; ++i) yearlyPages[i] = rebuiltPages[i];
   }
 }
 
 uint8_t ReadingStats::goalProgressPercent() const {
-  const uint32_t effGoal = std::max<uint32_t>(60u, static_cast<uint32_t>(dailyGoalMinutes));
-  const uint32_t pct = (todayMinutes * 100u) / effGoal;
-  return static_cast<uint8_t>(std::min<uint32_t>(100u, pct));
+  const uint32_t effGoal = std::max<uint32_t>(kMinDailyGoalMinutes, static_cast<uint32_t>(dailyGoalMinutes));
+  const uint64_t pct = (static_cast<uint64_t>(todayMinutes) * 100ULL) / static_cast<uint64_t>(effGoal);
+  return static_cast<uint8_t>(std::min<uint64_t>(100ULL, pct));
 }
 
 void ReadingStats::rolloverToDay(uint32_t todayDay) {
@@ -219,10 +230,21 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
       todayPages = 0u;
       todayMinutes = 0u;
     } else if (jumpedFromUnsetRtc) {
+      // Clear all unset-RTC buckets while preserving active streakDays!
+      for (size_t i = 0u; i < 7u; ++i) {
+        pagesPerDay[i] = 0u;
+        minsPerDay[i] = 0u;
+      }
+      for (size_t i = 0u; i < 30u; ++i) {
+        pagesPerDay30[i] = 0u;
+        minsPerDay30[i] = 0u;
+      }
       for (size_t i = 0u; i < 12u; ++i) {
         yearlyPages[i] = 0u;
         yearlyMinutes[i] = 0u;
       }
+      todayPages = 0u;
+      todayMinutes = 0u;
     }
     monthlyMinutes = rollingMonthlyMinutes();
     return;
@@ -231,15 +253,14 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
 
   const uint32_t delta = todayDay - lastReadDay;
 
-  // True Sunday-Saturday calendar week rollover:
-  // Crossing Sunday (new weekStartDay) clears all 7 slots while preserving streakDays if delta == 1.
-  if (weekStartDay(todayDay) > weekStartDay(lastReadDay)) {
+  // Underflow-safe Sunday-Saturday calendar week rollover (avoids epochDay < 3 uint32_t wrap).
+  const size_t prevDow = weekBucket(lastReadDay);
+  if (delta >= (7u - static_cast<uint32_t>(prevDow))) {
     for (size_t i = 0u; i < 7u; ++i) {
       pagesPerDay[i] = 0u;
       minsPerDay[i] = 0u;
     }
   } else {
-    const size_t prevDow = weekBucket(lastReadDay);
     const size_t curDow = weekBucket(todayDay);
     for (size_t i = prevDow + 1u; i <= curDow; ++i) {
       pagesPerDay[i] = 0u;
@@ -247,7 +268,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
     }
   }
 
-  // Shift 30-day rolling pages array and clear elapsed minsPerDay30 ring slots
+  // Shift 30-day rolling pages array and clear elapsed minsPerDay30 ring slots.
   if (delta >= 30u) {
     for (size_t i = 0u; i < 30u; ++i) {
       pagesPerDay30[i] = 0u;
@@ -267,20 +288,18 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
   }
   monthlyMinutes = rollingMonthlyMinutes();
 
-  // Calendar-year & calendar-month rollover:
-  // - Crossing Jan 1 (e.g., 2026-12-31 -> 2027-01-01) resets all 12 yearly buckets
-  //   so prior-year stats never impact the new year, while preserving streakDays if delta == 1.
-  // - Within the same year, Jan..Dec are distinct buckets (0..11) and skipped/new months zero cleanly.
-  const CivilDate prevDate = civilFromEpochDay(lastReadDay);
-  const CivilDate curDate = civilFromEpochDay(todayDay);
-  if (curDate.year > prevDate.year) {
+  int prevY = 0, prevM = 0, prevD = 0;
+  int curY = 0, curM = 0, curD = 0;
+  civilFromEpochDay(lastReadDay, prevY, prevM, prevD);
+  civilFromEpochDay(todayDay, curY, curM, curD);
+  if (curY > prevY) {
     for (size_t i = 0u; i < 12u; ++i) {
       yearlyPages[i] = 0u;
       yearlyMinutes[i] = 0u;
     }
-  } else if (curDate.month > prevDate.month) {
-    for (unsigned m = prevDate.month + 1u; m <= curDate.month; ++m) {
-      const size_t b = static_cast<size_t>(m - 1u);
+  } else if (curM > prevM) {
+    for (int m = prevM + 1; m <= curM; ++m) {
+      const size_t b = static_cast<size_t>(m - 1);
       yearlyPages[b] = 0u;
       yearlyMinutes[b] = 0u;
     }
@@ -297,8 +316,12 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
 uint32_t ReadingStats::advanceManualDay() {
   const uint32_t base = std::max(lastKnownEpochDay, lastReadDay);
   const uint32_t nextDay = base + 1u;
+  const bool hadReadingOnCurrentDay = (todayPages > 0u || todayMinutes > 0u);
   rolloverToDay(nextDay);
-  lastKnownEpochDay = nextDay;
+  if (!hadReadingOnCurrentDay) {
+    streakDays = 0u;
+  }
+  if (nextDay >= 10000u) lastKnownEpochDay = nextDay;
   return nextDay;
 }
 
@@ -313,14 +336,26 @@ uint32_t ReadingStats::resolveEffectiveDay(uint32_t rtcDay) const {
 void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
                                         const char* bookTitle, uint8_t progressPercent,
                                         bool bookFinished) {
-  const bool newBook = (bookTitle != nullptr && bookTitle[0] != '\0' &&
-                        !truncatedTitleEquals(lastBookTitle, bookTitle));
-  if (newBook) {
-    if (booksStarted < 0xFFFFu) ++booksStarted;
+  const bool hasTitle = (bookTitle != nullptr && bookTitle[0] != '\0');
+  const bool switchedTitle = hasTitle && !truncatedTitleEquals(lastBookTitle, bookTitle);
+  if (switchedTitle) {
+    const uint32_t th = fnv1aTitleHash(bookTitle);
+    const bool alreadySeen = (th != 0u) &&
+                             (std::find(seenBookHashes_.begin(), seenBookHashes_.end(), th) != seenBookHashes_.end());
+    if (!alreadySeen) {
+      if (th != 0u) seenBookHashes_.push_back(th);
+      if (booksStarted < 0xFFFFu) ++booksStarted;
+    }
     lastBookMinutes = 0u;
     lastBookSeconds = 0u;
+  } else if (hasTitle) {
+    const uint32_t th = fnv1aTitleHash(bookTitle);
+    if (th != 0u &&
+        std::find(seenBookHashes_.begin(), seenBookHashes_.end(), th) == seenBookHashes_.end()) {
+      seenBookHashes_.push_back(th);
+    }
   }
-  if (bookTitle != nullptr && bookTitle[0] != '\0') {
+  if (hasTitle) {
     setLastBookTitle(bookTitle);
   }
   lastBookPercent = progressPercent > 100u ? 100u : progressPercent;
@@ -333,44 +368,51 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
   }
 
   const uint32_t prevMins = lastBookSeconds / 60u;
-  const uint32_t maxU32 = 0xFFFFFFFFu;
-  lastBookSeconds = (secondsRead > maxU32 - lastBookSeconds) ? maxU32 : (lastBookSeconds + secondsRead);
+  lastBookSeconds = satAddU32(lastBookSeconds, secondsRead);
   const uint32_t newMins = lastBookSeconds / 60u;
   lastBookMinutes = newMins;
   const uint32_t deltaMins = newMins > prevMins ? (newMins - prevMins) : 0u;
-  totalMinutes += deltaMins;
+  totalMinutes = satAddU32(totalMinutes, deltaMins);
 
   if (pagesRead == 0u && deltaMins == 0u) return;
 
+  const bool backwardClock = (todayDay != 0u && lastReadDay != 0u && todayDay < lastReadDay);
   if (todayDay != 0u) {
     const uint32_t prevDay = lastReadDay;
     const uint32_t prevTodayPages = todayPages;
+    const bool jumpedFromUnsetRtc = (prevDay != 0u && prevDay < 10000u && todayDay >= 10000u);
     rolloverToDay(todayDay);
-    if (pagesRead > 0u || deltaMins > 0u) {
-      if (prevDay == 0u || (todayDay > prevDay && (todayDay - prevDay) > 1u)) {
-        streakDays = 1u;
-      } else if (todayDay > prevDay && (todayDay - prevDay) == 1u) {
-        if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
-      } else if (prevTodayPages == 0u && streakDays == 0u) {
-        streakDays = 1u;
-      }
-      if (streakDays > bestStreakDays) bestStreakDays = streakDays;
+    if (prevDay == 0u || (todayDay > prevDay && (todayDay - prevDay) > 1u && !jumpedFromUnsetRtc)) {
+      streakDays = 1u;
+    } else if (jumpedFromUnsetRtc && streakDays == 0u) {
+      streakDays = 1u;
+    } else if (todayDay > prevDay && (todayDay - prevDay) == 1u) {
+      if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
+    } else if (prevTodayPages == 0u && streakDays == 0u) {
+      streakDays = 1u;
     }
+    if (streakDays > bestStreakDays) bestStreakDays = streakDays;
   }
 
-  const size_t wb = weekBucket(todayDay != 0u ? todayDay : lastReadDay);
-  const size_t yb = todayDay != 0u ? yearBucket(todayDay) : 0u;
+  // On backward clock jumps, keep lifetime totals accurate without corrupting recent ring/week/year buckets.
+  if (backwardClock) {
+    if (pagesRead > 0u) totalPages = satAddU32(totalPages, pagesRead);
+    return;
+  }
+
+  const uint32_t effDay = todayDay != 0u ? todayDay : lastReadDay;
+  const size_t wb = weekBucket(effDay);
+  const size_t yb = effDay != 0u ? yearBucket(effDay) : 0u;
   if (deltaMins > 0u) {
-    todayMinutes += deltaMins;
+    todayMinutes = satAddU32(todayMinutes, deltaMins);
     minsPerDay[wb] = satAddU16(minsPerDay[wb], deltaMins);
-    const size_t mb = static_cast<size_t>((todayDay != 0u ? todayDay : lastReadDay) % 30u);
-    minsPerDay30[mb] = satAddU16(minsPerDay30[mb], deltaMins);
+    minsPerDay30[static_cast<size_t>(effDay % 30u)] = satAddU16(minsPerDay30[static_cast<size_t>(effDay % 30u)], deltaMins);
     monthlyMinutes = rollingMonthlyMinutes();
     yearlyMinutes[yb] = satAddU16(yearlyMinutes[yb], deltaMins);
   }
   if (pagesRead > 0u) {
-    totalPages += pagesRead;
-    todayPages += pagesRead;
+    totalPages = satAddU32(totalPages, pagesRead);
+    todayPages = satAddU32(todayPages, pagesRead);
     pagesPerDay[wb] = satAddU16(pagesPerDay[wb], pagesRead);
     pagesPerDay30[29] = satAddU16(pagesPerDay30[29], pagesRead);
     yearlyPages[yb] = satAddU16(yearlyPages[yb], pagesRead);
@@ -397,17 +439,14 @@ bool ReadingStats::verifyCrc(ByteReader& r) {
   }
   if (sz == kReadingStatsV1TotalSize) {
     if (buf[4] != kReadingStatsVersionV1) return false;
-    const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsV1PayloadSize));
-    return actual == readU32Le(&buf[kReadingStatsV1PayloadSize]);
+    return crc32Bytes(buf, kReadingStatsV1PayloadSize) == readU32Le(&buf[kReadingStatsV1PayloadSize]);
   }
   if (sz == kReadingStatsV2TotalSize) {
     if (buf[4] != kReadingStatsVersionV2) return false;
-    const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsV2PayloadSize));
-    return actual == readU32Le(&buf[kReadingStatsV2PayloadSize]);
+    return crc32Bytes(buf, kReadingStatsV2PayloadSize) == readU32Le(&buf[kReadingStatsV2PayloadSize]);
   }
   if (buf[4] != kReadingStatsVersion) return false;
-  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
-  return actual == readU32Le(&buf[kReadingStatsPayloadSize]);
+  return crc32Bytes(buf, kReadingStatsPayloadSize) == readU32Le(&buf[kReadingStatsPayloadSize]);
 }
 
 bool ReadingStats::load(ByteReader& r) {
@@ -430,8 +469,7 @@ bool ReadingStats::load(ByteReader& r) {
 
   const size_t payloadLen =
       isV1 ? kReadingStatsV1PayloadSize : (isV2 ? kReadingStatsV2PayloadSize : kReadingStatsPayloadSize);
-  const uint32_t actual = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, payloadLen));
-  if (actual != readU32Le(&buf[payloadLen])) return false;
+  if (crc32Bytes(buf, payloadLen) != readU32Le(&buf[payloadLen])) return false;
 
   lastBookPercent = buf[5] > 100u ? 100u : buf[5];
   booksStarted = readU16Le(&buf[6]);
@@ -455,23 +493,27 @@ bool ReadingStats::load(ByteReader& r) {
     const uint32_t capped = lastBookMinutes > (0xFFFFFFFFu / 60u) ? (0xFFFFFFFFu / 60u) : lastBookMinutes;
     lastBookSeconds = capped * 60u;
   }
+  const uint32_t initialHash = fnv1aTitleHash(lastBookTitle);
+  if (initialHash != 0u) seenBookHashes_.push_back(initialHash);
 
   if (isV1) {
-    // Seamless v1 -> v3 migration in RAM
     dailyGoalMinutes = kDefaultDailyGoalMinutes;
+    const size_t dow = weekBucket(lastReadDay);
     for (size_t i = 0u; i < 7u; ++i) {
-      pagesPerDay30[23u + i] = pagesPerDay[i];
+      const uint32_t back = (i <= dow) ? static_cast<uint32_t>(dow - i) : static_cast<uint32_t>(dow + 7u - i);
+      if (back < 30u) pagesPerDay30[29u - back] = pagesPerDay[i];
     }
     const size_t yb = lastReadDay != 0u ? yearBucket(lastReadDay) : 0u;
     yearlyPages[yb] = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, totalPages));
     yearlyMinutes[yb] = static_cast<uint16_t>(std::min<uint32_t>(0xFFFFu, totalMinutes));
-    monthlyMinutes = totalMinutes;
+    monthlyMinutes = rollingMonthlyMinutes();
     if (lastReadDay >= 10000u) lastKnownEpochDay = lastReadDay;
+    sanitizeYearlyBuckets();
     return true;
   }
 
   const uint16_t goal = readU16Le(&buf[118]);
-  dailyGoalMinutes = goal == 0u ? kDefaultDailyGoalMinutes : goal;
+  dailyGoalMinutes = goal < kMinDailyGoalMinutes ? kDefaultDailyGoalMinutes : goal;
   todayMinutes = readU32Le(&buf[120]);
   for (size_t i = 0u; i < 7u; ++i) {
     minsPerDay[i] = readU16Le(&buf[124u + i * 2u]);
@@ -488,9 +530,10 @@ bool ReadingStats::load(ByteReader& r) {
   lastFinishedBookHash = lo | (hi << 16);
 
   if (isV2) {
-    // Seamless v2 -> v3 migration: seed minsPerDay30 ring buffer from 7-day history.
+    // Weekday-aligned v2 -> v3 migration (Sun=0..Sat=6).
+    const size_t dow = weekBucket(lastReadDay);
     for (size_t i = 0u; i < 7u; ++i) {
-      const uint32_t back = static_cast<uint32_t>(6u - i);
+      const uint32_t back = (i <= dow) ? static_cast<uint32_t>(dow - i) : static_cast<uint32_t>(dow + 7u - i);
       if (lastReadDay >= back) {
         minsPerDay30[(lastReadDay - back) % 30u] = minsPerDay[i];
       }
@@ -500,6 +543,7 @@ bool ReadingStats::load(ByteReader& r) {
     }
     monthlyMinutes = rollingMonthlyMinutes();
     if (lastReadDay >= 10000u) lastKnownEpochDay = lastReadDay;
+    sanitizeYearlyBuckets();
     return true;
   }
 
@@ -545,7 +589,7 @@ bool ReadingStats::save(ByteWriter& w) const {
   buf[46u + kReadingStatsTitleCap - 1u] = '\0';
   writeU32Le(&buf[110], lastBookMinutes);
   writeU32Le(&buf[114], lastBookSeconds);
-  writeU16Le(&buf[118], dailyGoalMinutes);
+  writeU16Le(&buf[118], dailyGoalMinutes < kMinDailyGoalMinutes ? kDefaultDailyGoalMinutes : dailyGoalMinutes);
   writeU32Le(&buf[120], todayMinutes);
   for (size_t i = 0u; i < 7u; ++i) {
     writeU16Le(&buf[124u + i * 2u], minsPerDay[i]);
@@ -564,38 +608,8 @@ bool ReadingStats::save(ByteWriter& w) const {
     writeU16Le(&buf[252u + i * 2u], minsPerDay30[i]);
   }
   writeU32Le(&buf[312], lastKnownEpochDay);
-  const uint32_t crc = crc32Finalize(crc32Update(0xFFFFFFFFu, buf, kReadingStatsPayloadSize));
-  writeU32Le(&buf[kReadingStatsPayloadSize], crc);
+  writeU32Le(&buf[kReadingStatsPayloadSize], crc32Bytes(buf, kReadingStatsPayloadSize));
   return w.write(buf, kReadingStatsTotalSize) == kReadingStatsTotalSize;
-}
-
-bool isMorningEditionBoilerplate(const std::string& rawTitle) {
-  size_t a = 0u;
-  size_t b = rawTitle.size();
-  while (a < b && (rawTitle[a] == ' ' || rawTitle[a] == '\t' || rawTitle[a] == '\r' || rawTitle[a] == '\n')) ++a;
-  while (b > a && (rawTitle[b - 1u] == ' ' || rawTitle[b - 1u] == '\t' || rawTitle[b - 1u] == '\r' || rawTitle[b - 1u] == '\n')) --b;
-  if (b - a == 0u) return true;
-  const std::string trimmed = rawTitle.substr(a, b - a);
-  static const char* const kRomanPrefixes[10] = {
-      "I. ", "II. ", "III. ", "IV. ", "V. ", "VI. ", "VII. ", "VIII. ", "IX. ", "X. ",
-  };
-  for (const char* rp : kRomanPrefixes) {
-    const size_t rLen = std::strlen(rp);
-    if (trimmed.size() >= rLen && trimmed.compare(0u, rLen, rp) == 0) return true;
-  }
-  std::string low = trimmed;
-  for (char& ch : low) {
-    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-  }
-  static const char* const kBoilerplate[13] = {
-      "cover", "table of contents", "front page", "corroborated wire",
-      "the morning edition", "daily briefing", "weather", "local",
-      "sports", "markets", "editorial", "masthead", "index",
-  };
-  for (const char* bp : kBoilerplate) {
-    if (low == bp) return true;
-  }
-  return trimmed.size() < 18u;
 }
 
 }  // namespace inkcards

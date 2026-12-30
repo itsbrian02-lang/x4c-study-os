@@ -331,7 +331,27 @@ void ActivityManager::goToInkCards() {
 }
 
 void ActivityManager::goToGames() {
-  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput));
+  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::ReadHub));
+}
+
+void ActivityManager::goToReadShelf() {
+  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::ReadShelf));
+}
+
+void ActivityManager::goToMorningEdition() {
+  replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::MorningEdition));
+}
+
+void ActivityManager::goToSleepManager(bool push) {
+  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::SleepManager);
+  if (push) pushActivity(std::move(act));
+  else replaceActivity(std::move(act));
+}
+
+void ActivityManager::goToDiagnostics(bool push) {
+  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::Diagnostics);
+  if (push) pushActivity(std::move(act));
+  else replaceActivity(std::move(act));
 }
 
 void ActivityManager::goToFileTransfer() {

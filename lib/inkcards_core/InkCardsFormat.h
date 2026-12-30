@@ -37,7 +37,9 @@ enum FieldType : uint8_t {
   FIELD_TAGS = 6,
 };
 
-constexpr uint16_t fieldMaskBit(FieldType t) { return static_cast<uint16_t>(1u << static_cast<unsigned>(t)); }
+constexpr uint16_t fieldMaskBit(FieldType t) {
+  return static_cast<unsigned>(t) < 16u ? static_cast<uint16_t>(1u << static_cast<unsigned>(t)) : uint16_t{0u};
+}
 
 // Review grades, ordered from worst to best.
 enum Grade : uint8_t {

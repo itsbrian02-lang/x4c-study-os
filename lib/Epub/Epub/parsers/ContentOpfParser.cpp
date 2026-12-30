@@ -223,8 +223,9 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
   }
 
   if (self->state == IN_METADATA && xmlLocalNameEquals(name, "subject")) {
-    // Capture only the first (primary) dc:subject tag as the book's genre.
-    if (self->subject.empty()) {
+    // Capture only the first dc:subject tag as the book's genre (even if empty).
+    if (!self->subjectSeen) {
+      self->subjectSeen = true;
       self->state = IN_BOOK_SUBJECT;
       self->metadataSpacePending = false;
     }

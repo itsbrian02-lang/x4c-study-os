@@ -6,19 +6,19 @@
 //   [5]        lastBookPercent (0..100)
 //   [6..7]     booksStarted (u16)
 //   [8..9]     booksFinished (u16)
-//   [10..11]   lastFinishedBookHash low16 (u16, legacy single-book dedupe)
+//   [10..11]   lastFinishedBookHash low16 (u16)
 //   [12..15]   totalPages (u32)
 //   [16..19]   totalMinutes (u32)
 //   [20..23]   lastReadDay (u32)
 //   [24..27]   streakDays low16 | bestStreakDays high16 (u32)
 //   [28..31]   todayPages (u32)
-//   [32..45]   pagesPerDay[7] (7 * u16, [6] = today, [0] = 6 days ago)
+//   [32..45]   pagesPerDay[7] (7 * u16, weekday-indexed: 0 = Sunday .. 6 = Saturday)
 //   [46..109]  lastBookTitle[64] (NUL-terminated UTF-8)
 //   [110..113] lastBookMinutes (u32)
 //   [114..117] lastBookSeconds (u32)
-//   [118..119] dailyGoalMinutes (u16, default 60)
+//   [118..119] dailyGoalMinutes (u16, default 60, minimum 15)
 //   [120..123] todayMinutes (u32)
-//   [124..137] minsPerDay[7] (7 * u16, [6] = today)
+//   [124..137] minsPerDay[7] (7 * u16, weekday-indexed: 0 = Sunday .. 6 = Saturday)
 //   [138..197] pagesPerDay30[30] (30 * u16, [29] = today)
 //   [198..221] yearlyPages[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
 //   [222..245] yearlyMinutes[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "ByteStream.h"
 
@@ -50,6 +51,7 @@ constexpr size_t kReadingStatsV2TotalSize = 256u;
 constexpr size_t kReadingStatsPayloadSize = 316u;
 constexpr size_t kReadingStatsTotalSize = 320u;
 constexpr uint16_t kDefaultDailyGoalMinutes = 60u;
+constexpr uint16_t kMinDailyGoalMinutes = 15u;
 
 struct ReadingStats {
   uint16_t booksStarted = 0u;
@@ -65,7 +67,7 @@ struct ReadingStats {
   uint16_t pagesPerDay[7] = {};
   uint16_t minsPerDay[7] = {};
   uint16_t pagesPerDay30[30] = {};
-  uint16_t minsPerDay30[30] = {};  // ring buffer indexed by day % 30
+  uint16_t minsPerDay30[30] = {};
   uint16_t yearlyPages[12] = {};
   uint16_t yearlyMinutes[12] = {};
   uint32_t monthlyMinutes = 0u;
@@ -79,9 +81,7 @@ struct ReadingStats {
   void reset();
   void setLastBookTitle(const char* title);
   void rolloverToDay(uint32_t todayDay);
-  // Advance logical day by +1 (for offline NEW DAY command), preserving streakDays.
   uint32_t advanceManualDay();
-  // Resolve effective epoch day: prefer valid RTC (>=10000), fallback to lastKnownEpochDay / lastReadDay offline.
   uint32_t resolveEffectiveDay(uint32_t rtcDay) const;
   void recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
                      const char* bookTitle, uint8_t progressPercent,
@@ -102,17 +102,17 @@ struct ReadingStats {
   uint8_t goalProgressPercent() const;
 
   static std::string formatDuration(uint32_t totalMinutes);
-  static size_t expectedSerializedSize() { return kReadingStatsTotalSize; }
+  static constexpr size_t expectedSerializedSize() { return kReadingStatsTotalSize; }
   static bool verifyCrc(ByteReader& r);
 
   bool load(ByteReader& r);
   static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup);
   bool save(ByteWriter& w) const;
-};
 
-// Exact-match boilerplate filter for Morning Edition EPUB TOC headlines.
-// Rejects short headers (<18 chars), Roman-numeral prefixes ("I. ".."X. "),
-// and recurring section labels by exact trimmed lowercase equality only.
-bool isMorningEditionBoilerplate(const std::string& rawTitle);
+ private:
+  // Transient per-instance unique-title tracker to prevent A -> B -> A double-counting.
+  // On device, ReaderActivity also reconciles booksStarted against BookLedger::recordCount().
+  std::vector<uint32_t> seenBookHashes_;
+};
 
 }  // namespace inkcards

@@ -13,7 +13,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import html
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -34,15 +36,36 @@ def strip_html(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(clean)).strip()
 
 
+def _decompress_zstd(raw: bytes) -> bytes:
+    try:
+        from compression import zstd as stdlib_zstd  # type: ignore[import-not-found]
+        return stdlib_zstd.decompress(raw)
+    except ImportError:
+        pass
+    try:
+        import zstandard  # type: ignore[import-not-found]
+        return zstandard.ZstdDecompressor().decompress(raw)
+    except ImportError as exc:
+        raise ValueError(
+            "Anki .anki21b (zstd-compressed) deck requires Python 3.14+ compression.zstd or 'pip install zstandard'"
+        ) from exc
+
+
 def import_apkg(path: Path) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory() as td:
         with zipfile.ZipFile(path, "r") as zf:
-            db_name = next((n for n in ("collection.anki21", "collection.anki2") if n in zf.namelist()), None)
-            if not db_name:
-                raise ValueError("No collection.anki2/anki21 SQLite DB found inside .apkg")
+            names = set(zf.namelist())
+            if "collection.anki21b" in names:
+                db_bytes = _decompress_zstd(zf.read("collection.anki21b"))
+                db_name = "collection.anki21"
+            else:
+                db_name = next((n for n in ("collection.anki21", "collection.anki2") if n in names), None)
+                if not db_name:
+                    raise ValueError("No collection.anki2/anki21/anki21b SQLite DB found inside .apkg")
+                db_bytes = zf.read(db_name)
             db_path = Path(td) / db_name
-            db_path.write_bytes(zf.read(db_name))
+            db_path.write_bytes(db_bytes)
         conn = sqlite3.connect(str(db_path))
         try:
             for (flds, tags) in conn.execute("SELECT flds, tags FROM notes"):
@@ -61,16 +84,23 @@ def import_apkg(path: Path) -> list[dict[str, str]]:
 
 def import_tsv(path: Path) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        parts = raw.split("\t")
-        if len(parts) < 2:
-            continue
-        front, back = parts[0].strip(), parts[1].strip()
-        if front.lower() in ("front", "term", "prompt", "question") and back.lower() in ("back", "definition", "answer"):
-            continue
-        rows.append({"front": front, "back": back, "hint": parts[2].strip() if len(parts) > 2 else ""})
+    with path.open("r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.reader(fh, delimiter="\t")
+        for parts in reader:
+            if not parts or not any(c.strip() for c in parts):
+                continue
+            if parts[0].lstrip().startswith("#") or len(parts) < 2:
+                continue
+            front, back = parts[0].strip(), parts[1].strip()
+            if front.lower() in ("front", "term", "prompt", "question") and back.lower() in (
+                "back",
+                "definition",
+                "answer",
+            ):
+                continue
+            if front:
+                hint = "|".join(p.strip() for p in parts[2:] if p.strip()) if len(parts) > 2 else ""
+                rows.append({"front": front, "back": back, "hint": hint})
     return rows
 
 
@@ -99,7 +129,9 @@ def main() -> int:
     data = csv2deck.build_deck(rows, name=name)
     csv2deck.verify_deck(data)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(data)
+    tmp_path = args.output.with_suffix(args.output.suffix + ".tmp")
+    tmp_path.write_bytes(data)
+    os.replace(tmp_path, args.output)
     print(f"Imported {args.input} -> {args.output} ({len(data):,} B, {len(rows)} cards)")
     return 0
 

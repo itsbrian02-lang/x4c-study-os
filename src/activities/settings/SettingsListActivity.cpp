@@ -13,6 +13,8 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/X4cStorage.h"
+#include <HalDisplay.h>
 #include <HalPowerManager.h>
 
 namespace fui = freeink::ui;
@@ -130,7 +132,7 @@ void SettingsListActivity::openSection(const SettingsSection section) {
 void SettingsListActivity::onBackButton() { onGoHome(); }
 
 void SettingsListActivity::drawChrome() {
-  const x4c::Palette p = x4c::makePalette(0u);
+  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};
@@ -140,10 +142,11 @@ void SettingsListActivity::drawChrome() {
 }
 
 void SettingsListActivity::render(RenderLock&&) {
-  renderer.clearScreen();
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const x4c::Palette p = x4c::makePalette(0u);
+  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  display.setInverted(false);
+  renderer.clearScreen(p.bgByte);
   drawChrome();
   const int rowH = 60;
   int y = x4c::kHeaderH + 8;

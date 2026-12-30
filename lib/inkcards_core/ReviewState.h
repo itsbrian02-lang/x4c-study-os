@@ -1,8 +1,4 @@
-// In-memory model of a deck's review state (.rev file), with load/save over the
-// ByteReader/ByteWriter interfaces (INKR v2 with CRC32 trailer + legacy v1 read).
-//
-// Records are fixed 16-byte entries sorted ascending by cardId; byte 15 stores
-// per-card flags (bit 0 = flagged/starred for cram mode).
+// In-memory model of a deck's review state (.rev file), INKR v2 with CRC32 trailer + legacy v1 read.
 #pragma once
 
 #include <cstddef>
@@ -17,7 +13,7 @@ namespace inkcards {
 struct ReviewRecord {
   uint32_t cardId = 0;
   CardSchedule sched;
-  uint8_t flags = 0;  // kRevFlagFlagged etc.
+  uint8_t flags = 0;
 };
 
 class ReviewStore {
@@ -28,23 +24,16 @@ class ReviewStore {
 
   void reset();
 
-  // Exact serialized size in bytes for INKR v2 (header + 16*count + CRC32).
-  static size_t expectedSerializedSize(size_t count) { return 20u + count * 16u + 4u; }
-
-  // Verify magic, version, bounds, and IEEE CRC32 trailer of an INKR v2 stream.
+  static constexpr size_t expectedSerializedSize(size_t count) { return 20u + count * 16u + 4u; }
   static bool verifyCrc(ByteReader& r);
 
-  // Load INKR v2 (CRC32-checked) or legacy INKR v1. Leaves store empty on error.
   bool load(ByteReader& r);
-
-  // Load primary; on failure, try backup (if non-null) and set usedBackup=true.
   static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReviewStore& out, bool& usedBackup);
-
-  // Serialize INKR v2 payload followed by 4-byte little-endian IEEE CRC32.
   bool save(ByteWriter& w) const;
 
   const CardSchedule* find(uint32_t cardId) const;
   void upsert(uint32_t cardId, const CardSchedule& sched);
+  void eraseRecord(uint32_t cardId);
 
   bool isFlagged(uint32_t cardId) const;
   void setFlagged(uint32_t cardId, bool flagged);
@@ -57,7 +46,6 @@ class ReviewStore {
 
  private:
   std::vector<ReviewRecord> records_;  // sorted ascending by cardId
-
   size_t lowerBound(uint32_t cardId) const;
 };
 

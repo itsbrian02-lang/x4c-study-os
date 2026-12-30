@@ -10,10 +10,11 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <BookLedger.h>
-#include <HighScoreStore.h>
 #include <ReadingStats.h>
 #include <ReviewState.h>
+#include <SystemPrefs.h>
 #include <TimeUtil.h>
+#include <Utf8Util.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
@@ -36,130 +37,50 @@
 #include "activities/X4cTheme.h"
 #include "activities/boot_sleep/SleepActivity.h"
 #include "activities/games/GamesActivity.h"
+#include "activities/games/MorningEditionUtil.h"
 #include "activities/inkcards/InkCardsActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/X4cStorage.h"
 
 namespace {
-void homeSafeClose(HalFile& f) { f = HalFile{}; }
+const char* homeThemeName(uint8_t id) { return (id == 1u) ? "NIGHT" : "PAPER"; }
 
-uint32_t homeTodayDay() {
-  struct tm local = {};
-  if (!halClock.localTime(local) || local.tm_year < 120) return 0u;
-  int64_t y = local.tm_year + 1900;
-  const unsigned m = static_cast<unsigned>(local.tm_mon + 1);
-  const unsigned d = static_cast<unsigned>(local.tm_mday);
-  y -= (m <= 2);
-  const int64_t era = (y >= 0 ? y : y - 399) / 400;
-  const unsigned yoe = static_cast<unsigned>(y - era * 400);
-  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
-  return days > 0 ? inkcards::dayNumber(static_cast<uint64_t>(days) * inkcards::kSecondsPerDay, 0) : 0u;
-}
-
-const char* homeThemeName(uint8_t id) {
-  return (id == 1u) ? "NIGHT" : "PAPER";
-}
-
-const char* homeSleepModeName(uint8_t m) {
-  if (m == 1u) return "DARK";
-  if (m == 2u) return "LIGHT";
-  if (m == 3u) return "PIN";
-  return "AUTO";
-}
-
-bool loadHomeHighScores(games::HighScoreData& hs) {
-  const char* const kPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
-  for (const char* path : kPaths) {
-    HalFile rf;
-    if (Storage.exists(path) && Storage.openFileForRead("HOME", path, rf) && rf) {
-      const size_t sz = rf.size();
-      if (sz == games::HighScoreData::kTotalSize) {
-        std::vector<uint8_t> buf(sz);
-        if (rf.read(buf.data(), sz) == static_cast<int>(sz) && hs.deserialize(buf.data(), buf.size())) {
-          homeSafeClose(rf);
-          return true;
-        }
-      }
-    }
-    homeSafeClose(rf);
-  }
-  return false;
-}
+const char* homeSleepModeName(uint8_t m) { return (m == inkcards::kSleepModePin) ? "PIN" : "CYCLE"; }
 
 void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
-  if (powerManager.getBatteryPercentage() < 10u) return;
-  games::HighScoreData hs;
-  (void)loadHomeHighScores(hs);
-  hs.themeId = newThemeId;
-  hs.sleepPolarityMode = newSleepMode <= 3u ? newSleepMode : 0u;
-  Storage.mkdir("/games");
-  std::vector<uint8_t> out;
-  hs.serialize(out);
-  HalFile wf;
-  if (!Storage.openFileForWrite("HOME", "/games/highscores.sav.tmp", wf) || !wf) {
-    homeSafeClose(wf);
-    return;
-  }
-  const size_t wrote = wf.write(out.data(), out.size());
-  homeSafeClose(wf);
-  if (wrote != out.size()) {
-    Storage.remove("/games/highscores.sav.tmp");
-    return;
-  }
-  HalFile vf;
-  bool verified = false;
-  if (Storage.openFileForRead("HOME", "/games/highscores.sav.tmp", vf) && vf &&
-      vf.size() == games::HighScoreData::kTotalSize) {
-    std::vector<uint8_t> vbuf(games::HighScoreData::kTotalSize);
-    games::HighScoreData tmpHs;
-    verified = (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) &&
-                tmpHs.deserialize(vbuf.data(), vbuf.size()));
-  }
-  homeSafeClose(vf);
-  if (!verified) {
-    Storage.remove("/games/highscores.sav.tmp");
-    return;
-  }
-  bool rotatedBak = false;
-  if (Storage.exists("/games/highscores.sav")) {
-    rotatedBak = Storage.replaceFile("/games/highscores.sav", "/games/highscores.sav.bak");
-  }
-  if (!Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav")) {
-    if (rotatedBak) (void)Storage.replaceFile("/games/highscores.sav.bak", "/games/highscores.sav");
-    Storage.remove("/games/highscores.sav.tmp");
-  }
+  inkcards::SystemPrefs prefs;
+  (void)x4c::loadSystemPrefs(prefs);
+  prefs.themeId = (newThemeId == 0u) ? 0u : 1u;
+  prefs.sleepPolarityMode = (newSleepMode == inkcards::kSleepModePin) ? inkcards::kSleepModePin : inkcards::kSleepModeCycle;
+  prefs.sanitize();
+  (void)x4c::saveSystemPrefs(prefs);
 }
 
-class HomeByteWriter final : public inkcards::ByteWriter {
- public:
-  HalFile file;
-  bool ok = true;
-  size_t write(const void* src, size_t n) override {
-    if (!file) {
-      ok = false;
-      return 0u;
+bool scanMorningEditionReady() {
+  HalFile md = Storage.open("/MorningEdition");
+  if (!md || !md.isDirectory()) {
+    x4c::safeClose(md);
+    return false;
+  }
+  bool ready = false;
+  for (HalFile entry = md.openNextFile(); entry; entry = md.openNextFile()) {
+    char eName[128] = {};
+    entry.getName(eName, sizeof(eName));
+    const bool isDir = entry.isDirectory();
+    x4c::safeClose(entry);
+    if (isDir || eName[0] == '\0' || eName[0] == '.') continue;
+    std::string iso;
+    std::string lbl;
+    if (x4c::parseMorningEditionDate(eName, iso, lbl)) {
+      ready = true;
+      break;
     }
-    const size_t done = file.write(src, n);
-    ok = ok && (done == n);
-    return done;
   }
-};
-
-class HomeByteReader final : public inkcards::ByteReader {
- public:
-  HalFile file;
-  bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
-  uint32_t position() const override { return file ? file.position() : 0u; }
-  uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
-  size_t read(void* dst, size_t n) override {
-    if (!file) return 0u;
-    const int got = file.read(dst, n);
-    return got > 0 ? static_cast<size_t>(got) : 0u;
-  }
-};
+  x4c::safeClose(md);
+  return ready;
+}
 
 // Resolve highest-resolution existing cover BMP path (prefers full-res cover.bmp, then homeCoverHeight=400, then 226).
 std::string findExistingCoverPath(const RecentBook& bk, int targetHeight) {
@@ -243,7 +164,7 @@ bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int 
       }
     }
   }
-  homeSafeClose(cf);
+  x4c::safeClose(cf);
   return drawn;
 }
 
@@ -270,25 +191,25 @@ void streamHomeLeafBin(const GfxRenderer& r, const char* path, int destX, int ba
   constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;  // 7,952 B
   HalFile f;
   if (!Storage.openFileForRead("HOME", path, f) || !f) {
-    homeSafeClose(f);
+    x4c::safeClose(f);
     return;
   }
   const uint32_t sz = f.size();
   if (sz != kExpectedBytes) {
-    homeSafeClose(f);
+    x4c::safeClose(f);
     return;
   }
   const int srcH = static_cast<int>(kHeight);
   const int availH = std::max(0, bandH - 4);  // keep 2px clear top & bottom of the band rules
   if (availH <= 0) {
-    homeSafeClose(f);
+    x4c::safeClose(f);
     return;
   }
   const int drawH = std::min(srcH, availH);
   const int skipTop = (srcH > availH) ? ((srcH - availH) / 2) : 0;
   const int startY = bandY + (bandH - drawH) / 2;
   if (skipTop > 0 && !f.seek(static_cast<uint32_t>(skipTop) * kRowBytes)) {
-    homeSafeClose(f);
+    x4c::safeClose(f);
     return;
   }
   uint8_t rowBuf[kRowBytes] = {};
@@ -310,16 +231,18 @@ void streamHomeLeafBin(const GfxRenderer& r, const char* path, int destX, int ba
       r.fillRect(destX + runStart, dy, maxCols - runStart, 1, ink);
     }
   }
-  homeSafeClose(f);
+  x4c::safeClose(f);
 }
 
 std::string truncateToWidth(const GfxRenderer& r, int fontId, const std::string& text, int maxW) {
   if (maxW <= 12 || r.getTextWidth(fontId, text.c_str()) <= maxW) return text;
   std::string out = text;
-  while (out.size() > 3u && r.getTextWidth(fontId, (out + "...").c_str()) > maxW) {
-    out.pop_back();
+  while (!out.empty() && r.getTextWidth(fontId, (out + "...").c_str()) > maxW) {
+    const size_t prev = out.size();
+    inkcards::utf8PopBack(out);
+    if (out.size() >= prev) break;
   }
-  return out + "...";
+  return out.empty() ? "..." : (out + "...");
 }
 
 bool homeTitlesMatch(const std::string& a, const std::string& b) {
@@ -349,15 +272,14 @@ bool homeTitlesMatch(const std::string& a, const std::string& b) {
 }  // namespace
 
 int HomeActivity::getMenuItemCount() const {
-  int count = 4;  // File Browser, Library, File transfer, Settings
-  if (!recentBooks.empty()) {
-    count += static_cast<int>(recentBooks.size());
+  if (coverGridUi) {
+    int count = 4;  // File Browser, Library, File transfer, Settings
+    if (!recentBooks.empty()) count += static_cast<int>(recentBooks.size());
+    if (slotItem() != HomeMenuItem::NONE) count++;
+    return count;
   }
-  if (slotItem() != HomeMenuItem::NONE) {
-    count++;
-  }
-  if (!coverGridUi) count += 2;  // InkCards + Read Hub
-  return count;
+  // X4C 2x3 Home command grid always has 6 tiles (01 SHELF..06 SYSTEM), zero ghost 7th slot.
+  return static_cast<int>(recentBooks.size()) + 6;
 }
 
 void HomeActivity::loadRecentBooks(int maxBooks) {
@@ -639,85 +561,52 @@ void HomeActivity::onEnter() {
   homeTodayMinutes = 0u;
   homeDailyGoalMinutes = inkcards::kDefaultDailyGoalMinutes;
   homeSleepPolarityMode = 0u;
+  homeMorningEdReady = scanMorningEditionReady();
   {
-    HalFile hf;
-    if (Storage.exists("/games/highscores.sav") && Storage.openFileForRead("HOME", "/games/highscores.sav", hf) && hf) {
-      const size_t sz = hf.size();
-      if (sz == games::HighScoreData::kTotalSize) {
-        std::vector<uint8_t> buf(sz);
-        if (hf.read(buf.data(), sz) == static_cast<int>(sz)) {
-          games::HighScoreData hs;
-          if (hs.deserialize(buf.data(), buf.size())) {
-            homeThemeId = hs.themeId;
-            homeSleepPolarityMode = hs.sleepPolarityMode;
-            SleepActivity::setSleepPolarityMode(hs.sleepPolarityMode);
-          }
-        }
-      }
-    }
-    homeSafeClose(hf);
+    inkcards::SystemPrefs prefs;
+    (void)x4c::loadSystemPrefs(prefs);
+    homeThemeId = prefs.themeId;
+    homeSleepPolarityMode = prefs.sleepPolarityMode;
+    SleepActivity::setSleepPolarityMode(prefs.sleepPolarityMode);
+    SleepActivity::setSleepMask(prefs.sleepArtMask);
+    SleepActivity::setPinnedArt(prefs.pinnedSleepSlot);
 
-    HomeByteReader rr;
-    HomeByteReader rbk;
-    const bool hasRp = Storage.exists("/inkcards/state/reading_stats.rev") &&
-                       Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev", rr.file) && rr.file;
-    const bool hasRb = Storage.exists("/inkcards/state/reading_stats.rev.bak") &&
-                       Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev.bak", rbk.file) && rbk.file;
-    if (hasRp || hasRb) {
-      inkcards::ReadingStats rs;
-      bool usedBk = false;
-      const bool ok = hasRp ? inkcards::ReadingStats::loadWithBackup(rr, hasRb ? &rbk : nullptr, rs, usedBk)
-                            : rs.load(rbk);
-      if (ok) {
-        homeStreakDays = rs.streakDays;
-        homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
-        homeBooksFinished = rs.booksFinished;
-        homeTotalMinutes = rs.totalMinutes;
-        homeLastBookMinutes = rs.lastBookMinutes;
-        homeLastBookTitle = rs.lastBookTitle;
-        homeTodayPages = rs.todayPages;
-        homeTotalPages = rs.totalPages;
-        const uint32_t today = rs.resolveEffectiveDay(homeTodayDay());
-        if (today != 0u && rs.lastReadDay != 0u && today > rs.lastReadDay) {
-          rs.rolloverToDay(today);
-        }
-        homeTodayMinutes = rs.todayMinutes;
-        homeDailyGoalMinutes = rs.dailyGoalMinutes >= 60u ? rs.dailyGoalMinutes : 60u;
+    inkcards::ReadingStats rs;
+    if (x4c::loadReadingStats(rs)) {
+      const uint32_t today = rs.resolveEffectiveDay(x4c::rtcTodayEpochDay());
+      if (today != 0u && rs.lastReadDay != 0u && today > rs.lastReadDay) {
+        rs.rolloverToDay(today);
       }
+      homeStreakDays = rs.streakDays;
+      homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
+      homeBooksFinished = rs.booksFinished;
+      homeTotalMinutes = rs.totalMinutes;
+      homeLastBookMinutes = rs.lastBookMinutes;
+      homeLastBookTitle = rs.lastBookTitle;
+      homeTodayPages = rs.todayPages;
+      homeTotalPages = rs.totalPages;
+      homeTodayMinutes = rs.todayMinutes;
+      homeDailyGoalMinutes = rs.dailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
+                                 ? rs.dailyGoalMinutes
+                                 : inkcards::kDefaultDailyGoalMinutes;
     }
-    homeSafeClose(rr.file);
-    homeSafeClose(rbk.file);
 
-    // Per-book reading time lookup from books_stats.rev (BKLD v1).
+    // Per-book reading time lookup from books_stats.rev (BKLD v2).
     if (!recentBooks.empty()) {
-      HomeByteReader lpr;
-      HomeByteReader lbk;
-      const bool hasLp = Storage.exists("/inkcards/state/books_stats.rev") &&
-                         Storage.openFileForRead("HOME", "/inkcards/state/books_stats.rev", lpr.file) && lpr.file;
-      const bool hasLb = Storage.exists("/inkcards/state/books_stats.rev.bak") &&
-                         Storage.openFileForRead("HOME", "/inkcards/state/books_stats.rev.bak", lbk.file) && lbk.file;
-      if (hasLp || hasLb) {
-        inkcards::BookLedger ledger;
-        bool usedBk = false;
-        const bool ok = hasLp ? inkcards::BookLedger::loadWithBackup(lpr, hasLb ? &lbk : nullptr, ledger, usedBk)
-                              : ledger.load(lbk);
-        if (ok) {
-          const uint32_t bh = inkcards::BookLedger::computeBookHash(recentBooks.front().path, recentBooks.front().title);
-          const auto* rec = ledger.find(bh);
-          if (rec != nullptr) {
-            homeLastBookMinutes = rec->totalMinutes();
-            homeLastBookMatched = true;
-            if (rec->omnibusSubCount >= 2u) {
-              homeLastBookOmniDone = rec->completedSubBookCount();
-              homeLastBookOmniTotal = rec->omnibusSubCount;
-            }
+      inkcards::BookLedger ledger;
+      if (x4c::loadBookLedger(ledger)) {
+        const uint32_t bh = inkcards::BookLedger::computeBookHash(recentBooks.front().path, recentBooks.front().title);
+        const auto* rec = ledger.find(bh);
+        if (rec != nullptr) {
+          homeLastBookMinutes = rec->totalMinutes();
+          homeLastBookMatched = true;
+          if (rec->omnibusSubCount >= 2u) {
+            homeLastBookOmniDone = rec->completedSubBookCount();
+            homeLastBookOmniTotal = rec->omnibusSubCount;
           }
         }
       }
-      homeSafeClose(lpr.file);
-      homeSafeClose(lbk.file);
     }
-
   }
 
   const auto base = static_cast<int>(recentBooks.size());
@@ -785,31 +674,6 @@ void HomeActivity::loop() {
       }
     }
   }
-  // Check if /MorningEdition/ has any ready EPUB issue for the Home dot badge.
-  homeMorningEdReady = false;
-  if (Storage.exists("/MorningEdition")) {
-    HalFile md;
-    if (Storage.openFileForRead("HOME", "/MorningEdition", md) && md) {
-      HalFile entry;
-      char eName[96];
-      while ((entry = md.openNextFile())) {
-        if (!entry.isDirectory()) {
-          eName[0] = '\0';
-          entry.getName(eName, sizeof(eName));
-          const size_t el = std::strlen(eName);
-          if (el > 5u && std::strcmp(eName + el - 5u, ".epub") == 0) {
-            homeMorningEdReady = true;
-            homeSafeClose(entry);
-            break;
-          }
-        }
-        homeSafeClose(entry);
-      }
-      homeSafeClose(md);
-    } else {
-      homeSafeClose(md);
-    }
-  }
   const int menuCount = getMenuItemCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
@@ -821,8 +685,7 @@ void HomeActivity::loop() {
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
     switch (indexToMenuItem(menuIndex, slotItem())) {
       case HomeMenuItem::FILE_BROWSER:
-        GamesActivity::openReadShelfNext();
-        activityManager.goToGames();
+        activityManager.goToReadShelf();
         break;
       case HomeMenuItem::LIBRARY:
         onLibraryOpen();
@@ -834,8 +697,7 @@ void HomeActivity::loop() {
         onOpdsBrowserOpen();
         break;
       case HomeMenuItem::FILE_TRANSFER:
-        GamesActivity::openMorningEditionNext();
-        activityManager.goToGames();
+        activityManager.goToMorningEdition();
         break;
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();
@@ -844,7 +706,6 @@ void HomeActivity::loop() {
         activityManager.goToInkCards();
         break;
       case HomeMenuItem::READ_HUB:
-        GamesActivity::openReadHubNext();
         activityManager.goToGames();
         break;
       default:
@@ -892,67 +753,31 @@ void HomeActivity::loop() {
       }
       if (pick == 2) {
         quickCmdOpen = false;
-        GamesActivity::openReadHubNext();
         activityManager.goToGames();
+        return;
+      }
+      if (pick == 3) {
+        homeThemeId = (homeThemeId == 1u) ? 0u : 1u;
+        saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
+        requestUpdate();
         return;
       }
       if (pick == 4) {
         quickCmdOpen = false;
-        GamesActivity::openMorningEditionNext();
-        activityManager.goToGames();
+        activityManager.goToMorningEdition();
         return;
       }
       if (pick == 5) {
-        // NEW DAY: offline-proof +1 logical day rollover, preserving streakDays & resetting 60m ring.
-        if (powerManager.getBatteryPercentage() >= 10u) {
-          Storage.mkdir("/inkcards");
-          Storage.mkdir("/inkcards/state");
+        // NEW DAY: offline-proof +1 logical day rollover.
+        if (x4c::batteryAllowsWrite()) {
           inkcards::ReadingStats rs;
-          HomeByteReader pr;
-          HomeByteReader bk;
-          const bool hasPr = Storage.exists("/inkcards/state/reading_stats.rev") &&
-                             Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev", pr.file) && pr.file;
-          const bool hasBk = Storage.exists("/inkcards/state/reading_stats.rev.bak") &&
-                             Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev.bak", bk.file) && bk.file;
-          if (hasPr || hasBk) {
-            bool usedBk = false;
-            if (hasPr) (void)inkcards::ReadingStats::loadWithBackup(pr, hasBk ? &bk : nullptr, rs, usedBk);
-            else (void)rs.load(bk);
-          }
-          homeSafeClose(pr.file);
-          homeSafeClose(bk.file);
+          (void)x4c::loadReadingStats(rs);
           (void)rs.advanceManualDay();
-          HomeByteWriter wr;
-          if (Storage.openFileForWrite("HOME", "/inkcards/state/reading_stats.rev.tmp", wr.file) && wr.file) {
-            const bool saved = rs.save(wr) && wr.ok;
-            homeSafeClose(wr.file);
-            if (saved) {
-              HomeByteReader vf;
-              const bool ok = Storage.openFileForRead("HOME", "/inkcards/state/reading_stats.rev.tmp", vf.file) &&
-                              vf.file && inkcards::ReadingStats::verifyCrc(vf);
-              homeSafeClose(vf.file);
-              if (ok) {
-                bool rot = false;
-                if (Storage.exists("/inkcards/state/reading_stats.rev")) {
-                  rot = Storage.replaceFile("/inkcards/state/reading_stats.rev", "/inkcards/state/reading_stats.rev.bak");
-                }
-                if (!Storage.replaceFile("/inkcards/state/reading_stats.rev.tmp", "/inkcards/state/reading_stats.rev")) {
-                  if (rot) (void)Storage.replaceFile("/inkcards/state/reading_stats.rev.bak", "/inkcards/state/reading_stats.rev");
-                  Storage.remove("/inkcards/state/reading_stats.rev.tmp");
-                } else {
-                  homeStreakDays = rs.streakDays;
-                  homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
-                  homeTodayMinutes = rs.todayMinutes;
-                  homeTodayPages = rs.todayPages;
-                }
-              } else {
-                Storage.remove("/inkcards/state/reading_stats.rev.tmp");
-              }
-            } else {
-              Storage.remove("/inkcards/state/reading_stats.rev.tmp");
-            }
-          } else {
-            homeSafeClose(wr.file);
+          if (x4c::saveReadingStats(rs)) {
+            homeStreakDays = rs.streakDays;
+            homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
+            homeTodayMinutes = rs.todayMinutes;
+            homeTodayPages = rs.todayPages;
           }
         }
         quickCmdOpen = false;
@@ -960,16 +785,14 @@ void HomeActivity::loop() {
         return;
       }
       if (pick == 6) {
-        homeSleepPolarityMode = static_cast<uint8_t>((homeSleepPolarityMode + 1u) % 4u);
+        homeSleepPolarityMode = (homeSleepPolarityMode == inkcards::kSleepModePin) ? inkcards::kSleepModeCycle
+                                                                                    : inkcards::kSleepModePin;
         SleepActivity::setSleepPolarityMode(homeSleepPolarityMode);
         saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
         requestUpdate();
         return;
       }
-      // 04 THEME TOGGLE: clean 2-theme flip Night Ink (1) <-> Paper Classic (0)
-      homeThemeId = (homeThemeId == 1u) ? 0u : 1u;
-      saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
-      requestUpdate();
+      return;
     }
     return;
   }
@@ -1147,7 +970,7 @@ void HomeActivity::render(RenderLock&&) {
     firstRenderDone = true;
     return;
   }
-  // X4C OS v10.15 // Final Proportioned HomeActivity: Locked 800px Grid, 92px Ring & Single-Line Footer.
+  // X4C OS v13.0 HomeActivity
   const auto p = x4c::makePalette(homeThemeId);
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
@@ -1201,13 +1024,10 @@ void HomeActivity::render(RenderLock&&) {
     const char* fAuth = (recentBooks.empty() || recentBooks.front().author.empty())
                             ? nullptr
                             : recentBooks.front().author.c_str();
-    uint32_t fHash = 2166136261u;
-    if (!recentBooks.empty()) {
-      for (unsigned char ch : recentBooks.front().path) {
-        fHash ^= static_cast<uint32_t>(ch);
-        fHash *= 16777619u;
-      }
-    }
+    const uint32_t fHash = recentBooks.empty()
+                               ? 2166136261u
+                               : inkcards::BookLedger::computeBookHash(recentBooks.front().path,
+                                                                       recentBooks.front().title);
     x4c::drawHardcoverBook(renderer, thumbX, thumbY, coverW, coverH, fTitle, fAuth, nullptr, fHash, p,
                            SMALL_FONT_ID, SMALL_FONT_ID, true, heroProg);
   }
@@ -1237,7 +1057,9 @@ void HomeActivity::render(RenderLock&&) {
   const int barY = isPortrait ? 268 : (thumbY + maxCoverH + 10);
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
-    const uint32_t goalMin = homeDailyGoalMinutes >= 60u ? homeDailyGoalMinutes : 60u;
+    const uint32_t goalMin = homeDailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
+                                 ? homeDailyGoalMinutes
+                                 : inkcards::kDefaultDailyGoalMinutes;
 
     // Bold Title (up to 2 wrapped lines right below pill)
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), infoW, 2);
@@ -1363,8 +1185,9 @@ void HomeActivity::render(RenderLock&&) {
   const int bandY = listRuleY + 2;
   const int bandH = footY - bandY;
   if (isPortrait && bandH >= 160) {
-    const int lx = 20;
-    const int lw = 228;  // x=20..248
+    const int lx = sidePad;
+    const int lw = std::max(140, pageWidth / 2 - sidePad + 8);
+    const int leafX = std::min(pageWidth - 224, lx + lw + 4);
     const int rowH2 = bandH >= 280 ? 50 : 44;
     const int ledgerTotalH = smallLh + 8 + 4 * rowH2;
     const int hdrY = bandY + (bandH - ledgerTotalH) / 2;
@@ -1392,7 +1215,7 @@ void HomeActivity::render(RenderLock&&) {
 
     const bool isNight = (homeThemeId == 1u);
     const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-    streamHomeLeafBin(renderer, leafPath, 252, bandY, bandH, p.ink, isNight);
+    streamHomeLeafBin(renderer, leafPath, leafX, bandY, bandH, p.ink, isNight);
   }
 
   // Quick-Command Overlay (hold Select)

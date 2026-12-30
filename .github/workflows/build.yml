@@ -1,5 +1,5 @@
 name: Build X4 Classic firmware
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 jobs:
   host-tests:
     runs-on: ubuntu-latest
@@ -9,14 +9,37 @@ jobs:
         with: { python-version: "3.13" }
       - name: Install cppcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
-      - name: Verify CSV-to-deck round-trip and build torture deck
+      - name: Verify CSV-to-deck round-trip and lint all 8 decks + build torture deck
         run: |
-          python3 tools/csv2deck.py --verify decks/trivia.deck
-          python3 tools/csv2deck.py decks/trivia.csv -o /tmp/trivia_rt.deck --name "World Trivia" --description "100 Jeopardy-style world knowledge questions across 10 categories"
-          cmp -l decks/trivia.deck /tmp/trivia_rt.deck
           python3 - <<'PY'
           import csv
+          import subprocess
+          import sys
+          import tempfile
           from pathlib import Path
+
+          sys.path.insert(0, "tools")
+          import csv2deck
+
+          decks = sorted(Path("decks").glob("*.deck"))
+          assert len(decks) == 8, f"Expected 8 decks, found {len(decks)}"
+          with tempfile.TemporaryDirectory() as td:
+              for deck in decks:
+                  raw = deck.read_bytes()
+                  info = csv2deck.verify_deck(raw)
+                  csv_path = deck.with_suffix(".csv")
+                  assert csv_path.is_file(), f"Missing CSV for {deck.name}"
+                  out = Path(td) / deck.name
+                  cmd = [sys.executable, "tools/csv2deck.py", str(csv_path), "-o", str(out), "--name", info["name"]]
+                  if info.get("description"):
+                      cmd += ["--description", info["description"]]
+                  if info.get("author"):
+                      cmd += ["--author", info["author"]]
+                  subprocess.run(cmd, check=True)
+                  assert out.read_bytes() == raw, f"Round-trip mismatch for {deck.name}"
+                  subprocess.run([sys.executable, "tools/lint_deck.py", "--strict", str(deck)], check=True)
+                  print(f"ROUND-TRIP OK: {deck.name} ({len(raw)} B, {info['card_count']} cards)")
+
           long_front = "F" * 1500
           long_back = "B" * 1500
           with Path("/tmp/torture.csv").open("w", encoding="utf-8", newline="") as fh:
@@ -31,64 +54,35 @@ jobs:
           PY
           python3 tools/csv2deck.py /tmp/torture.csv -o /tmp/torture.deck --name "Torture"
           python3 tools/csv2deck.py --verify /tmp/torture.deck
-      - name: Extract cores, run cppcheck, strict sanitizer tests, fault injection, and BMP gate
+      - name: Run cppcheck, strict sanitizer host tests, fault injection, and BMP gate
         run: |
-          mkdir -p /tmp/core_build/inkcards /tmp/core_build/games
-          python3 - <<'PY'
-          from pathlib import Path
-          patch = Path("inkcards-x4c.patch").read_text(encoding="utf-8").splitlines()
-          cur = None
-          buf = []
-          def flush():
-              if not cur:
-                  return
-              if cur.startswith("lib/inkcards_core/"):
-                  out = Path("/tmp/core_build/inkcards") / Path(cur).name
-                  out.write_text("\n".join(buf) + "\n", encoding="utf-8")
-              elif cur.startswith("lib/games_core/"):
-                  out = Path("/tmp/core_build/games") / Path(cur).name
-                  out.write_text("\n".join(buf) + "\n", encoding="utf-8")
-          for line in patch:
-              if line.startswith("diff --git "):
-                  flush()
-                  parts = line.split()
-                  cur = parts[3][2:] if len(parts) >= 4 and parts[3].startswith("b/") else None
-                  buf = []
-              elif cur and (cur.startswith("lib/inkcards_core/") or cur.startswith("lib/games_core/")):
-                  if line.startswith("+") and not line.startswith("+++"):
-                      buf.append(line[1:])
-          flush()
-          PY
           cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
-            --suppress=missingIncludeSystem \
-            -I/tmp/core_build/inkcards -I/tmp/core_build/games -Itools/sim \
-            /tmp/core_build/inkcards /tmp/core_build/games tools/sim
+            --suppress=missingIncludeSystem --suppress=missingInclude --suppress=unknownMacro \
+            -Ilib/inkcards_core -Isrc/activities/games -Itools/sim \
+            lib/inkcards_core tools/sim src/activities/games/MorningEditionUtil.h \
+            src/util/X4cStorage.cpp src/activities/X4cTheme.cpp
           CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
           export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
-            /tmp/core_build/inkcards/*.cpp tests/test_inkcards_core.cpp \
+          g++ $CXXFLAGS -Ilib/inkcards_core -Isrc/activities/games \
+            lib/inkcards_core/*.cpp tests/test_inkcards_core.cpp \
             -o /tmp/test_inkcards_core
           /tmp/test_inkcards_core decks/trivia.deck
-          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
-            /tmp/core_build/inkcards/*.cpp tests/test_storage_faults.cpp \
+          g++ $CXXFLAGS -Ilib/inkcards_core \
+            lib/inkcards_core/*.cpp tests/test_storage_faults.cpp \
             -o /tmp/test_storage_faults
           /tmp/test_storage_faults
-          g++ $CXXFLAGS -I/tmp/core_build/inkcards \
-            /tmp/core_build/inkcards/*.cpp tests/test_torture_deck.cpp \
+          g++ $CXXFLAGS -Ilib/inkcards_core \
+            lib/inkcards_core/*.cpp tests/test_torture_deck.cpp \
             -o /tmp/test_torture_deck
           /tmp/test_torture_deck /tmp/torture.deck
-          g++ $CXXFLAGS -I/tmp/core_build/games \
-            /tmp/core_build/games/*.cpp tests/test_games_core.cpp \
-            -o /tmp/test_games_core
-          /tmp/test_games_core
-          g++ $CXXFLAGS -I/tmp/core_build/inkcards -I/tmp/core_build/games -Itools/sim \
-            /tmp/core_build/inkcards/*.cpp /tmp/core_build/games/*.cpp tools/sim/*.cpp \
+          g++ $CXXFLAGS -Ilib/inkcards_core -Itools/sim \
+            lib/inkcards_core/*.cpp tools/sim/*.cpp \
             -o /tmp/x4c_sim
           /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
           python3 tools/sim/verify_bmps.py /tmp/sim_out
-      - name: Verify sync bridge self-test and manifest integrity
+      - name: Compile Python tools and verify self-test and manifest integrity
         run: |
-          python3 -m py_compile tools/sync_x4.py tools/import_art.py
+          python3 -m py_compile tools/*.py tools/sim/*.py
           python3 tools/sync_x4.py --self-test
           python3 tools/sync_x4.py --verify
 
@@ -97,21 +91,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - name: Fetch CrossPoint and apply InkCards
+      - name: Build native repo root and enforce Flash/RAM regression gate
         run: |
-          git clone https://github.com/crosspoint-reader/crosspoint-reader cp
-          cd cp
-          git checkout a7821a29aa61677a0a768dd84dfc60a0404b74ff
-          git submodule update --init --recursive
-          git apply ../inkcards-x4c.patch
-      - name: Build and enforce Flash/RAM regression gate
-        run: |
-          pip install -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
-          pip install -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2"
+          pip install --no-cache-dir \
+            https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
+            "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
           set -o pipefail
-          cd cp && pio run -e x4c 2>&1 | tee /tmp/pio_build.log
+          pio run -e x4c 2>&1 | tee /tmp/pio_build.log
           python3 - <<'PY'
           import hashlib, os, re, sys
           from pathlib import Path
@@ -134,9 +124,9 @@ jobs:
               "### X4 Classic (`x4c`) Firmware Receipt",
               "| Metric | Value | Gate |",
               "|---|---|---|",
-              f"| Commit | `{sha}` | pinned CrossPoint `a7821a2` |",
+              f"| Commit | `{sha}` | native CrossPoint `a7821a2` |",
               f"| RAM | {ram_used:,} / {ram_total:,} B (**{ram_pct:.1f}%**) | <= 85.0% |",
-              f"| Flash | {flash_used:,} / {flash_total:,} B (**{flash_pct:.1f}%**) | <= 90.0% |",
+              f"| Flash | {flash_used:,} / {flash_total:,} B (**{flash_pct:.1f}%**) | < 75.0% |",
               f"| Artifact Size | {fw_bytes:,} B | `firmware.bin` |",
               f"| Artifact SHA-256 | `{fw_sha}` | reproducible receipt |",
           ]
@@ -150,11 +140,11 @@ jobs:
           if ram_pct > 85.0:
               print(f"FAIL: RAM usage {ram_pct:.1f}% exceeds 85.0% gate", file=sys.stderr)
               sys.exit(1)
-          if flash_pct > 90.0:
-              print(f"FAIL: Flash usage {flash_pct:.1f}% exceeds 90.0% gate", file=sys.stderr)
+          if flash_pct >= 75.0:
+              print(f"FAIL: Flash usage {flash_pct:.1f}% exceeds <75.0% gate", file=sys.stderr)
               sys.exit(1)
           PY
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware
-          path: cp/.pio/build/x4c/firmware.bin
+          path: .pio/build/x4c/firmware.bin

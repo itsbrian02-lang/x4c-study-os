@@ -17,12 +17,14 @@ matching inkcards::BookLedger::computeBookHash().
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import struct
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
+import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -35,9 +37,8 @@ CH = OUT_H * SS
 
 BOILERPLATE_SUB = {
     "cover", "title page", "copyright", "copyright page", "contents", "table of contents",
-    "about the author", "other books by this author", "other titles", "books by douglas adams",
+    "about the author", "other books by this author", "other titles",
     "dedication", "acknowledgments", "acknowledgements", "map", "dramatis personae",
-    "a guide to the guide", "young zaphod plays it safe",
 }
 
 ROMAN_NUMERALS = (
@@ -74,6 +75,9 @@ def parse_bkld_omnibuses(rev_path: Path) -> dict[int, tuple[str, int]]:
     count = struct.unpack_from("<H", data, 6)[0]
     if len(data) != 12 + count * 64 + 4:
         return out
+    stored_crc = struct.unpack_from("<I", data, len(data) - 4)[0]
+    if (zlib.crc32(data[:-4]) & 0xFFFFFFFF) != stored_crc:
+        return out
     for i in range(count):
         rec = data[12 + i * 64 : 12 + (i + 1) * 64]
         book_hash = struct.unpack_from("<I", rec, 0)[0]
@@ -106,9 +110,7 @@ def clean_toc_label(label: str) -> str:
     s = label.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     s = s.replace("\u2014", " - ").replace("\u2013", " - ")
     s = re.sub(r"\s+", " ", s).strip()
-    # Strip trailing "by Author Name" / "by Last, First"
-    s = re.sub(r"\s+by\s+[A-Z].*$", "", s).strip()
-    # Strip verbose ": Book III of ..." anthology suffixes
+    # Strip verbose ": Book III of ..." anthology suffixes without stripping real "by" phrases in titles.
     s = re.sub(r":\s*Book\s+[IVX0-9]+\s+of\s+.*$", "", s, flags=re.IGNORECASE).strip()
     return s
 
@@ -127,11 +129,18 @@ def is_junk_toc_entry(raw: str) -> bool:
 def extract_sub_titles_from_epub(epub_path: Path, expected_count: int) -> list[str]:
     """Extract sub-book titles from EPUB NCX (supports flat & 1-level nested anthologies)."""
     titles: list[str] = []
-    with zipfile.ZipFile(epub_path, "r") as zf:
+    try:
+        zf_ctx = zipfile.ZipFile(epub_path, "r")
+    except (zipfile.BadZipFile, OSError):
+        return [f"Part {i}" for i in range(1, expected_count + 1)]
+    with zf_ctx as zf:
         ncx_name = next((n for n in zf.namelist() if n.lower().endswith(".ncx")), None)
         if not ncx_name:
             return [f"Part {i}" for i in range(1, expected_count + 1)]
-        root = ET.fromstring(zf.read(ncx_name))
+        try:
+            root = ET.fromstring(zf.read(ncx_name))
+        except (ET.ParseError, KeyError, zipfile.BadZipFile):
+            return [f"Part {i}" for i in range(1, expected_count + 1)]
         nav_map = next((el for el in root.iter() if el.tag.endswith("navMap")), None)
         if nav_map is None:
             return [f"Part {i}" for i in range(1, expected_count + 1)]
@@ -199,14 +208,27 @@ def extract_author_series(epub_path: Path) -> tuple[str, str]:
 
 
 def load_font(candidates: tuple[str, ...], size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    win_fonts = Path("C:/Windows/Fonts")
-    for name in candidates:
-        p = win_fonts / name
-        if p.is_file():
-            try:
-                return ImageFont.truetype(str(p), size)
-            except Exception:
-                pass
+    font_dirs: list[Path] = []
+    windir = os.environ.get("WINDIR")
+    if windir:
+        font_dirs.append(Path(windir) / "Fonts")
+    font_dirs.extend([
+        Path("/usr/share/fonts/truetype/dejavu"),
+        Path("/usr/share/fonts/truetype/liberation"),
+        Path("/Library/Fonts"),
+        Path("/System/Library/Fonts/Supplemental"),
+    ])
+    fallback_names = ("DejaVuSerif-Bold.ttf", "DejaVuSans-Bold.ttf", "LiberationSerif-Bold.ttf", "Georgia.ttf")
+    for fdir in font_dirs:
+        if not fdir.is_dir():
+            continue
+        for name in candidates + fallback_names:
+            p = fdir / name
+            if p.is_file():
+                try:
+                    return ImageFont.truetype(str(p), size)
+                except OSError:
+                    pass
     return ImageFont.load_default()
 
 
@@ -342,12 +364,14 @@ def write_crosspoint_1bit_bmp(gray: Image.Image, out_path: Path) -> None:
     info_hdr = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 1, 0, data_size, 3780, 3780, 2, 2)
     palette = b"\x00\x00\x00\x00\xff\xff\xff\x00"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(file_hdr + info_hdr + palette + pixel_data)
+    tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
+    tmp_path.write_bytes(file_hdr + info_hdr + palette + pixel_data)
+    os.replace(tmp_path, out_path)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build 1-bit dynamic omnibus part covers for X4C Study OS.")
-    parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card root path")
+    parser.add_argument("--sd-root", type=Path, required=True, help="SD card root path")
     parser.add_argument("--preview-sheet", type=Path, default=None, help="Optional contact sheet PNG preview output")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

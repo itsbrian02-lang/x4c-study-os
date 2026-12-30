@@ -1,7 +1,7 @@
 // In-memory mock filesystem / IStorage fault-injection harness verifying the
 // exact write-ahead commit protocol (.rev.tmp -> verify CRC32 -> rotate .rev ->
 // .rev.bak -> promote .tmp -> .rev) under hostile embedded failure modes.
-#include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -11,6 +11,14 @@
 #include "BookLedger.h"
 #include "ByteStream.h"
 #include "ReviewState.h"
+
+#define TEST_CHECK(expr)                                                               \
+  do {                                                                                 \
+    if (!(expr)) {                                                                     \
+      std::cerr << "CHECK FAILED at line " << __LINE__ << ": " #expr << std::endl;     \
+      std::abort();                                                                    \
+    }                                                                                  \
+  } while (0)
 
 namespace {
 
@@ -130,11 +138,11 @@ inkcards::ReviewStore makeStore(uint32_t day, uint32_t streak, uint32_t cardId, 
   return s;
 }
 
-void assertMatches(const inkcards::ReviewStore& a, const inkcards::ReviewStore& b) {
-  assert(a.lastReviewDay == b.lastReviewDay);
-  assert(a.streakDays == b.streakDays);
-  assert(a.recordCount() == b.recordCount());
-  assert(a.flaggedCount() == b.flaggedCount());
+void checkMatches(const inkcards::ReviewStore& a, const inkcards::ReviewStore& b) {
+  TEST_CHECK(a.lastReviewDay == b.lastReviewDay);
+  TEST_CHECK(a.streakDays == b.streakDays);
+  TEST_CHECK(a.recordCount() == b.recordCount());
+  TEST_CHECK(a.flaggedCount() == b.flaggedCount());
 }
 
 }  // namespace
@@ -145,86 +153,80 @@ int main() {
   const auto updated = makeStore(101, 4, 2, true);
 
   inkcards::MemoryWriter sample;
-  assert(updated.save(sample));
+  TEST_CHECK(updated.save(sample));
   const size_t fullSize = sample.bytes().size();
 
-  // 1. Simulated ENOSPC / partial writes at 0, 1, mid, size - 1.
   const size_t cutOffsets[4] = {0u, 1u, fullSize / 2u, fullSize - 1u};
   for (size_t cut : cutOffsets) {
     MockFs fs;
-    assert(atomicCommitRev(fs, kRevPath, baseline));
+    TEST_CHECK(atomicCommitRev(fs, kRevPath, baseline));
     fs.faults.enospc = true;
     fs.faults.failWriteAt = cut;
-    assert(!atomicCommitRev(fs, kRevPath, updated));
-    assert(!fs.exists(kRevPath + ".tmp"));
+    TEST_CHECK(!atomicCommitRev(fs, kRevPath, updated));
+    TEST_CHECK(!fs.exists(kRevPath + ".tmp"));
 
     inkcards::ReviewStore recovered;
     bool usedBackup = false;
-    assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
-    assert(!usedBackup);
-    assertMatches(baseline, recovered);
+    TEST_CHECK(loadAnyValid(fs, kRevPath, recovered, usedBackup));
+    TEST_CHECK(!usedBackup);
+    checkMatches(baseline, recovered);
   }
 
-  // 2. Silent bit-flip during .rev.tmp read-back CRC32 verification.
   {
     MockFs fs;
-    assert(atomicCommitRev(fs, kRevPath, baseline));
+    TEST_CHECK(atomicCommitRev(fs, kRevPath, baseline));
     fs.faults.flipTmpBitOnVerify = true;
-    assert(!atomicCommitRev(fs, kRevPath, updated));
-    assert(!fs.exists(kRevPath + ".tmp"));
+    TEST_CHECK(!atomicCommitRev(fs, kRevPath, updated));
+    TEST_CHECK(!fs.exists(kRevPath + ".tmp"));
 
     inkcards::ReviewStore recovered;
     bool usedBackup = false;
-    assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
-    assert(!usedBackup);
-    assertMatches(baseline, recovered);
+    TEST_CHECK(loadAnyValid(fs, kRevPath, recovered, usedBackup));
+    TEST_CHECK(!usedBackup);
+    checkMatches(baseline, recovered);
   }
 
-  // 3a. Failed rename during .rev -> .rev.bak rotation.
   {
     MockFs fs;
-    assert(atomicCommitRev(fs, kRevPath, baseline));
+    TEST_CHECK(atomicCommitRev(fs, kRevPath, baseline));
     fs.faults.failRotateToBak = true;
-    assert(!atomicCommitRev(fs, kRevPath, updated));
-    assert(!fs.exists(kRevPath + ".tmp"));
+    TEST_CHECK(!atomicCommitRev(fs, kRevPath, updated));
+    TEST_CHECK(!fs.exists(kRevPath + ".tmp"));
 
     inkcards::ReviewStore recovered;
     bool usedBackup = false;
-    assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
-    assert(!usedBackup);
-    assertMatches(baseline, recovered);
+    TEST_CHECK(loadAnyValid(fs, kRevPath, recovered, usedBackup));
+    TEST_CHECK(!usedBackup);
+    checkMatches(baseline, recovered);
   }
 
-  // 3b. Failed rename during .rev.tmp -> .rev promotion (baseline preserved in .bak).
   {
     MockFs fs;
-    assert(atomicCommitRev(fs, kRevPath, baseline));
+    TEST_CHECK(atomicCommitRev(fs, kRevPath, baseline));
     fs.faults.failPromoteTmp = true;
-    assert(!atomicCommitRev(fs, kRevPath, updated));
-    assert(!fs.exists(kRevPath + ".tmp"));
+    TEST_CHECK(!atomicCommitRev(fs, kRevPath, updated));
+    TEST_CHECK(!fs.exists(kRevPath + ".tmp"));
 
     inkcards::ReviewStore recovered;
     bool usedBackup = false;
-    assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
-    assert(usedBackup);
-    assertMatches(baseline, recovered);
+    TEST_CHECK(loadAnyValid(fs, kRevPath, recovered, usedBackup));
+    TEST_CHECK(usedBackup);
+    checkMatches(baseline, recovered);
   }
 
-  // 4. Power loss between rotation and promotion (only .rev.bak exists).
   {
     MockFs fs;
-    assert(atomicCommitRev(fs, kRevPath, baseline));
-    assert(fs.replaceFile(kRevPath, kRevPath + ".bak", false, false));
-    assert(!fs.exists(kRevPath) && fs.exists(kRevPath + ".bak"));
+    TEST_CHECK(atomicCommitRev(fs, kRevPath, baseline));
+    TEST_CHECK(fs.replaceFile(kRevPath, kRevPath + ".bak", false, false));
+    TEST_CHECK(!fs.exists(kRevPath) && fs.exists(kRevPath + ".bak"));
 
     inkcards::ReviewStore recovered;
     bool usedBackup = false;
-    assert(loadAnyValid(fs, kRevPath, recovered, usedBackup));
-    assert(usedBackup);
-    assertMatches(baseline, recovered);
+    TEST_CHECK(loadAnyValid(fs, kRevPath, recovered, usedBackup));
+    TEST_CHECK(usedBackup);
+    checkMatches(baseline, recovered);
   }
 
-  // 5. BookLedger (books_stats.rev) atomic .tmp -> CRC32 -> .bak -> replaceFile() recovery.
   {
     const std::string kLedgerPath = "/inkcards/state/books_stats.rev";
     auto commitLedger = [](MockFs& mfs, const std::string& path, const inkcards::BookLedger& bl) {
@@ -254,11 +256,12 @@ int main() {
     auto loadLedger = [](MockFs& mfs, const std::string& path, inkcards::BookLedger& out, bool& usedBackup) {
       usedBackup = false;
       const std::string bak = path + ".bak";
+      static const std::vector<uint8_t> kEmpty;
       auto primIt = mfs.files.find(path);
       auto bakIt = mfs.files.find(bak);
       if (primIt != mfs.files.end()) {
         inkcards::MemoryReader pr(primIt->second);
-        inkcards::MemoryReader br(bakIt != mfs.files.end() ? bakIt->second : std::vector<uint8_t>{});
+        inkcards::MemoryReader br(bakIt != mfs.files.end() ? bakIt->second : kEmpty);
         return inkcards::BookLedger::loadWithBackup(pr, bakIt != mfs.files.end() ? &br : nullptr, out, usedBackup);
       }
       if (bakIt != mfs.files.end()) {
@@ -275,20 +278,20 @@ int main() {
     inkcards::BookLedger bl1;
     const uint32_t bh = inkcards::BookLedger::computeBookHash("/Books/Dune.epub", "Dune");
     (void)bl1.recordSession(bh, "Dune", 12u, 900u, 20813u, 25u, false);
-    assert(commitLedger(fs, kLedgerPath, bl1));
+    TEST_CHECK(commitLedger(fs, kLedgerPath, bl1));
 
     inkcards::BookLedger bl2 = bl1;
     (void)bl2.recordSession(bh, "Dune", 20u, 1500u, 20814u, 100u, true);
     fs.faults.failPromoteTmp = true;
-    assert(!commitLedger(fs, kLedgerPath, bl2));
-    assert(!fs.exists(kLedgerPath + ".tmp"));
+    TEST_CHECK(!commitLedger(fs, kLedgerPath, bl2));
+    TEST_CHECK(!fs.exists(kLedgerPath + ".tmp"));
 
     inkcards::BookLedger recovered;
     bool usedBk = false;
-    assert(loadLedger(fs, kLedgerPath, recovered, usedBk));
-    assert(usedBk && recovered.recordCount() == 1u);
+    TEST_CHECK(loadLedger(fs, kLedgerPath, recovered, usedBk));
+    TEST_CHECK(usedBk && recovered.recordCount() == 1u);
     const auto* rec = recovered.find(bh);
-    assert(rec != nullptr && rec->totalSeconds == 900u && !rec->isFinished());
+    TEST_CHECK(rec != nullptr && rec->totalSeconds == 900u && !rec->isFinished());
   }
 
   std::cout << "ALL STORAGE FAULT-INJECTION TESTS PASSED\n";

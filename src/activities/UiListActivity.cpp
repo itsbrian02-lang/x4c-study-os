@@ -1,6 +1,7 @@
 #include "UiListActivity.h"
 
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <I18n.h>
 #include <Logging.h>
 
@@ -8,6 +9,7 @@
 
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "util/X4cStorage.h"
 #if FREEINK_CAP_TOUCH
 #include "components/UiAppHelpers.h"
 #endif
@@ -247,19 +249,19 @@ void UiListActivity::drawFooter() {
 }
 
 void UiListActivity::render(RenderLock&&) {
+  display.setInverted(false);
   renderer.clearScreen();
   drawChrome();
   renderUi();
-  // Wrapped labels grow rows, so fewer rows can fit than the fixed-height
-  // estimate ListNav plans with. list() reports the real layout back
-  // (ListNav::onListRendered); when the selection landed past the drawn rows
-  // the nav advanced the viewport and asked for another build. Bounded: top
-  // strictly advances toward the selection each pass.
   for (int pass = 0; activeNav().consumeRebuildNeeded() && pass < 8; ++pass) {
     renderer.clearScreen();
     drawChrome();
     renderUi();
   }
   drawFooter();
+  // Flip the complete white-canvas FreeInkUI frame in-place for Night Ink (zero double-inversion).
+  if (x4c::cachedThemeId() == 1u) {
+    renderer.invertScreen();
+  }
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

@@ -1,6 +1,5 @@
-// SM-2 spaced-repetition scheduling, pure and side-effect free so it can be
-// unit tested on the host. The four on-device grades map onto SM-2 quality
-// values in Sm2.cpp (Again=1, Hard=3, Good=4, Easy=5).
+// SM-2 spaced-repetition scheduling using deterministic fixed-point integer math
+// (zero soft-float double bloat on ESP32-S3, strict bounds, saturating dueDay).
 #pragma once
 
 #include <cstdint>
@@ -9,9 +8,6 @@
 
 namespace inkcards {
 
-// Per-card scheduling state. Mirrors the 16-byte .rev card record
-// but in a convenient in-memory shape. easinessMilli is the SM-2 easiness
-// factor times 1000; the SM-2 default is 2.5 -> 2500.
 struct CardSchedule {
   uint16_t intervalDays = 0;
   uint16_t easinessMilli = 2500;
@@ -21,16 +17,15 @@ struct CardSchedule {
   uint8_t lastGrade = GRADE_GOOD;
 };
 
-// SM-2 minimum easiness factor (1.3) in the milli representation.
-constexpr uint16_t kMinEasinessMilli = 1300;
-constexpr uint16_t kDefaultEasinessMilli = 2500;
+constexpr uint16_t kMinEasinessMilli = 1300u;
+constexpr uint16_t kDefaultEasinessMilli = 2500u;
+constexpr uint16_t kMaxEasinessMilli = 5000u;
 
-// Apply a grade to a card's schedule as of day `todayDay`, returning the new
-// schedule. `prev` is the state before this review (default-constructed for a
-// brand-new card being graded for the first time).
 CardSchedule sm2Apply(const CardSchedule& prev, Grade grade, uint32_t todayDay);
 
-// True when a card with this schedule is due to be reviewed on `todayDay`.
-inline bool isDue(const CardSchedule& s, uint32_t todayDay) { return s.dueDay <= todayDay; }
+// True only for a card that has actually been reviewed (reps > 0 or lapses > 0) and is due.
+// Prevents flagged-but-unstudied records (reps == 0, lapses == 0, dueDay == 0) from masquerading as due.
+inline bool isStudied(const CardSchedule& s) { return s.reps > 0u || s.lapses > 0u; }
+inline bool isDue(const CardSchedule& s, uint32_t todayDay) { return isStudied(s) && s.dueDay <= todayDay; }
 
 }  // namespace inkcards

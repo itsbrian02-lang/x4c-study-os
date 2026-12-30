@@ -1,6 +1,7 @@
 #include "RoundedRaffTheme.h"
 
 #include "activities/X4cTheme.h"
+#include "util/X4cStorage.h"
 
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
@@ -99,7 +100,7 @@ void RoundedRaffTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
           } else {
             hasCover = false;
           }
-          file.close();
+          x4c::safeClose(file);
         }
       }
 

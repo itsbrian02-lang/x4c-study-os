@@ -1,30 +1,52 @@
-# InkCards + quizzes for the Xteink X4 Classic
-CrossPoint Reader (keeps e-book reading) plus an InkCards home-menu entry. Both projects are MIT licensed.
+# X4C Study OS (`v13.0`)
 
-## Build
-1. Create a GitHub repo and upload everything in this folder, including `.github`.
-2. Actions tab > Build X4 Classic firmware > Run workflow.
-3. Download the `inkcards-x4c-firmware` artifact (firmware.bin).
+A focused, buttons-only reading and spaced-repetition study OS for the **Xteink X4 Classic** (`ESP32-S3-N16R8`, `480×800` portrait 1-bit e-ink), built natively on **CrossPoint Reader (`a7821a29`)** with `dessen` and `freeink-sdk` tracked as git submodules.
 
-## Install
-Back up the stock firmware first. Easiest route: install official CrossPoint (X4 Classic) from its web flasher,
-copy firmware.bin to the SD card, then use CrossPoint's SD firmware update in Settings.
-X4 Classic only. Some China-market units block custom firmware.
+## Features
 
-## Decks
-Copy .deck files to `/inkcards/decks/`. Make them with the InkCards companion:
-`inkcards convert my.csv -o my.deck --name "My deck"` (columns: front, back, hint, notes).
-For your own wrong answers, set hint to `wrong1|wrong2|wrong3`. Otherwise they come from other cards.
+- **Native Git Source Tree (`v13.0`)**: Firmware (`src/`, `lib/`, `platformio.ini`) builds directly from the repository root with zero patch application step.
+- **6-Tile Command Home (`01..06`)**:
+  - `01 SHELF` — 3D ribbed hardcover scroll-wheel carousel with 45° mitered corners, dynamic shifting omnibus covers, standing 3D spines, and pulled-out active selection.
+  - `02 LIBRARY` — Indexed EPUB/XTC library with `READ` tab, `1–5*` book ratings, search, and genre filtering.
+  - `03 NEWS` — `MorningEdition` daily briefing reader (`/MorningEdition/Morning_Edition_YYYY-MM-DD.epub`) with exact-match boilerplate filtering and Home ready dot.
+  - `04 INKCARDS` — Pure integer SM-2 spaced-repetition flashcards with Study, Practice (non-mutating Study All), Multiple-Choice Quiz, True/False, Timed Mock Exam, Cloze deletions, and `WEEK`/`30D`/`YEAR` telemetry.
+  - `05 READ HUB` — Reading Stats, Quick Highlights viewer, Sleep Art Manager (12 slots), Diagnostics & Theme, and embedded on-device User Manual.
+  - `06 SYSTEM` — Settings, File Browser, Wi-Fi File Transfer, Date/Time, and Smart Night Ink polarity.
+- **Games Removed**: All games, chill tools, and almanac subsystems (`Sudoku`, `2048`, `Minesweeper`, `Chess`, `Pomodoro`, `Dice`, `Breathing`, `Quotes`, `Writer`, `Checklist`, `RefSheets`, `QuickCapture`) are excised to keep Flash `< 75%` and eliminate SD flash wear.
+- **Zero-Loss CRC32 Storage**:
+  - `X4PR v1` (`/inkcards/state/system_prefs.rev`) — theme, refresh cadence, deck shuffle, sleep polarity mode (`CYCLE`/`PIN`), pinned slot, 12-bit sleep art mask.
+  - `BKLD v2` (`/inkcards/state/books_stats.rev`) — per-book seconds, pages, progress %, `1–5*` rating, and omnibus completion bitmask.
+  - `RDST v3` (`/inkcards/state/reading_stats.rev`) — lifetime totals, 7-day/30-day rolling windows, 12-month buckets, streak, and daily goal.
+  - `INKR v2` (`/inkcards/state/<deckId>.rev`) — per-deck SM-2 scheduling and flags.
+  - Every write uses atomic `.tmp` → read-back verify → `.bak` → `replaceFile()` with a `< 10%` battery write guard.
 
-## Controls (bottom buttons, left to right)
-| Screen | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| Deck list | Home | Open | Up | Down |
-| Mode | Back | Study | Quiz | True/False |
-| Study, answer shown | Again | Hard | Good | Easy |
-| Quiz | A | B | C | D |
-| True/False | True | False | | |
-| Score | Done | Retry missed | | |
+## Build & Verify
 
-Side page-back button: go up one level. Study needs the clock set. Quizzes don't change study scheduling.
-Home entry appears in list themes, not the cover-grid theme.
+```bash
+git clone --recurse-submodules https://github.com/itsbrian02-lang/x4c-study-os.git
+cd x4c-study-os
+pio run -e x4c
+```
+
+GitHub Actions (`.github/workflows/build.yml`) runs on every push and PR:
+- CSV-to-deck byte-exact round-trip + strict lint across all 8 `decks/*.deck`
+- `cppcheck --enable=warning,performance,portability --error-exitcode=1`
+- Host unit, fault-injection, torture-deck, and simulator tests under `-Werror` + ASan/UBSan
+- BMP regression gate (`tools/sim/verify_bmps.py`)
+- `python3 -m py_compile tools/*.py tools/sim/*.py`, `sync_x4.py --self-test`, and `sync_x4.py --verify`
+- Native `pio run -e x4c` build enforcing **Flash < 75.0%** and **RAM <= 85.0%**
+
+## Tooling
+
+- `python tools/build_manual_epub.py` — Deterministic reproducible EPUB build of `USER_MANUAL.md`
+- `python tools/build_omni_covers.py` — Auto-generate 1-bit `omni_covers/<hash>_p<part>.bmp` sub-book covers
+- `python tools/sync_x4.py --verify --sd-root D:\` — SHA-256 verification of SD assets and repo manifest
+- `python tools/sync_x4.py --ip <IP> --all --snapshot --sync-ratings` — Atomic Wi-Fi sync + Calibre rating push
+- `python tools/release.py --version v13.0` — Native tree audit, deck verification, and `release_manifest.json` generation
+
+## Documentation
+
+- [USER_MANUAL.md](USER_MANUAL.md) — Complete button-only owner's guide (bundled on-device as `user_manual.epub`)
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Module layout, binary schemas, Night Ink polarity, and CI gates
+- [docs/QA_CHECKLIST.md](docs/QA_CHECKLIST.md) — Hardware verification checklist for `v13.0`
+- [dist/sd_assets/README.md](dist/sd_assets/README.md) — SD card asset directory layout

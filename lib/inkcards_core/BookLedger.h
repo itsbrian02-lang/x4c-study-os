@@ -8,7 +8,7 @@
 //   [8..11]   reserved2 = 0 (u32)
 //   [12..]    recordCount * 64-byte BookLedgerRecord entries (sorted ascending by bookHash)
 //             v2 record layout:
-//               [0..3]   bookHash (u32)
+//               [0..3]   bookHash (u32, non-zero)
 //               [4..7]   totalSeconds (u32)
 //               [8..11]  pagesRead (u32)
 //               [12..15] lastReadDay (u32)
@@ -18,7 +18,6 @@
 //               [19]     omnibusSubCount (0 = single book, 2..16 = sub-books in omnibus)
 //               [20..21] omnibusDoneMask (u16 bitmask of completed sub-books, up to 16)
 //               [22..63] title[42] (NUL-terminated UTF-8)
-//             (v1 had title[44] at [20..63] with bytes [18..19] reserved)
 //   [end-4..] IEEE 802.3 CRC32 over bytes [0 .. end-4)
 #pragma once
 
@@ -37,11 +36,16 @@ constexpr uint8_t kBookLedgerVersionV1 = 1u;
 constexpr uint8_t kBookLedgerVersion = 2u;
 constexpr size_t kBookLedgerHeaderSize = 12u;
 constexpr size_t kBookLedgerRecordSize = 64u;
-constexpr size_t kBookLedgerTitleCapV1 = 44u;
 constexpr size_t kBookLedgerTitleCap = 42u;
 constexpr uint8_t kBookFlagFinished = 1u << 0;
-constexpr uint8_t kBookFlagCountedFinished = 1u << 1;  // sticky: prevents double-counting booksFinished
+constexpr uint8_t kBookFlagCountedFinished = 1u << 1;
 constexpr uint8_t kMaxOmnibusSubBooks = 16u;
+
+inline uint16_t fullOmnibusMask(uint8_t subCount) {
+  if (subCount == 0u) return 0u;
+  if (subCount >= 16u) return static_cast<uint16_t>(0xFFFFu);
+  return static_cast<uint16_t>((1u << static_cast<unsigned>(subCount)) - 1u);
+}
 
 // 1-indexed active sub-book part number for dynamic omnibus covers:
 //   subCount < 2 -> 0 (not an omnibus)
@@ -51,7 +55,6 @@ inline uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount,
   if (subCount < 2u) return 0u;
   if (progressPct >= 99u || finishedParts >= subCount) return subCount;
   const uint16_t next = static_cast<uint16_t>(finishedParts) + 1u;
-  if (next < 1u) return 1u;
   if (next > static_cast<uint16_t>(subCount)) return subCount;
   return static_cast<uint8_t>(next);
 }
@@ -92,31 +95,15 @@ class BookLedger {
   const std::vector<BookLedgerRecord>& records() const { return records_; }
   size_t recordCount() const { return records_.size(); }
 
-  // Records a completed reading session in RAM. Returns true ONLY on the first
-  // transition of `finished` from false -> true for this bookHash.
   bool recordSession(uint32_t bookHash, const char* title, uint32_t pagesRead, uint32_t secondsRead,
                      uint32_t day, uint8_t progressPercent, bool finished);
-
-  // Manually marks a book finished (upserts if missing). Returns true ONLY on
-  // the transition false -> true so ReadingStats::booksFinished never double-counts.
   bool markFinished(uint32_t bookHash, const char* title, uint32_t day);
-
-  // Manually clears the finished flag (returns book to active Library).
-  // Returns true if the flag transitioned true -> false.
   bool markUnread(uint32_t bookHash);
-
-  // Sets 1-5 star rating (0 clears rating). Upserts if missing.
   bool setRating(uint32_t bookHash, const char* title, uint8_t stars, uint32_t day);
   uint8_t rating(uint32_t bookHash) const;
 
-  // Idempotent omnibus sub-book completion tracking.
-  // Marks sub-book `subIndex` (0-based < subCount) complete; returns 1 ONLY on
-  // the first 0 -> 1 transition for that bit (never double-counts).
   uint8_t completeOmnibusSubBook(uint32_t bookHash, const char* title, uint32_t day,
                                  uint8_t subIndex, uint8_t subCount);
-
-  // Credits all omnibus sub-books whose end boundary <= progressPct (e.g. 25% of 4 books = Book 1).
-  // Returns the number of NEWLY completed sub-books (0 if already counted).
   uint8_t syncOmnibusProgress(uint32_t bookHash, const char* title, uint32_t day,
                               uint8_t progressPct, uint8_t subCount);
 
@@ -124,7 +111,6 @@ class BookLedger {
   size_t finishedCount() const;
   size_t totalFinishedCredits() const;
 
-  // Returns up to `maxCount` books ordered by finished first, then lastReadDay desc, then totalSeconds desc.
   std::vector<BookLedgerRecord> topBooks(size_t maxCount) const;
 
  private:

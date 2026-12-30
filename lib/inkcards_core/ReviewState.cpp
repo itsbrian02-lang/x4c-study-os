@@ -9,12 +9,16 @@ namespace inkcards {
 
 namespace {
 
+constexpr uint32_t kRevHeaderSize = 20u;
+constexpr uint32_t kRevRecordSize = 16u;
+constexpr uint32_t kRevCrcSize = 4u;
+
 class CrcWriter final : public ByteWriter {
  public:
   explicit CrcWriter(ByteWriter& inner) : inner_(inner) {}
   size_t write(const void* src, size_t n) override {
     const size_t done = inner_.write(src, n);
-    if (done > 0) crc_ = crc32Update(crc_, src, done);
+    if (done > 0u) crc_ = crc32Update(crc_, src, done);
     return done;
   }
   uint32_t finalizedCrc() const { return crc32Finalize(crc_); }
@@ -25,14 +29,14 @@ class CrcWriter final : public ByteWriter {
 };
 
 bool computeStreamCrc(ByteReader& r, uint32_t payloadLen, uint32_t& outCrc) {
-  if (!r.seek(0)) return false;
+  if (!r.seek(0u)) return false;
   uint8_t buf[64];
   uint32_t remaining = payloadLen;
   uint32_t crc = 0xFFFFFFFFu;
-  while (remaining > 0) {
+  while (remaining > 0u) {
     const size_t want = remaining < sizeof(buf) ? static_cast<size_t>(remaining) : sizeof(buf);
     const size_t got = r.read(buf, want);
-    if (got == 0) return false;
+    if (got == 0u) return false;
     crc = crc32Update(crc, buf, got);
     remaining -= static_cast<uint32_t>(got);
   }
@@ -51,23 +55,28 @@ void ReviewStore::reset() {
 
 bool ReviewStore::verifyCrc(ByteReader& r) {
   const uint32_t sz = r.size();
-  if (sz < 24u) return false;
-  if (!r.seek(0)) return false;
+  if (sz < kRevHeaderSize + kRevCrcSize || !r.seek(0u)) return false;
 
   uint8_t magic[4];
-  if (r.read(magic, 4) != 4) return false;
+  if (r.read(magic, 4u) != 4u) return false;
   for (int i = 0; i < 4; ++i) {
     if (magic[i] != kRevMagic[i]) return false;
   }
   uint8_t version = 0;
   if (!readU8(r, version) || version != kRevVersion) return false;
+  if (!r.seek(16u)) return false;
+  uint32_t count = 0u;
+  if (!readU32(r, count)) return false;
 
-  const uint32_t payloadLen = sz - 4u;
-  uint32_t actualCrc = 0;
+  const uint32_t payloadLen = sz - kRevCrcSize;
+  if (count > (payloadLen - kRevHeaderSize) / kRevRecordSize) return false;
+  if (kRevHeaderSize + count * kRevRecordSize != payloadLen) return false;
+
+  uint32_t actualCrc = 0u;
   if (!computeStreamCrc(r, payloadLen, actualCrc)) return false;
 
   if (!r.seek(payloadLen)) return false;
-  uint32_t storedCrc = 0;
+  uint32_t storedCrc = 0u;
   if (!readU32(r, storedCrc)) return false;
   return actualCrc == storedCrc;
 }
@@ -75,10 +84,10 @@ bool ReviewStore::verifyCrc(ByteReader& r) {
 bool ReviewStore::load(ByteReader& r) {
   reset();
   const uint32_t sz = r.size();
-  if (sz < 20u || !r.seek(0)) return false;
+  if (sz < kRevHeaderSize || !r.seek(0u)) return false;
 
   uint8_t magic[4];
-  if (r.read(magic, 4) != 4) return false;
+  if (r.read(magic, 4u) != 4u) return false;
   for (int i = 0; i < 4; ++i) {
     if (magic[i] != kRevMagic[i]) return false;
   }
@@ -88,16 +97,16 @@ bool ReviewStore::load(ByteReader& r) {
   if (!readU8(r, version)) return false;
   if (version != kRevVersion && version != kRevVersionLegacy) return false;
   const bool hasCrc = (version == kRevVersion);
-  if (hasCrc && sz < 24u) return false;
+  if (hasCrc && sz < kRevHeaderSize + kRevCrcSize) return false;
 
-  const uint32_t payloadEnd = hasCrc ? (sz - 4u) : sz;
+  const uint32_t payloadEnd = hasCrc ? (sz - kRevCrcSize) : sz;
   if (hasCrc) {
-    uint32_t actualCrc = 0;
+    uint32_t actualCrc = 0u;
     if (!computeStreamCrc(r, payloadEnd, actualCrc)) return false;
     if (!r.seek(payloadEnd)) return false;
-    uint32_t storedCrc = 0;
+    uint32_t storedCrc = 0u;
     if (!readU32(r, storedCrc) || actualCrc != storedCrc) return false;
-    if (!r.seek(5)) return false;
+    if (!r.seek(5u)) return false;
   }
 
   uint16_t parsedNew = 0;
@@ -111,8 +120,8 @@ bool ReviewStore::load(ByteReader& r) {
   if (!readU32(r, count)) return false;
 
   const uint32_t pos = r.position();
-  if (pos > payloadEnd || count > (payloadEnd - pos) / 16u) return false;
-  if (pos + count * 16u != payloadEnd) return false;
+  if (pos > payloadEnd || count > (payloadEnd - pos) / kRevRecordSize) return false;
+  if (pos + count * kRevRecordSize != payloadEnd) return false;
 
   std::vector<ReviewRecord> parsedRecords;
   parsedRecords.reserve(count);
@@ -131,11 +140,13 @@ bool ReviewStore::load(ByteReader& r) {
     if (!readU8(r, lapses)) return false;
     if (!readU8(r, lastGrade)) return false;
     if (!readU8(r, flags)) return false;
+    if (rec.sched.easinessMilli < kMinEasinessMilli) rec.sched.easinessMilli = kMinEasinessMilli;
+    if (rec.sched.easinessMilli > kMaxEasinessMilli) rec.sched.easinessMilli = kMaxEasinessMilli;
     rec.sched.reps = reps;
     rec.sched.lapses = lapses;
-    rec.sched.lastGrade = lastGrade;
+    rec.sched.lastGrade = lastGrade <= static_cast<uint8_t>(GRADE_EASY) ? lastGrade : static_cast<uint8_t>(GRADE_GOOD);
     rec.flags = hasCrc ? flags : 0u;
-    if (i > 0 && rec.cardId <= prevId) return false;
+    if (i > 0u && rec.cardId <= prevId) return false;
     prevId = rec.cardId;
     parsedRecords.push_back(rec);
   }
@@ -159,10 +170,11 @@ bool ReviewStore::loadWithBackup(ByteReader& primary, ByteReader* backup, Review
 }
 
 bool ReviewStore::save(ByteWriter& w) const {
+  if (records_.size() > 0xFFFFFFFFULL) return false;
   CrcWriter cw(w);
-  if (cw.write(kRevMagic, 4) != 4) return false;
+  if (cw.write(kRevMagic, 4u) != 4u) return false;
   if (!writeU8(cw, kRevVersion)) return false;
-  if (!writeU8(cw, 0)) return false;
+  if (!writeU8(cw, 0u)) return false;
   if (!writeU16(cw, newIntroduced)) return false;
   if (!writeU32(cw, lastReviewDay)) return false;
   if (!writeU32(cw, streakDays)) return false;
@@ -210,6 +222,13 @@ void ReviewStore::upsert(uint32_t cardId, const CardSchedule& sched) {
   }
 }
 
+void ReviewStore::eraseRecord(uint32_t cardId) {
+  const size_t i = lowerBound(cardId);
+  if (i < records_.size() && records_[i].cardId == cardId) {
+    records_.erase(records_.begin() + static_cast<std::ptrdiff_t>(i));
+  }
+}
+
 bool ReviewStore::isFlagged(uint32_t cardId) const {
   const size_t i = lowerBound(cardId);
   if (i < records_.size() && records_[i].cardId == cardId) {
@@ -225,6 +244,9 @@ void ReviewStore::setFlagged(uint32_t cardId, bool flagged) {
       records_[i].flags = static_cast<uint8_t>(records_[i].flags | kRevFlagFlagged);
     } else {
       records_[i].flags = static_cast<uint8_t>(records_[i].flags & static_cast<uint8_t>(~kRevFlagFlagged));
+      if (!isStudied(records_[i].sched) && records_[i].flags == 0u) {
+        records_.erase(records_.begin() + static_cast<std::ptrdiff_t>(i));
+      }
     }
   } else if (flagged) {
     records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(i),

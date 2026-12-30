@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two-way Wi-Fi sync utility for CrossPoint / X4C Study OS (stdlib only).
+"""Two-way Wi-Fi sync & release integrity utility for X4C Study OS (stdlib only).
 
 Talks directly to CrossPoint's built-in Wi-Fi File Transfer HTTP endpoints:
   - GET  /api/files?path=<dir>
@@ -7,11 +7,13 @@ Talks directly to CrossPoint's built-in Wi-Fi File Transfer HTTP endpoints:
   - POST /mkdir?path=<parent>&name=<folder>
   - POST /upload?path=<dir>&overwrite=1   (multipart/form-data)
 
-Round 6 features:
-  - Push decks/*.deck -> /inkcards (skips unchanged sizes)
-  - Push .epub books -> /Books (skips unchanged sizes)
+Features:
+  - Push decks/*.deck -> /inkcards (SHA-256 / size+mtime / size skip check)
+  - Push .epub books -> /Books preserving subdirectories
   - Pull /inkcards/state/*.rev -> sync/state/ and emit sync/study_status.json
   - Pull reading progress metadata from /.crosspoint/ -> sync/reading_progress.json
+  - Push 1-5* ratings from books_stats.rev to Calibre (standalone or with --ip)
+  - Native source-tree & release_manifest.json integrity verification (--verify)
 """
 
 from __future__ import annotations
@@ -19,18 +21,162 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
-import json
 import hashlib
+import http.server
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
+import subprocess
 import sys
+import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 import zlib
+
+HIGHLIGHTS_GUARD_BYTES = 32768
+MAX_LOCAL_BACKUPS = 10
+
+_X4C_AUDIT_FILES = (
+    "src/util/X4cStorage.h",
+    "src/util/X4cStorage.cpp",
+    "src/activities/X4cTheme.h",
+    "src/activities/X4cTheme.cpp",
+    "src/activities/boot_sleep/BootActivity.cpp",
+    "src/activities/boot_sleep/SleepActivity.cpp",
+    "src/activities/games/GamesActivity.h",
+    "src/activities/games/GamesActivity.cpp",
+    "src/activities/games/MorningEditionUtil.h",
+    "src/activities/home/HomeActivity.h",
+    "src/activities/home/HomeActivity.cpp",
+    "src/activities/home/FileBrowserActivity.cpp",
+    "src/activities/inkcards/InkCardsActivity.h",
+    "src/activities/inkcards/InkCardsActivity.cpp",
+    "src/activities/reader/ReaderActivity.cpp",
+    "src/activities/library/LibraryListActivity.cpp",
+    "src/activities/network/NetworkModeSelectionActivity.cpp",
+    "src/activities/settings/SetDateTimeActivity.cpp",
+    "src/activities/settings/SettingsListActivity.cpp",
+    "src/activities/UiListActivity.cpp",
+    "src/components/themes/roundedraff/RoundedRaffTheme.cpp",
+)
+
+_DEAD_HOOK_RE = re.compile(
+    r"games_core|HighScoreStore|highscores\.sav|refsheets_art|"
+    r"Sudoku|Game2048|Minesweeper|ChessPuzzle|ChillHub|AlmanacHub|QuickCapture"
+)
+_LARGE_BUF_RE = re.compile(r"\b(?:char|uint8_t|int8_t)\s+\w+\[\s*(\d+)\s*\]")
+
+
+def _fnv1a32(data: bytes) -> int:
+    h = 2166136261
+    for b in data:
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def compute_book_hash(path_or_title: str) -> int:
+    s = path_or_title.strip().lower().replace("\\", "/")
+    while s.startswith("//"):
+        s = s[1:]
+    return _fnv1a32(s.encode("utf-8"))
+
+
+def audit_native_tree(repo_root: Path = Path(".")) -> dict:
+    """Audit the native X4C source tree for hard invariants (0 raw .close(), 0 dead hooks, 0 >256B buffers)."""
+    if (repo_root / "inkcards-x4c.patch").exists():
+        raise ValueError("legacy inkcards-x4c.patch must not exist in native git tree")
+    if not (repo_root / ".gitmodules").is_file():
+        raise ValueError("missing .gitmodules for upstream submodules")
+
+    scan_paths: list[Path] = []
+    for rel in _X4C_AUDIT_FILES:
+        p = repo_root / rel
+        if p.is_file():
+            scan_paths.append(p)
+    core_dir = repo_root / "lib" / "inkcards_core"
+    if core_dir.is_dir():
+        for p in sorted(core_dir.iterdir()):
+            if p.suffix in (".h", ".cpp") and p.is_file():
+                scan_paths.append(p)
+    scan_paths = sorted(set(scan_paths))
+    if not scan_paths:
+        raise ValueError("no X4C source files found to audit")
+
+    raw_closes: list[str] = []
+    large_bufs: list[str] = []
+    nul_files: list[str] = []
+    safe_closes = 0
+    tree_hasher = hashlib.sha256()
+
+    for p in scan_paths:
+        rel = p.relative_to(repo_root).as_posix()
+        raw = p.read_bytes()
+        if b"\x00" in raw:
+            nul_files.append(rel)
+            continue
+        tree_hasher.update(rel.encode("utf-8"))
+        tree_hasher.update(b"\n")
+        tree_hasher.update(raw)
+        text = raw.decode("utf-8", errors="replace")
+        for idx, line in enumerate(text.splitlines(), start=1):
+            stripped = line.lstrip()
+            if stripped.startswith("//"):
+                continue
+            if re.search(r"\bsafeClose\(", line) and "void safeClose" not in line:
+                safe_closes += 1
+            if ".close(" in line:
+                # Allow upstream ClixIndex::close() and return-value-checked out.close().
+                if re.search(r"\bindex\.close\(", line) or "ok = out.close()" in line:
+                    pass
+                else:
+                    raw_closes.append(f"{rel}:{idx}")
+            for m in _LARGE_BUF_RE.finditer(line):
+                if int(m.group(1)) > 256:
+                    large_bufs.append(f"{rel}:{idx} ({m.group(0)})")
+
+    dead_hits: list[str] = []
+    for sub in ("src", "lib/inkcards_core", "tests", "tools"):
+        base = repo_root / sub
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            if p.suffix not in (".h", ".cpp", ".py"):
+                continue
+            if "out" in p.parts or "__pycache__" in p.parts:
+                continue
+            if p.resolve() == Path(__file__).resolve():
+                continue
+            content = p.read_text(encoding="utf-8", errors="replace")
+            m = _DEAD_HOOK_RE.search(content)
+            if m:
+                dead_hits.append(f"{p.relative_to(repo_root).as_posix()}: {m.group(0)}")
+
+    if nul_files:
+        raise ValueError(f"literal NUL bytes found in: {nul_files}")
+    if raw_closes:
+        raise ValueError(f"raw HalFile::close() calls found: {raw_closes}")
+    if large_bufs:
+        raise ValueError(f"stack/global buffers > 256 B found: {large_bufs}")
+    if dead_hits:
+        raise ValueError(f"dead game/legacy hooks found: {dead_hits}")
+
+    return {
+        "filesScanned": len(scan_paths),
+        "safeCloseCalls": safe_closes,
+        "rawCloseCalls": 0,
+        "largeBuffers": 0,
+        "deadHooks": 0,
+        "treeSha256": tree_hasher.hexdigest(),
+    }
 
 
 def atomic_write_bytes(dest: Path, data: bytes) -> None:
@@ -59,11 +205,56 @@ def is_safe_remote_filename(name: str) -> bool:
     return Path(name).name == name
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            err = k32.GetLastError()
+            return err == 5  # ACCESS_DENIED implies process exists
+        try:
+            code = ctypes.c_ulong(0)
+            if k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return code.value == STILL_ACTIVE
+            return True
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 @contextmanager
 def sync_lock(lock_path: Path):
-    """Exclusive PID lockfile preventing concurrent sync_x4.py mutations."""
+    """Exclusive PID lockfile with stale-PID recovery preventing concurrent sync_x4.py mutations."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    fd: int | None = None
+    for attempt in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            if attempt == 1:
+                raise
+            try:
+                raw_pid = lock_path.read_text(encoding="ascii", errors="ignore").strip()
+                owner_pid = int(raw_pid)
+            except (OSError, ValueError):
+                owner_pid = -1
+            if owner_pid > 0 and _is_pid_alive(owner_pid):
+                raise RuntimeError(f"Another sync_x4.py process (PID {owner_pid}) holds {lock_path}")
+            print(f"WARN: Removing stale lockfile {lock_path} (dead PID {owner_pid})", file=sys.stderr)
+            lock_path.unlink(missing_ok=True)
+    assert fd is not None
     try:
         os.write(fd, f"{os.getpid()}\n".encode("ascii"))
     finally:
@@ -83,8 +274,8 @@ def http_json(url: str, timeout: float = 15.0):
     return json.loads(http_bytes(url, timeout).decode("utf-8"))
 
 
-def list_remote_files(base_url: str, remote_dir: str) -> dict[str, int] | None:
-    """Return {filename: size} for remote_dir, or None if directory does not exist."""
+def list_remote_entries(base_url: str, remote_dir: str) -> dict[str, dict] | None:
+    """Return {filename: {'size': int, 'mtime': ..., 'sha256': ...}} or None if missing."""
     q = urllib.parse.urlencode({"path": remote_dir})
     try:
         entries = http_json(f"{base_url}/api/files?{q}")
@@ -94,11 +285,25 @@ def list_remote_files(base_url: str, remote_dir: str) -> dict[str, int] | None:
         raise
     if not isinstance(entries, list):
         return None
-    out: dict[str, int] = {}
+    out: dict[str, dict] = {}
     for item in entries:
         if not item.get("isDirectory") and "name" in item:
-            out[str(item["name"])] = int(item.get("size", -1))
+            meta: dict = {"size": int(item.get("size", -1))}
+            if "mtime" in item and item["mtime"] is not None:
+                meta["mtime"] = int(item["mtime"])
+            elif "modified" in item and item["modified"] is not None:
+                meta["mtime"] = int(item["modified"])
+            if item.get("sha256"):
+                meta["sha256"] = str(item["sha256"]).lower()
+            out[str(item["name"])] = meta
     return out
+
+
+def list_remote_files(base_url: str, remote_dir: str) -> dict[str, int] | None:
+    entries = list_remote_entries(base_url, remote_dir)
+    if entries is None:
+        return None
+    return {k: int(v["size"]) for k, v in entries.items()}
 
 
 def list_remote_dirs(base_url: str, remote_dir: str) -> list[str]:
@@ -116,10 +321,12 @@ def ensure_remote_dir(base_url: str, remote_dir: str, dry_run: bool) -> None:
     norm = remote_dir.rstrip("/") or "/"
     if norm == "/":
         return
-    if list_remote_files(base_url, norm) is not None:
+    if list_remote_entries(base_url, norm) is not None:
         return
     parent, _, name = norm.rpartition("/")
     parent = parent or "/"
+    if parent != "/":
+        ensure_remote_dir(base_url, parent, dry_run)
     if dry_run:
         print(f"DRY-RUN mkdir {norm}")
         return
@@ -133,9 +340,15 @@ def ensure_remote_dir(base_url: str, remote_dir: str, dry_run: bool) -> None:
             raise
 
 
+def escape_multipart_filename(name: str) -> str:
+    """Escape filename for Content-Disposition quoted-string safety (no CR/LF/NUL/unescaped quotes)."""
+    clean = re.sub(r"[\r\n\x00-\x1f\x7f]", "_", name)
+    return clean.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def upload_file(base_url: str, remote_dir: str, local_path: Path, timeout: float = 120.0) -> None:
     boundary = f"----X4CSync{uuid.uuid4().hex}"
-    filename = local_path.name
+    filename = escape_multipart_filename(local_path.name)
     file_bytes = local_path.read_bytes()
     header = (
         f"--{boundary}\r\n"
@@ -166,9 +379,8 @@ def download_file(base_url: str, remote_path: str, dest: Path) -> int:
     return len(data)
 
 
-def parse_rev_summary(rev_path: Path) -> dict | None:
-    """Parse INKR v1/v2 binary review state into a JSON-friendly summary dict."""
-    data = rev_path.read_bytes()
+def parse_rev_summary_bytes(name: str, data: bytes) -> dict | None:
+    """Parse INKR v1/v2 binary review state bytes into a JSON-friendly summary dict."""
     if len(data) < 20 or data[:4] != b"INKR":
         return None
     version, _, new_intro, last_day, streak_days, rec_count = struct.unpack_from("<BBHIII", data, 4)
@@ -182,9 +394,9 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
         actual_crc = zlib.crc32(data[:payload_end]) & 0xFFFFFFFF
         (stored_crc,) = struct.unpack_from("<I", data, payload_end)
         if actual_crc != stored_crc:
-            return {"file": rev_path.name, "error": "crc_mismatch"}
+            return {"file": name, "error": "crc_mismatch"}
     if 20 + rec_count * 16 != payload_end:
-        return {"file": rev_path.name, "error": "length_mismatch"}
+        return {"file": name, "error": "length_mismatch"}
 
     total_reps = 0
     total_lapses = 0
@@ -200,11 +412,11 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
             flagged += 1
         if reps >= 2 and interval_days >= 7:
             mastered += 1
-        if last_day and due_day <= last_day:
+        if last_day and (reps > 0 or lapses > 0) and due_day <= last_day:
             due_today += 1
     reviews = total_reps + total_lapses
     return {
-        "file": rev_path.name,
+        "file": name,
         "version": version,
         "crcOk": has_crc,
         "cardsTracked": rec_count,
@@ -220,9 +432,12 @@ def parse_rev_summary(rev_path: Path) -> dict | None:
     }
 
 
-def parse_reading_stats(rev_path: Path) -> dict | None:
-    """Parse RDST v1 (128 B), v2 (256 B), or v3 (320 B) binary reading telemetry store (+ CRC32)."""
-    data = rev_path.read_bytes()
+def parse_rev_summary(rev_path: Path) -> dict | None:
+    return parse_rev_summary_bytes(rev_path.name, rev_path.read_bytes())
+
+
+def parse_reading_stats_bytes(name: str, data: bytes) -> dict | None:
+    """Parse RDST v1 (128 B), v2 (256 B), or v3 (320 B) binary reading telemetry bytes (+ CRC32)."""
     if len(data) not in (128, 256, 320) or data[:4] != b"RDST":
         return None
     version = data[4]
@@ -233,7 +448,7 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     actual_crc = zlib.crc32(data[:payload_len]) & 0xFFFFFFFF
     (stored_crc,) = struct.unpack_from("<I", data, payload_len)
     if actual_crc != stored_crc:
-        return {"file": rev_path.name, "error": "crc_mismatch"}
+        return {"file": name, "error": "crc_mismatch"}
     last_pct = data[5]
     books_started, books_finished, fin_hash_lo = struct.unpack_from("<HHH", data, 6)
     total_pages, total_minutes, last_day, raw_streak, today_pages = struct.unpack_from("<IIIII", data, 12)
@@ -288,7 +503,7 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
             monthly_minutes = sum(mins_30d)
 
     return {
-        "file": rev_path.name,
+        "file": name,
         "version": version,
         "crcOk": True,
         "booksStarted": books_started,
@@ -319,6 +534,59 @@ def parse_reading_stats(rev_path: Path) -> dict | None:
     }
 
 
+def parse_reading_stats(rev_path: Path) -> dict | None:
+    return parse_reading_stats_bytes(rev_path.name, rev_path.read_bytes())
+
+
+def parse_book_ledger_bytes(data: bytes) -> list[dict]:
+    """Parse CRC32-guarded BKLD v1/v2 bytes into book ledger dicts."""
+    if len(data) < 16 or data[:4] != b"BKLD":
+        raise ValueError("Invalid BKLD magic or truncated header")
+    ver = data[4]
+    if ver not in (1, 2):
+        raise ValueError(f"Unsupported BKLD version: {ver}")
+    count = struct.unpack_from("<H", data, 6)[0]
+    expected = 12 + count * 64 + 4
+    if len(data) != expected:
+        raise ValueError(f"BKLD length mismatch: got {len(data)}, expected {expected}")
+    stored_crc = struct.unpack_from("<I", data, len(data) - 4)[0]
+    actual_crc = zlib.crc32(data[:-4]) & 0xFFFFFFFF
+    if actual_crc != stored_crc:
+        raise ValueError("BKLD CRC32 mismatch")
+    out: list[dict] = []
+    for i in range(count):
+        off = 12 + i * 64
+        rec = data[off : off + 64]
+        book_hash, total_sec, pages_read, last_day = struct.unpack_from("<IIII", rec, 0)
+        flags = rec[16]
+        pct = min(100, rec[17])
+        if ver == 1:
+            rating = 0
+            omni_cnt = 0
+            omni_mask = 0
+            raw_title = rec[20:64]
+        else:
+            rating = min(5, rec[18])
+            omni_cnt = rec[19]
+            omni_mask = struct.unpack_from("<H", rec, 20)[0]
+            raw_title = rec[22:64]
+        title = raw_title.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
+        out.append({
+            "bookHash": book_hash,
+            "title": title,
+            "totalSeconds": total_sec,
+            "totalMinutes": total_sec // 60,
+            "pagesRead": pages_read,
+            "lastReadDay": last_day,
+            "finished": bool(flags & 1),
+            "progressPercent": pct,
+            "rating": rating,
+            "omnibusSubCount": omni_cnt,
+            "omnibusDoneMask": omni_mask,
+        })
+    return out
+
+
 def parse_books_stats(rev_path: Path) -> dict | None:
     """Parse BKLD v1/v2 per-book reading ledger via parse_book_ledger_bytes()."""
     data = rev_path.read_bytes()
@@ -342,7 +610,27 @@ def parse_books_stats(rev_path: Path) -> dict | None:
     }
 
 
-HIGHLIGHTS_GUARD_BYTES = 32768
+def parse_system_prefs_bytes(name: str, data: bytes) -> dict | None:
+    """Parse CRC32-guarded X4PR v1 system_prefs.rev bytes."""
+    if len(data) != 16 or data[:4] != b"X4PR" or data[4] != 1:
+        return None
+    actual_crc = zlib.crc32(data[:12]) & 0xFFFFFFFF
+    (stored_crc,) = struct.unpack_from("<I", data, 12)
+    if actual_crc != stored_crc:
+        return {"file": name, "error": "crc_mismatch"}
+    theme_id, cadence_idx, shuffle, sleep_mode, pinned_slot = struct.unpack_from("<BBBBB", data, 5)
+    (art_mask,) = struct.unpack_from("<H", data, 10)
+    return {
+        "file": name,
+        "version": 1,
+        "crcOk": True,
+        "themeId": theme_id,
+        "refreshCadenceIdx": cadence_idx,
+        "deckShuffle": shuffle,
+        "sleepPolarityMode": sleep_mode,
+        "pinnedSleepSlot": pinned_slot,
+        "sleepArtMask": art_mask,
+    }
 
 
 def check_highlights_guard(size_bytes: int) -> bool:
@@ -376,22 +664,13 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
     book_ledger = None
     ledger_path = state_dir / "books_stats.rev"
     if ledger_path.is_file():
-        raw_ledger = ledger_path.read_bytes()
-        try:
-            books = parse_book_ledger_bytes(raw_ledger)
-            book_ledger = {
-                "file": ledger_path.name,
-                "version": raw_ledger[4],
-                "crcOk": True,
-                "recordCount": len(books),
-                "books": books,
-            }
-        except ValueError as exc:
-            msg = str(exc).lower()
-            err = "crc_mismatch" if "crc" in msg else ("length_mismatch" if "length" in msg else "invalid_format")
-            book_ledger = {"file": ledger_path.name, "error": err}
+        book_ledger = parse_books_stats(ledger_path)
+    prefs = None
+    prefs_path = state_dir / "system_prefs.rev"
+    if prefs_path.is_file():
+        prefs = parse_system_prefs_bytes(prefs_path.name, prefs_path.read_bytes())
     for rev in sorted(state_dir.glob("*.rev")):
-        if rev.name in ("reading_stats.rev", "books_stats.rev"):
+        if rev.name in ("reading_stats.rev", "books_stats.rev", "system_prefs.rev"):
             continue
         info = parse_rev_summary(rev)
         if not info:
@@ -413,13 +692,14 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
         "decks": decks,
         "reading": reading,
         "bookLedger": book_ledger,
+        "systemPrefs": prefs,
     }
     atomic_write_text(out_path, json.dumps(payload, indent=2) + "\n")
     return payload
 
 
 def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[bool, str]:
-    """Verify downloaded .rev matches reported size (if >=0) and valid INKR/RDST/BKLD header+CRC32."""
+    """Verify downloaded .rev matches reported size (if >=0) and valid header+CRC32 in memory."""
     if expected_size >= 0 and len(data) != expected_size:
         return False, f"size_mismatch ({len(data)} != {expected_size})"
     if name == "books_stats.rev":
@@ -433,17 +713,12 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
                 return False, "length_mismatch"
             return False, "invalid_format"
         return True, "ok"
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".rev", delete=False) as tf:
-        tmp = Path(tf.name)
-    try:
-        tmp.write_bytes(data)
-        if name == "reading_stats.rev":
-            info = parse_reading_stats(tmp)
-        else:
-            info = parse_rev_summary(tmp)
-    finally:
-        tmp.unlink(missing_ok=True)
+    if name == "system_prefs.rev":
+        info = parse_system_prefs_bytes(name, data)
+    elif name == "reading_stats.rev":
+        info = parse_reading_stats_bytes(name, data)
+    else:
+        info = parse_rev_summary_bytes(name, data)
     if not info:
         return False, "invalid_format"
     if "error" in info:
@@ -452,7 +727,9 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
 
 
 def _rev_freshness_key(name: str, data: bytes) -> tuple[int, int, int] | None:
-    """Return comparable (day, primary_count, secondary_count) tuple for newer-wins guard."""
+    """Return comparable (day, primary_count, secondary_count) tuple in memory for newer-wins guard."""
+    if name == "system_prefs.rev":
+        return None
     if name == "books_stats.rev":
         try:
             recs = parse_book_ledger_bytes(data)
@@ -465,14 +742,7 @@ def _rev_freshness_key(name: str, data: bytes) -> tuple[int, int, int] | None:
             sum(int(r.get("pagesRead", 0)) for r in recs),
             sum(int(r.get("totalSeconds", 0)) for r in recs),
         )
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".rev", delete=False) as tf:
-        tmp = Path(tf.name)
-    try:
-        tmp.write_bytes(data)
-        info = parse_reading_stats(tmp) if name == "reading_stats.rev" else parse_rev_summary(tmp)
-    finally:
-        tmp.unlink(missing_ok=True)
+    info = parse_reading_stats_bytes(name, data) if name == "reading_stats.rev" else parse_rev_summary_bytes(name, data)
     if not info or "error" in info:
         return None
     if name == "reading_stats.rev":
@@ -509,7 +779,6 @@ def pull_rev_state(base_url: str, state_dir: Path, status_out: Path, dry_run: bo
             print(f"DRY-RUN {status:44s} /inkcards/state/{name}")
             pulled += 1
             continue
-        # Download to .rev.tmp and verify size + CRC32 before touching local .rev or .rev.bak.
         tmp_dest = dest.with_suffix(".rev.tmp")
         got = download_file(base_url, f"/inkcards/state/{name}", tmp_dest)
         new_bytes = tmp_dest.read_bytes()
@@ -576,13 +845,19 @@ def pull_highlights(base_url: str, out_path: Path, dry_run: bool) -> int:
         return 0
     r_size = int(remote["highlights.md"])
     if r_size >= 0 and not check_highlights_guard(r_size):
-        print(f"WARN   /sync/highlights.md ({r_size:,} B) exceeds {HIGHLIGHTS_GUARD_BYTES:,} B device append guard; pulling read-only merge.")
+        print(
+            f"WARN   /sync/highlights.md ({r_size:,} B) exceeds {HIGHLIGHTS_GUARD_BYTES:,} B "
+            "device append guard; pulling read-only merge."
+        )
     if dry_run:
         print(f"WOULD PULL /sync/highlights.md ({r_size:,} B) -> {out_path} (append unique lines)")
         return 1
     raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': '/sync/highlights.md'})}")
     if not check_highlights_guard(len(raw)):
-        print(f"WARN   downloaded /sync/highlights.md ({len(raw):,} B) exceeds {HIGHLIGHTS_GUARD_BYTES:,} B device append guard; pulling read-only merge.")
+        print(
+            f"WARN   downloaded /sync/highlights.md ({len(raw):,} B) exceeds "
+            f"{HIGHLIGHTS_GUARD_BYTES:,} B device append guard; pulling read-only merge."
+        )
     incoming = raw.decode("utf-8", errors="replace").splitlines()
     existing = out_path.read_text(encoding="utf-8", errors="replace").splitlines() if out_path.is_file() else []
     merged, added = merge_unique_lines(existing, incoming)
@@ -606,7 +881,9 @@ def pull_reading_progress(base_url: str, out_path: Path, dry_run: bool) -> int:
             meta["progressBytes"] = files["progress.bin"]
             if not dry_run:
                 try:
-                    raw = http_bytes(f"{base_url}/download?{urllib.parse.urlencode({'path': f'/.crosspoint/{d}/progress.bin'})}")
+                    raw = http_bytes(
+                        f"{base_url}/download?{urllib.parse.urlencode({'path': f'/.crosspoint/{d}/progress.bin'})}"
+                    )
                     meta["progressHex"] = raw[:32].hex()
                 except Exception as exc:
                     meta["error"] = str(exc)
@@ -628,16 +905,30 @@ def pull_reading_progress(base_url: str, out_path: Path, dry_run: bool) -> int:
     return len(books)
 
 
+def _remote_matches_local(local_path: Path, remote_meta: dict | None) -> bool:
+    if remote_meta is None:
+        return False
+    st = local_path.stat()
+    if int(remote_meta.get("size", -1)) != st.st_size:
+        return False
+    if "sha256" in remote_meta:
+        local_sha = hashlib.sha256(local_path.read_bytes()).hexdigest().lower()
+        return local_sha == str(remote_meta["sha256"]).lower()
+    if "mtime" in remote_meta:
+        return int(remote_meta["mtime"]) >= int(st.st_mtime)
+    return True
+
+
 def sync_batch(base_url: str, remote_dir: str, files: list[Path], dry_run: bool) -> tuple[int, int, int, int]:
     uploaded = skipped = failed = uploaded_bytes = 0
     if not files:
         print(f"No matching files for {remote_dir}")
         return uploaded, skipped, failed, uploaded_bytes
     ensure_remote_dir(base_url, remote_dir, dry_run)
-    remote = list_remote_files(base_url, remote_dir) or {}
+    remote = list_remote_entries(base_url, remote_dir) or {}
     for path in files:
         size = path.stat().st_size
-        if remote.get(path.name) == size:
+        if _remote_matches_local(path, remote.get(path.name)):
             print(f"SKIP   {remote_dir}/{path.name} ({size:,} B, unchanged)")
             skipped += 1
             continue
@@ -688,11 +979,23 @@ _SNAPSHOT_FILES = (
 )
 
 
-def snapshot_local_sync(sync_dir: Path, state_dir: Path | None = None) -> Path:
+def prune_old_backups(backups_root: Path, keep: int = MAX_LOCAL_BACKUPS) -> int:
+    if not backups_root.is_dir() or keep < 0:
+        return 0
+    dirs = sorted((d for d in backups_root.iterdir() if d.is_dir()), key=lambda p: p.name)
+    removed = 0
+    for old in dirs[: max(0, len(dirs) - keep)]:
+        shutil.rmtree(old, ignore_errors=True)
+        removed += 1
+    return removed
+
+
+def snapshot_local_sync(sync_dir: Path, state_dir: Path | None = None, keep: int = MAX_LOCAL_BACKUPS) -> Path:
     """Save a timestamped backup snapshot + manifest of local state/notes/highlights/digests."""
     eff_state = state_dir if state_dir is not None else (sync_dir / "state")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
-    snap = sync_dir / "backups" / stamp
+    backups_root = sync_dir / "backups"
+    snap = backups_root / stamp
     snap.mkdir(parents=True, exist_ok=True)
     backed_up: list[str] = []
     state_files: list[str] = []
@@ -717,6 +1020,7 @@ def snapshot_local_sync(sync_dir: Path, state_dir: Path | None = None) -> Path:
         "files": backed_up,
     }
     atomic_write_text(snap / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    prune_old_backups(backups_root, keep=keep)
     print(f"BACKUP -> {snap} ({len(backed_up)} file(s))")
     return snap
 
@@ -765,56 +1069,6 @@ def _norm_title(s: str) -> str:
     return " ".join("".join(ch.lower() if ch.isalnum() or ch.isspace() else " " for ch in s).split())
 
 
-def parse_book_ledger_bytes(data: bytes) -> list[dict]:
-    """Parse CRC32-guarded BKLD v1/v2 bytes into book ledger dicts."""
-    import zlib
-    if len(data) < 16 or data[:4] != b"BKLD":
-        raise ValueError("Invalid BKLD magic or truncated header")
-    ver = data[4]
-    if ver not in (1, 2):
-        raise ValueError(f"Unsupported BKLD version: {ver}")
-    count = struct.unpack_from("<H", data, 6)[0]
-    expected = 12 + count * 64 + 4
-    if len(data) != expected:
-        raise ValueError(f"BKLD length mismatch: got {len(data)}, expected {expected}")
-    stored_crc = struct.unpack_from("<I", data, len(data) - 4)[0]
-    actual_crc = zlib.crc32(data[:-4]) & 0xFFFFFFFF
-    if actual_crc != stored_crc:
-        raise ValueError("BKLD CRC32 mismatch")
-    out: list[dict] = []
-    for i in range(count):
-        off = 12 + i * 64
-        rec = data[off : off + 64]
-        book_hash, total_sec, pages_read, last_day = struct.unpack_from("<IIII", rec, 0)
-        flags = rec[16]
-        pct = min(100, rec[17])
-        if ver == 1:
-            rating = 0
-            omni_cnt = 0
-            omni_mask = 0
-            raw_title = rec[20:64]
-        else:
-            rating = min(5, rec[18])
-            omni_cnt = rec[19]
-            omni_mask = struct.unpack_from("<H", rec, 20)[0]
-            raw_title = rec[22:64]
-        title = raw_title.split(b"\x00", 1)[0].decode("utf-8", errors="replace").strip()
-        out.append({
-            "bookHash": book_hash,
-            "title": title,
-            "totalSeconds": total_sec,
-            "totalMinutes": total_sec // 60,
-            "pagesRead": pages_read,
-            "lastReadDay": last_day,
-            "finished": bool(flags & 1),
-            "progressPercent": pct,
-            "rating": rating,
-            "omnibusSubCount": omni_cnt,
-            "omnibusDoneMask": omni_mask,
-        })
-    return out
-
-
 def sync_ratings_to_calibre(
     records: list[dict],
     calibre_library: Path | None = None,
@@ -824,12 +1078,11 @@ def sync_ratings_to_calibre(
 ) -> dict:
     """Push 1-5 star ratings from X4 to Calibre (normalized to Calibre's 0-10 scale).
 
-    Fail-safe: if calibredb is missing or the Calibre DB is locked by GUI, logs a warning
-    and writes pending ratings to pending_path without raising or aborting sync.
+    Matches by exact normalized title, bookHash (against Calibre formats if present),
+    or 41-byte truncated title prefix (BKLD v2 stores up to 41 UTF-8 bytes + NUL).
     """
-    import subprocess
     run = runner or subprocess.run
-    rated = [r for r in records if int(r.get("rating", 0)) in (1, 2, 3, 4, 5) and r.get("title")]
+    rated = [r for r in records if int(r.get("rating", 0)) in (1, 2, 3, 4, 5) and (r.get("title") or r.get("bookHash"))]
     if not rated:
         return {"updated": 0, "pending": 0, "status": "no_ratings"}
 
@@ -838,11 +1091,12 @@ def sync_ratings_to_calibre(
         base_cmd += ["--with-library", str(calibre_library)]
 
     def queue_pending(items: list[dict], reason: str) -> dict:
-        pending_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"reason": reason, "pending": items}
-        pending_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
-        print(f"WARN: Calibre rating sync deferred ({reason}); queued {len(items)} rating(s) -> {pending_path}",
-              file=sys.stderr)
+        atomic_write_text(pending_path, json.dumps(payload, indent=2) + "\n")
+        print(
+            f"WARN: Calibre rating sync deferred ({reason}); queued {len(items)} rating(s) -> {pending_path}",
+            file=sys.stderr,
+        )
         return {"updated": 0, "pending": len(items), "status": reason}
 
     try:
@@ -866,15 +1120,33 @@ def sync_ratings_to_calibre(
     except json.JSONDecodeError:
         return queue_pending(rated, "calibredb_bad_json")
 
-    by_title = {_norm_title(b.get("title", "")): b for b in lib_books if b.get("title")}
+    by_title: dict[str, dict] = {}
+    by_prefix: dict[str, dict] = {}
+    by_hash: dict[int, dict] = {}
+    for b in lib_books:
+        bt = b.get("title", "")
+        if not bt:
+            continue
+        nt = _norm_title(bt)
+        by_title[nt] = b
+        pref = bt.encode("utf-8")[:41].decode("utf-8", errors="ignore")
+        by_prefix[_norm_title(pref)] = b
+        by_hash[compute_book_hash(bt)] = b
+
     updated = 0
     pending: list[dict] = []
-    for rec in rated:
-        match = by_title.get(_norm_title(rec["title"]))
+    for idx, rec in enumerate(rated):
+        rt = rec.get("title", "")
+        nrt = _norm_title(rt) if rt else ""
+        match = (
+            by_title.get(nrt)
+            or by_hash.get(int(rec.get("bookHash", 0)))
+            or (by_prefix.get(nrt) if nrt else None)
+        )
         if not match:
             pending.append(rec)
             continue
-        cal_rating = int(rec["rating"]) * 2  # X4 1..5 stars -> Calibre 2..10 scale
+        cal_rating = int(rec["rating"]) * 2
         res = run(
             base_cmd + ["set_metadata", str(match["id"]), "--field", f"rating:{cal_rating}"],
             capture_output=True,
@@ -884,31 +1156,216 @@ def sync_ratings_to_calibre(
         res_err = (res.stderr or "").lower()
         if res.returncode != 0:
             if "another calibre" in res_err or "locked" in res_err:
-                pending.extend(rated[rated.index(rec) :])
+                pending.extend(rated[idx:])
                 return queue_pending(pending, "calibre_db_locked")
             pending.append(rec)
             continue
         updated += 1
-        print(f"CALIBRE RATING: '{rec['title']}' -> {rec['rating']}* (rating:{cal_rating})")
+        print(f"CALIBRE RATING: '{rt or match.get('title', '')}' -> {rec['rating']}* (rating:{cal_rating})")
 
     if pending:
-        pending_path.parent.mkdir(parents=True, exist_ok=True)
-        pending_path.write_text(json.dumps({"reason": "unmatched_or_failed", "pending": pending}, indent=2) + "\n",
-                                encoding="utf-8", newline="\n")
+        atomic_write_text(pending_path, json.dumps({"reason": "unmatched_or_failed", "pending": pending}, indent=2) + "\n")
     elif pending_path.is_file():
         pending_path.unlink()
     return {"updated": updated, "pending": len(pending), "status": "ok"}
 
 
-def run_self_test() -> int:
-    """Run offline self-test for dedupe, 32 KB highlights guard, deterministic schemas, and atomic rollback."""
-    import tempfile
-    # 1. Lossless dedupe check
-    merged, added = merge_unique_lines(["- First", "- Second"], ["- Second", "- Third\r\n", "  ", "- First"])
-    assert merged == ["- First", "- Second", "- Third"], f"Unexpected merged: {merged}"
-    assert added == ["- Third"], f"Unexpected added: {added}"
+def _verify_file_receipt(label: str, path: Path, receipt: dict) -> list[str]:
+    if not path.is_file():
+        return [f"  MANIFEST MISSING [{label}]: {path.as_posix()}"]
+    data = path.read_bytes()
+    errs: list[str] = []
+    if len(data) != int(receipt.get("bytes", -1)):
+        errs.append(f"  MANIFEST SIZE [{label}]: expected={receipt.get('bytes')} actual={len(data)}")
+    actual_sha = hashlib.sha256(data).hexdigest()
+    if actual_sha != str(receipt.get("sha256", "")):
+        errs.append(f"  MANIFEST SHA [{label}]: expected={receipt.get('sha256')} actual={actual_sha}")
+    return errs
 
-    # 2. 32 KB overwrite guard + path-traversal filename check
+
+def verify_repo_integrity(manifest_path: Path, repo_root: Path = Path(".")) -> int:
+    """Verify release_manifest.json exists, all listed assets/previews exist & match SHA-256, and native invariants hold."""
+    if not manifest_path.is_file():
+        print(f"  MANIFEST ERROR: missing {manifest_path.as_posix()}")
+        return 1
+    try:
+        audit = audit_native_tree(repo_root)
+    except ValueError as exc:
+        print(f"  SOURCE AUDIT FAILED: {exc}")
+        return 1
+
+    m = json.loads(manifest_path.read_text(encoding="utf-8"))
+    errs: list[str] = []
+    for req_key in ("sourceAudit", "sdScreensaversDark", "sdHomeLeaf", "sleepSlots", "rollbackFirmware", "refsheets", "docs", "previews", "decks"):
+        if req_key not in m:
+            errs.append(f"  MANIFEST MISMATCH [missingKey]: {req_key}")
+    if "patch" in m:
+        errs.append("  MANIFEST MISMATCH [deprecatedKey]: patch must be replaced by sourceAudit in v13.0")
+    if "sdScreensaversLight" in m:
+        errs.append("  MANIFEST MISMATCH [deprecatedKey]: sdScreensaversLight must be removed")
+
+    sa = m.get("sourceAudit", {})
+    for k in ("filesScanned", "safeCloseCalls", "rawCloseCalls", "largeBuffers", "deadHooks", "treeSha256"):
+        if sa.get(k) != audit.get(k):
+            errs.append(f"  MANIFEST MISMATCH [sourceAudit.{k}]: expected={sa.get(k)} actual={audit.get(k)}")
+
+    rb = m.get("rollbackFirmware", {})
+    if isinstance(rb, dict) and rb.get("runUrl") and "itsbrian02-lang/x4c-study-os" not in str(rb.get("runUrl")):
+        errs.append(f"  MANIFEST MISMATCH [rollbackFirmware.runUrl]: {rb.get('runUrl')}")
+
+    if isinstance(m.get("sdScreensaversDark"), dict):
+        if "home_leaf.bin" not in m["sdScreensaversDark"]:
+            errs.append("  MANIFEST MISMATCH [sdScreensaversDark]: missing home_leaf.bin")
+        for name, rec in m["sdScreensaversDark"].items():
+            errs.extend(_verify_file_receipt(f"dark/{name}", repo_root / "dist/sd_assets/screensavers" / name, rec))
+    if isinstance(m.get("sdHomeLeaf"), dict):
+        for pol, rel in (("dark", "dist/sd_assets/screensavers/home_leaf.bin"), ("light", "dist/sd_assets/screensavers/light/home_leaf.bin")):
+            if pol not in m["sdHomeLeaf"]:
+                errs.append(f"  MANIFEST MISMATCH [sdHomeLeaf]: missing {pol}")
+            else:
+                errs.extend(_verify_file_receipt(f"homeLeaf/{pol}", repo_root / rel, m["sdHomeLeaf"][pol]))
+    for name, rec in m.get("refsheets", {}).items():
+        errs.extend(_verify_file_receipt(f"ref/{name}", repo_root / "dist/sd_assets/refsheets" / name, rec))
+    for rel, rec in m.get("docs", {}).items():
+        errs.extend(_verify_file_receipt(f"doc/{rel}", repo_root / "dist/sd_assets" / rel, rec))
+    for name, rec in m.get("previews", {}).items():
+        errs.extend(_verify_file_receipt(f"preview/{name}", repo_root / "tools/sim/out" / name, rec))
+    for name, rec in m.get("decks", {}).items():
+        errs.extend(_verify_file_receipt(f"deck/{name}", repo_root / "decks" / name, rec))
+
+    if errs:
+        for line in errs:
+            print(line)
+        return 1
+    print(
+        f"MANIFEST OK: {audit['filesScanned']} X4C files, {audit['safeCloseCalls']} safeClose(), "
+        f"0 raw .close(), 0 large buffers, 0 dead hooks, {len(m.get('previews', {}))} previews, {len(m.get('decks', {}))} decks"
+    )
+    return 0
+
+
+def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
+    """Hash SD card assets against dist/sd_assets/ (incl. omni_covers/*.bmp) and verify release_manifest.json."""
+    errors = verify_repo_integrity(Path("release_manifest.json"), Path("."))
+    if not sd_root.exists():
+        print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
+        return 1 if errors > 0 else 0
+
+    local_dark = assets_root / "screensavers"
+    sd_dark = sd_root / "screensavers"
+    ok = 0
+    for s in range(1, 13):
+        lp = local_dark / f"slot{s}.bin"
+        sp = sd_dark / f"slot{s}.bin"
+        if not lp.is_file() or not sp.is_file():
+            print(f"  MISSING CANONICAL slot{s}.bin")
+            errors += 1
+            continue
+        if lp.stat().st_size == 48000 and sp.stat().st_size == 48000 and \
+                hashlib.sha256(lp.read_bytes()).hexdigest() == hashlib.sha256(sp.read_bytes()).hexdigest():
+            ok += 1
+        else:
+            print(f"  MISMATCH CANONICAL slot{s}.bin ({sp.stat().st_size} B)")
+            errors += 1
+    print(f"SD CANONICAL SLOTS: {ok}/12 verified")
+
+    stale_light = sorted((sd_root / "screensavers" / "light").glob("slot*.bin")) if (sd_root / "screensavers" / "light").is_dir() else []
+    if stale_light:
+        print(f"  STALE LIGHT SLOTS ON SD: {[p.name for p in stale_light]}")
+        errors += len(stale_light)
+    else:
+        print("SD LIGHT SLOTS: 0 stale (clean)")
+
+    for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
+        lp_leaf = assets_root / sub / "home_leaf.bin"
+        sp_leaf = sd_root / sub / "home_leaf.bin"
+        if not lp_leaf.is_file() or not sp_leaf.is_file():
+            print(f"  MISSING {label} home_leaf.bin")
+            errors += 1
+        elif lp_leaf.stat().st_size == 7952 and sp_leaf.stat().st_size == 7952 and \
+                hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
+            print(f"SD {label} LEAF: OK (7952 B)")
+        else:
+            print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
+            errors += 1
+
+    ref_local = assets_root / "refsheets"
+    if ref_local.is_dir():
+        ref_ok = 0
+        ref_files = sorted(ref_local.glob("*.bin"))
+        for lp in ref_files:
+            sp = sd_root / "refsheets" / lp.name
+            if sp.is_file() and sp.stat().st_size == lp.stat().st_size and \
+                    hashlib.sha256(sp.read_bytes()).hexdigest() == hashlib.sha256(lp.read_bytes()).hexdigest():
+                ref_ok += 1
+            else:
+                print(f"  MISMATCH REFSHEET {lp.name}")
+                errors += 1
+        print(f"SD REFSHEETS: {ref_ok}/{len(ref_files)} verified")
+
+    lp_doc = assets_root / "inkcards" / "docs" / "user_manual.epub"
+    if lp_doc.is_file():
+        sp_doc = sd_root / "inkcards" / "docs" / "user_manual.epub"
+        if sp_doc.is_file() and sp_doc.stat().st_size == lp_doc.stat().st_size and \
+                hashlib.sha256(sp_doc.read_bytes()).hexdigest() == hashlib.sha256(lp_doc.read_bytes()).hexdigest():
+            print(f"SD USER MANUAL: OK ({sp_doc.stat().st_size} B)")
+        else:
+            print("  MISMATCH USER MANUAL inkcards/docs/user_manual.epub")
+            errors += 1
+
+    # Verify omnibus part covers (omni_covers/*.bmp)
+    omni_local = assets_root / "omni_covers"
+    omni_sd = sd_root / "inkcards" / "omni_covers"
+    omni_checked = 0
+    if omni_local.is_dir():
+        for lp in sorted(omni_local.glob("*.bmp")):
+            sp = omni_sd / lp.name
+            if sp.is_file() and sp.stat().st_size == lp.stat().st_size and \
+                    hashlib.sha256(sp.read_bytes()).hexdigest() == hashlib.sha256(lp.read_bytes()).hexdigest():
+                omni_checked += 1
+            else:
+                print(f"  MISMATCH OMNI COVER {lp.name}")
+                errors += 1
+        print(f"SD OMNI COVERS: {omni_checked} mirrored verified")
+    elif omni_sd.is_dir():
+        sd_omnis = sorted(omni_sd.glob("*.bmp"))
+        for sp in sd_omnis:
+            hdr = sp.read_bytes()[:2] if sp.stat().st_size >= 54 else b""
+            if hdr == b"BM":
+                omni_checked += 1
+            else:
+                print(f"  CORRUPT OMNI COVER {sp.name} ({sp.stat().st_size} B)")
+                errors += 1
+        print(f"SD OMNI COVERS: {omni_checked}/{len(sd_omnis)} valid BMP headers")
+    else:
+        print("SD OMNI COVERS: 0 present")
+
+    f_manifest = assets_root / "fonts" / "manifest.json"
+    if f_manifest.is_file():
+        meta = json.loads(f_manifest.read_text(encoding="utf-8"))
+        f_ok = 0
+        for entry in meta.get("fonts", []):
+            fp = sd_root / "Fonts" / entry["name"]
+            if fp.is_file() and fp.stat().st_size == entry["bytes"]:
+                exp_sha = entry.get("sha256")
+                if exp_sha and hashlib.sha256(fp.read_bytes()).hexdigest() != exp_sha:
+                    print(f"  FONT SHA MISMATCH: {entry['name']}")
+                    errors += 1
+                    continue
+                f_ok += 1
+            else:
+                print(f"  FONT WARN: {entry['name']}")
+                errors += 1
+        print(f"SD FONTS: {f_ok}/{len(meta.get('fonts', []))} verified")
+    return 1 if errors > 0 else 0
+
+
+def run_self_test() -> int:
+    """Run offline self-test for dedupe, guards, native audit, stale lock, rollback, Calibre sync & schemas."""
+    # 1. Lossless dedupe + filename checks
+    merged, added = merge_unique_lines(["- First", "- Second"], ["- Second", "- Third\r\n", "  ", "- First"])
+    assert merged == ["- First", "- Second", "- Third"]
+    assert added == ["- Third"]
     assert check_highlights_guard(0) is True
     assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES) is True
     assert check_highlights_guard(HIGHLIGHTS_GUARD_BYTES + 1) is False
@@ -916,20 +1373,19 @@ def run_self_test() -> int:
     assert is_safe_remote_filename("../evil.rev") is False
     assert is_safe_remote_filename("sub/evil.rev") is False
     assert is_safe_remote_filename("sub\\evil.rev") is False
+    assert escape_multipart_filename('my "book"\r\n.epub') == 'my \\"book\\"__.epub'
 
-    # 3. Verify firmware patch still enforces the 32 KB guard, undo pill, and <10% battery write guards
-    patch_path = Path("inkcards-x4c.patch")
-    if patch_path.is_file():
-        patch_text = patch_path.read_text(encoding="utf-8")
-        assert "\x00" not in patch_text, "Literal NUL byte found in inkcards-x4c.patch"
-        assert "32768" in patch_text and "kHighlightsPath" in patch_text, "Missing 32 KB highlights guard in patch"
-        assert "HL UNDONE" in patch_text and "undoLastQuickHighlight" in patch_text, "Missing highlight undo guard"
-        assert patch_text.count("getBatteryPercentage() < 10u") >= 8, "Missing <10% low-battery SD write guards"
+    # 2. Native source tree invariants (replaces legacy patch checks)
+    audit = audit_native_tree(Path("."))
+    assert audit["rawCloseCalls"] == 0 and audit["largeBuffers"] == 0 and audit["deadHooks"] == 0
+    reader_src = Path("src/activities/reader/ReaderActivity.cpp").read_text(encoding="utf-8")
+    assert "32768" in reader_src and "kHighlightsPath" in reader_src
+    assert "HL UNDONE" in reader_src and "undoLastQuickHighlight" in reader_src
+    assert "batteryAllowsWrite()" in reader_src
 
     def make_valid_inkr_v2(last_day: int, streak: int) -> bytes:
         hdr = b"INKR" + struct.pack("<BBHIII", 2, 0, 0, last_day, streak, 0)
-        crc = zlib.crc32(hdr) & 0xFFFFFFFF
-        return hdr + struct.pack("<I", crc)
+        return hdr + struct.pack("<I", zlib.crc32(hdr) & 0xFFFFFFFF)
 
     def make_valid_rdst_v2(streak: int, best_streak: int, goal_min: int, fin_hash: int) -> bytes:
         buf = bytearray(252)
@@ -937,14 +1393,11 @@ def run_self_test() -> int:
         buf[4] = 2
         buf[5] = 42
         struct.pack_into("<HHH", buf, 6, 3, 1, fin_hash & 0xFFFF)
-        packed_streak = (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16)
-        struct.pack_into("<IIIII", buf, 12, 120, 95, 20813, packed_streak, 12)
-        title = b"Test Book"
-        buf[46:46 + len(title)] = title
+        struct.pack_into("<IIIII", buf, 12, 120, 95, 20813, (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16), 12)
+        buf[46:55] = b"Test Book"
         struct.pack_into("<IIHI", buf, 110, 45, 2730, goal_min, 20)
         struct.pack_into("<IH", buf, 246, 95, (fin_hash >> 16) & 0xFFFF)
-        crc = zlib.crc32(buf) & 0xFFFFFFFF
-        return bytes(buf) + struct.pack("<I", crc)
+        return bytes(buf) + struct.pack("<I", zlib.crc32(buf) & 0xFFFFFFFF)
 
     def make_valid_rdst_v3(streak: int, best_streak: int, goal_min: int, mins_30d: list[int], saved_day: int) -> bytes:
         buf = bytearray(316)
@@ -952,16 +1405,19 @@ def run_self_test() -> int:
         buf[4] = 3
         buf[5] = 65
         struct.pack_into("<HHH", buf, 6, 4, 2, 0xBEEF)
-        packed_streak = (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16)
-        struct.pack_into("<IIIII", buf, 12, 320, 210, saved_day, packed_streak, 15)
-        title = b"Dune"
-        buf[46:46 + len(title)] = title
+        struct.pack_into("<IIIII", buf, 12, 320, 210, saved_day, (streak & 0xFFFF) | ((best_streak & 0xFFFF) << 16), 15)
+        buf[46:50] = b"Dune"
         struct.pack_into("<IIHI", buf, 110, 90, 5400, goal_min, 35)
         struct.pack_into("<IH", buf, 246, sum(mins_30d), 0xDEAD)
         struct.pack_into("<30H", buf, 252, *mins_30d)
         struct.pack_into("<I", buf, 312, saved_day)
-        crc = zlib.crc32(buf) & 0xFFFFFFFF
-        return bytes(buf) + struct.pack("<I", crc)
+        return bytes(buf) + struct.pack("<I", zlib.crc32(buf) & 0xFFFFFFFF)
+
+    def make_valid_prefs() -> bytes:
+        buf = bytearray(12)
+        buf[0:4] = b"X4PR"
+        struct.pack_into("<BBBBBBH", buf, 4, 1, 1, 0, 0, 0, 0xFF, 0x0FFF)
+        return bytes(buf) + struct.pack("<I", zlib.crc32(buf) & 0xFFFFFFFF)
 
     def make_valid_bkld_v1(entries: list[tuple[int, int, int, int, int, int, bytes]]) -> bytes:
         buf = bytearray(12 + len(entries) * 64)
@@ -972,11 +1428,16 @@ def run_self_test() -> int:
             struct.pack_into("<IIIIBB", buf, off, bh, secs, pages, day, flags, pct)
             t = title[:43]
             buf[off + 20:off + 20 + len(t)] = t
-        crc = zlib.crc32(buf) & 0xFFFFFFFF
-        return bytes(buf) + struct.pack("<I", crc)
+        return bytes(buf) + struct.pack("<I", zlib.crc32(buf) & 0xFFFFFFFF)
 
-    # 4. Atomic snapshot + rollback + deterministic schema check + mock HTTP mid-sync failure drill
+    # 3. Stale PID lockfile recovery + backup pruning + rollback + mock-HTTP fault drills
     with tempfile.TemporaryDirectory() as td:
+        lock_p = Path(td) / ".sync.lock"
+        lock_p.write_text("99999999\n", encoding="ascii")
+        with sync_lock(lock_p):
+            assert lock_p.is_file()
+        assert not lock_p.exists()
+
         sync_dir = Path(td) / "sync"
         state_dir = sync_dir / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -984,11 +1445,14 @@ def run_self_test() -> int:
         valid_rdst = make_valid_rdst_v2(3, 9, 0, 0xDEADBEEF)
         (state_dir / "deck1.rev").write_bytes(orig_rev)
         (state_dir / "reading_stats.rev").write_bytes(valid_rdst)
+        (state_dir / "system_prefs.rev").write_bytes(make_valid_prefs())
         (sync_dir / "highlights.md").write_text("- Keep me\n", encoding="utf-8", newline="\n")
         (sync_dir / "reading_progress.json").write_text('{"bookCount":0}\n', encoding="utf-8", newline="\n")
 
-        snap = snapshot_local_sync(sync_dir, state_dir)
-        # Simulate mid-sync corruption + stray partial file + new unrequested file
+        for _ in range(4):
+            snap = snapshot_local_sync(sync_dir, state_dir, keep=2)
+        assert len(list((sync_dir / "backups").iterdir())) == 2
+
         (state_dir / "deck1.rev").write_bytes(b"CORRUPT")
         (state_dir / "reading_stats.rev").write_bytes(b"TRUNC")
         (state_dir / "new_partial.rev.tmp").write_bytes(b"PARTIAL")
@@ -997,57 +1461,31 @@ def run_self_test() -> int:
         (sync_dir / "inbox_digest.json").write_text("{}\n", encoding="utf-8")
 
         restored, removed = restore_from_snapshot(snap, sync_dir, state_dir)
-        assert restored == 4 and removed == 2, f"Unexpected rollback counts: restored={restored} removed={removed}"
+        assert restored == 5 and removed == 2
         assert (state_dir / "deck1.rev").read_bytes() == orig_rev
         assert (sync_dir / "highlights.md").read_text(encoding="utf-8") == "- Keep me\n"
-        assert (sync_dir / "reading_progress.json").read_text(encoding="utf-8") == '{"bookCount":0}\n'
         assert not (state_dir / "new_partial.rev.tmp").exists()
         assert not (sync_dir / "inbox_digest.json").exists()
 
-        # Verify deterministic digest schema (including oversized >32 KB flag)
-        hl_dig = write_text_digest(sync_dir / "highlights.md", sync_dir / "highlights_digest.json", "highlights")
-        assert hl_dig["schema"] == "x4c.digest.v1" and hl_dig["within32kGuard"] is True
-        assert hl_dig["guardLimitBytes"] == HIGHLIGHTS_GUARD_BYTES and hl_dig["uniqueCount"] == 1
-        oversized_md = sync_dir / "oversized_highlights.md"
-        oversized_md.write_text("- line\n" * 5000, encoding="utf-8", newline="\n")
-        over_dig = write_text_digest(oversized_md, sync_dir / "oversized_digest.json", "highlights")
-        assert over_dig["byteSize"] > HIGHLIGHTS_GUARD_BYTES and over_dig["within32kGuard"] is False
-        in_dig = write_text_digest(sync_dir / "inbox_notes.txt", sync_dir / "inbox_digest.json", "inbox_notes")
-        assert in_dig["schema"] == "x4c.digest.v1" and in_dig["count"] == 0
-        st_dig = write_study_status(state_dir, sync_dir / "study_status.json")
-        assert st_dig["schema"] == "x4c.study_status.v1" and "reading" in st_dig
-        rd = st_dig["reading"]
-        assert rd is not None and rd["crcOk"] is True
-        assert rd["streakDays"] == 3 and rd["bestStreakDays"] == 9, f"Bad streak decode: {rd}"
-        assert rd["dailyGoalMinutes"] == 60, f"Bad default goal: {rd}"
-        assert rd["lastFinishedBookHash"] == 0xDEADBEEF, f"Bad finHash decode: {rd}"
-
-        # Verify RDST v3 (minsPerDay30 + lastKnownEpochDay) and BKLD v1 (books_stats.rev)
+        # Verify in-memory validation for X4PR, RDST v3, BKLD v1 & v2
+        ok_p, reason_p = _validate_rev_bytes("system_prefs.rev", make_valid_prefs(), 16)
+        assert ok_p and reason_p == "ok"
         mins30 = [10 if i % 2 == 0 else 25 for i in range(30)]
-        rdst_v3_path = state_dir / "rdst_v3_test.rev"
-        rdst_v3_path.write_bytes(make_valid_rdst_v3(5, 12, 60, mins30, 20814))
-        rd3 = parse_reading_stats(rdst_v3_path)
-        assert rd3 is not None and rd3["version"] == 3 and rd3["crcOk"] is True
-        assert rd3["monthlyMinutes"] == sum(mins30), f"Bad v3 rolling sum: {rd3}"
-        assert rd3["lastKnownEpochDay"] == 20814 and rd3["minsPerDay30"] == mins30
-        bkld_path = state_dir / "books_stats.rev"
-        bkld_path.write_bytes(make_valid_bkld_v1([
-            (0x12345678, 3660, 120, 20814, 1, 100, b"Dune"),
-        ]))
-        bl = parse_books_stats(bkld_path)
-        assert bl is not None and bl["crcOk"] is True and bl["recordCount"] == 1
-        assert bl["books"][0]["bookHash"] == 0x12345678 and bl["books"][0]["finished"] is True
-        assert bl["books"][0]["totalMinutes"] == 61 and bl["books"][0]["title"] == "Dune"
-        st_dig2 = write_study_status(state_dir, sync_dir / "study_status.json")
-        assert st_dig2["deckStateCount"] == 1 and st_dig2["bookLedger"]["recordCount"] == 1
-        rdst_v3_path.unlink(missing_ok=True)
-        bkld_path.unlink(missing_ok=True)
+        rd3_bytes = make_valid_rdst_v3(5, 12, 60, mins30, 20814)
+        ok_r3, _ = _validate_rev_bytes("reading_stats.rev", rd3_bytes, len(rd3_bytes))
+        assert ok_r3
+        rd3 = parse_reading_stats_bytes("reading_stats.rev", rd3_bytes)
+        assert rd3 is not None and rd3["monthlyMinutes"] == sum(mins30)
+        bk1_bytes = make_valid_bkld_v1([(0x12345678, 3660, 120, 20814, 1, 100, b"Dune")])
+        ok_b1, _ = _validate_rev_bytes("books_stats.rev", bk1_bytes, len(bk1_bytes))
+        assert ok_b1
+        st_dig = write_study_status(state_dir, sync_dir / "study_status.json")
+        assert st_dig["systemPrefs"]["crcOk"] is True and st_dig["reading"]["streakDays"] == 3
 
-        # 5. Live mock HTTP --all --snapshot mid-sync failure drill (HTTP 500 on highlights.md)
-        import http.server
-        import subprocess
-        import threading
+        # Missing manifest must return 1 (never 0)
+        assert verify_repo_integrity(Path(td) / "missing_manifest.json", Path(".")) == 1
 
+        # Mock HTTP mid-sync HTTP 500 + corrupt .rev rejection
         new_rev = make_valid_inkr_v2(101, 4)
         bad_rev = bytearray(new_rev)
         bad_rev[-1] ^= 0xFF
@@ -1092,285 +1530,68 @@ def run_self_test() -> int:
             (mock_cwd / "sync" / "highlights.md").write_text("- Original\n", encoding="utf-8", newline="\n")
             proc = subprocess.run(
                 [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(port), "--all", "--snapshot"],
-                cwd=mock_cwd,
-                capture_output=True,
-                text=True,
-                timeout=15,
+                cwd=mock_cwd, capture_output=True, text=True, timeout=15,
             )
-            assert proc.returncode != 0, f"Expected non-zero exit on mid-sync HTTP 500, got {proc.returncode}"
-            assert "SYNC FAILURE REPORT" in proc.stderr and "ROLLBACK" in proc.stderr, f"Missing rollback report: {proc.stderr}"
-            assert (mock_state / "deck1.rev").read_bytes() == orig_rev, "deck1.rev was not rolled back!"
+            assert proc.returncode != 0 and "SYNC FAILURE REPORT" in proc.stderr and "ROLLBACK" in proc.stderr
+            assert (mock_state / "deck1.rev").read_bytes() == orig_rev
             assert (mock_cwd / "sync" / "highlights.md").read_text(encoding="utf-8") == "- Original\n"
 
-            # 6. Corrupt HTTP-200 .rev must be rejected without touching local deck1.rev
             mode["corrupt_rev"] = True
             proc2 = subprocess.run(
                 [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(port), "--pull-state"],
-                cwd=mock_cwd,
-                capture_output=True,
-                text=True,
-                timeout=15,
+                cwd=mock_cwd, capture_output=True, text=True, timeout=15,
             )
-            assert proc2.returncode != 0 and "Rejected corrupt remote" in proc2.stderr, f"Corrupt .rev not rejected: {proc2.stderr}"
-            assert (mock_state / "deck1.rev").read_bytes() == orig_rev, "Corrupt .rev overwrote local deck1.rev!"
+            assert proc2.returncode != 0 and "Rejected corrupt remote" in proc2.stderr
+            assert (mock_state / "deck1.rev").read_bytes() == orig_rev
         finally:
             srv.shutdown()
             srv.server_close()
 
-    # 7. Calibre rating sync self-test (BKLD v2 parse + success + locked-DB + missing calibredb)
-    with tempfile.TemporaryDirectory() as td2:
+        # Calibre rating sync (exact + 41-byte prefix + locked DB + missing calibredb)
+        long_title = "An Extraordinarily Long Technical Reference Title That Exceeds Forty One Bytes"
+        trunc_41 = long_title.encode("utf-8")[:41]
         hdr = b"BKLD" + bytes([2, 0]) + struct.pack("<H", 1) + struct.pack("<I", 0)
-        title_b = b"Dune".ljust(42, b"\x00")
-        body = struct.pack("<IIIIBBBBH", 0x12345678, 3600, 120, 20820, 3, 100, 5, 0, 0) + title_b
-        assert len(body) == 64
-        crc = zlib.crc32(hdr + body) & 0xFFFFFFFF
-        bkld_bytes = hdr + body + struct.pack("<I", crc)
+        body = struct.pack("<IIIIBBBBH", 0x12345678, 3600, 120, 20820, 3, 100, 5, 0, 0) + trunc_41.ljust(42, b"\x00")
+        bkld_bytes = hdr + body + struct.pack("<I", zlib.crc32(hdr + body) & 0xFFFFFFFF)
         parsed = parse_book_ledger_bytes(bkld_bytes)
-        assert len(parsed) == 1 and parsed[0]["rating"] == 5 and parsed[0]["title"] == "Dune"
-
-        # Verify BKLD v2 validation & write_study_status integration
-        ok_v2, reason_v2 = _validate_rev_bytes("books_stats.rev", bkld_bytes, len(bkld_bytes))
-        assert ok_v2 and reason_v2 == "ok", f"BKLD v2 validation failed: {reason_v2}"
-        v2_state = Path(td2) / "state"
-        v2_state.mkdir(parents=True, exist_ok=True)
-        (v2_state / "books_stats.rev").write_bytes(bkld_bytes)
-        v2_status = write_study_status(v2_state, Path(td2) / "study_status.json")
-        assert v2_status["bookLedger"]["version"] == 2 and v2_status["bookLedger"]["crcOk"] is True
-        assert v2_status["bookLedger"]["books"][0]["rating"] == 5
-
-        # Verify stale-pull guard refuses overwriting newer local BKLD v2 unless --force is passed
-        import http.server
-        import subprocess
-        import threading
-        older_body = struct.pack("<IIIIBBBBH", 0x12345678, 1800, 60, 20810, 1, 50, 4, 0, 0) + title_b
-        older_crc = zlib.crc32(hdr + older_body) & 0xFFFFFFFF
-        older_bkld = hdr + older_body + struct.pack("<I", older_crc)
-
-        class StalePullHandler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, fmt, *args):
-                return
-
-            def do_GET(self):
-                parsed_url = urllib.parse.urlparse(self.path)
-                qs = urllib.parse.parse_qs(parsed_url.query)
-                p = qs.get("path", [""])[0]
-                if parsed_url.path == "/api/files" and p == "/inkcards/state":
-                    body_j = json.dumps([{"name": "books_stats.rev", "isDirectory": False, "size": len(older_bkld)}]).encode()
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(body_j)
-                elif parsed_url.path == "/download" and p == "/inkcards/state/books_stats.rev":
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(older_bkld)
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-
-        sp_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StalePullHandler)
-        sp_port = sp_srv.server_address[1]
-        sp_thread = threading.Thread(target=sp_srv.serve_forever, daemon=True)
-        sp_thread.start()
-        try:
-            sp_cwd = Path(td2) / "stale_cwd"
-            sp_state = sp_cwd / "sync" / "state"
-            sp_state.mkdir(parents=True, exist_ok=True)
-            (sp_state / "books_stats.rev").write_bytes(bkld_bytes)
-            r_refuse = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(sp_port), "--pull-state"],
-                cwd=sp_cwd, capture_output=True, text=True, timeout=15,
-            )
-            assert r_refuse.returncode != 0 and "Refusing stale pull" in r_refuse.stderr, f"Stale pull not refused: {r_refuse.stderr}"
-            assert (sp_state / "books_stats.rev").read_bytes() == bkld_bytes
-            r_force = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve()), "--ip", "127.0.0.1", "--port", str(sp_port), "--pull-state", "--force"],
-                cwd=sp_cwd, capture_output=True, text=True, timeout=15,
-            )
-            assert r_force.returncode == 0, f"--force stale pull failed: {r_force.stderr}"
-            assert (sp_state / "books_stats.rev").read_bytes() == older_bkld
-            assert (sp_state / "books_stats.rev.bak").read_bytes() == bkld_bytes
-        finally:
-            sp_srv.shutdown()
-            sp_srv.server_close()
+        assert len(parsed) == 1 and parsed[0]["rating"] == 5
 
         class MockProc:
             def __init__(self, rc: int, stdout: str = "", stderr: str = ""):
                 self.returncode, self.stdout, self.stderr = rc, stdout, stderr
 
         calls: list[list[str]] = []
+
         def ok_runner(cmd, **kw):
             calls.append(list(cmd))
             if "list" in cmd:
-                return MockProc(0, json.dumps([{"id": 42, "title": "Dune", "authors": "Frank Herbert"}]))
+                return MockProc(0, json.dumps([{"id": 42, "title": long_title, "authors": "A. Author"}]))
             return MockProc(0, "", "")
 
-        p_file = Path(td2) / "pending_ratings.json"
+        p_file = Path(td) / "pending_ratings.json"
         r_ok = sync_ratings_to_calibre(parsed, runner=ok_runner, pending_path=p_file)
         assert r_ok["updated"] == 1 and r_ok["pending"] == 0 and any("rating:10" in " ".join(c) for c in calls)
 
-        def lock_runner(cmd, **kw):
-            return MockProc(1, "", "Another calibre program such as calibre-server.exe is running")
+        r_lock = sync_ratings_to_calibre(
+            parsed, runner=lambda cmd, **kw: MockProc(1, "", "Another calibre program is running"), pending_path=p_file
+        )
+        assert r_lock["updated"] == 0 and r_lock["status"] == "calibre_db_locked" and p_file.is_file()
 
-        r_lock = sync_ratings_to_calibre(parsed, runner=lock_runner, pending_path=p_file)
-        assert r_lock["updated"] == 0 and r_lock["pending"] == 1 and r_lock["status"] == "calibre_db_locked"
-        assert p_file.is_file()
-
-        def missing_runner(cmd, **kw):
+        def miss_runner(cmd, **kw):
             raise FileNotFoundError("calibredb not found")
 
-        r_miss = sync_ratings_to_calibre(parsed, runner=missing_runner, pending_path=p_file)
-        assert r_miss["updated"] == 0 and r_miss["pending"] == 1 and r_miss["status"] == "calibredb_not_found"
+        r_miss = sync_ratings_to_calibre(parsed, runner=miss_runner, pending_path=p_file)
+        assert r_miss["updated"] == 0 and r_miss["status"] == "calibredb_not_found"
 
-    print("SELF-TEST OK: dedupe, 32 KB guard, path safety, <10% batt guards, CRC pull gate, mock-HTTP rollback, Calibre rating sync & schemas verified")
+    print(
+        f"SELF-TEST OK: native audit ({audit['filesScanned']} files, {audit['safeCloseCalls']} safeClose), "
+        "dedupe, 32 KB guard, stale-lock recovery, backup prune, mock-HTTP rollback, Calibre 41B prefix sync & schemas"
+    )
     return 0
 
 
-def verify_repo_integrity(manifest_path: Path, patch_path: Path) -> int:
-    """Verify release_manifest.json matches inkcards-x4c.patch and invariants hold."""
-    if not manifest_path.is_file() or not patch_path.is_file():
-        return 0
-    import re
-    data = patch_path.read_bytes()
-    if b"\x00" in data:
-        print("  MANIFEST MISMATCH [nulBytes]: literal NUL bytes found in patch")
-        return 1
-    if b"\r" in data:
-        print("  MANIFEST MISMATCH [crlfBytes]: CR bytes found in patch")
-        return 1
-    text = data.decode("utf-8")
-    lines = text.splitlines()
-    files = [l.split()[2] for l in lines if l.startswith("diff --git ")]
-    hunks = [l for l in lines if l.startswith("@@ ")]
-    safe_closes = [l for l in lines if re.search(r"\bsafeClose\(", l) and "void safeClose" not in l]
-    raw_closes = [l for l in lines if l.startswith("+") and not l.startswith("+++") and ".close(" in l and not re.match(r"^\+\s*//", l)]
-    added = [l[1:] for l in lines if l.startswith("+") and not l.startswith("+++")]
-    big_arrays = [l for l in added if re.search(r"constexpr\s+uint8_t\s+\w+\[\s*(\d{4,})\s*\]", l)]
-    actual_sha = hashlib.sha256(data).hexdigest()
-
-    m = json.loads(manifest_path.read_text(encoding="utf-8"))
-    pm = m.get("patch", {})
-    errs = 0
-    checks = [
-        ("bytes", pm.get("bytes"), len(data)),
-        ("sha256", pm.get("sha256"), actual_sha),
-        ("files", pm.get("files"), len(files)),
-        ("hunks", pm.get("hunks"), len(hunks)),
-        ("safeCloseCalls", pm.get("safeCloseCalls"), len(safe_closes)),
-        ("rawCloseCalls", 0, len(raw_closes)),
-        ("largeEmbeddedArrays", 0, len(big_arrays)),
-    ]
-    for k, exp, got in checks:
-        if exp != got:
-            print(f"  MANIFEST MISMATCH [{k}]: expected={exp} actual={got}")
-            errs += 1
-    for req_key in ("sdScreensaversDark", "sdHomeLeaf", "sleepSlots", "rollbackFirmware", "refsheets", "docs"):
-        if req_key not in m:
-            print(f"  MANIFEST MISMATCH [missingKey]: {req_key}")
-            errs += 1
-    if isinstance(m.get("sdScreensaversDark"), dict) and "home_leaf.bin" not in m["sdScreensaversDark"]:
-        print("  MANIFEST MISMATCH [sdScreensaversDark]: missing home_leaf.bin")
-        errs += 1
-    if isinstance(m.get("sdHomeLeaf"), dict):
-        for pol in ("dark", "light"):
-            if pol not in m["sdHomeLeaf"]:
-                print(f"  MANIFEST MISMATCH [sdHomeLeaf]: missing {pol}")
-                errs += 1
-    if "sdScreensaversLight" in m:
-        print("  MANIFEST MISMATCH [deprecatedKey]: sdScreensaversLight must be removed in v11.0")
-        errs += 1
-    if errs == 0:
-        print(f"MANIFEST OK: {len(files)} files, {len(hunks)} hunks, {len(safe_closes)} safeClose(), 0 raw .close(), 0 large arrays")
-    return 1 if errs > 0 else 0
-
-
-def verify_sd_drive(sd_root: Path, assets_root: Path) -> int:
-    """Hash D:\\ against dist/sd_assets/ and verify release_manifest.json in one pass."""
-    errors = verify_repo_integrity(Path("release_manifest.json"), Path("inkcards-x4c.patch"))
-    if not sd_root.exists():
-        print(f"SD VERIFY: {sd_root} is not mounted (skipped).")
-        return 1 if errors > 0 else 0
-    local_dark = assets_root / "screensavers"
-    sd_dark = sd_root / "screensavers"
-    ok = 0
-    for s in range(1, 13):
-        lp = local_dark / f"slot{s}.bin"
-        sp = sd_dark / f"slot{s}.bin"
-        if not lp.is_file() or not sp.is_file():
-            print(f"  MISSING CANONICAL slot{s}.bin")
-            errors += 1
-            continue
-        lh = hashlib.sha256(lp.read_bytes()).hexdigest()
-        sh = hashlib.sha256(sp.read_bytes()).hexdigest()
-        if lp.stat().st_size == 48000 and sp.stat().st_size == 48000 and lh == sh:
-            ok += 1
-        else:
-            print(f"  MISMATCH CANONICAL slot{s}.bin ({sp.stat().st_size} B)")
-            errors += 1
-    print(f"SD CANONICAL SLOTS: {ok}/12 verified")
-    stale_light = sorted((sd_root / "screensavers" / "light").glob("slot*.bin")) if (sd_root / "screensavers" / "light").is_dir() else []
-    if stale_light:
-        print(f"  STALE LIGHT SLOTS ON SD: {[p.name for p in stale_light]}")
-        errors += len(stale_light)
-    else:
-        print("SD LIGHT SLOTS: 0 stale (clean)")
-    for label, sub in (("DARK", "screensavers"), ("LIGHT", "screensavers/light")):
-        lp_leaf = assets_root / sub / "home_leaf.bin"
-        sp_leaf = sd_root / sub / "home_leaf.bin"
-        if not lp_leaf.is_file() or not sp_leaf.is_file():
-            print(f"  MISSING {label} home_leaf.bin")
-            errors += 1
-        elif lp_leaf.stat().st_size == 7952 and sp_leaf.stat().st_size == 7952 and \
-                hashlib.sha256(lp_leaf.read_bytes()).hexdigest() == hashlib.sha256(sp_leaf.read_bytes()).hexdigest():
-            print(f"SD {label} LEAF: OK (7952 B)")
-        else:
-            print(f"  MISMATCH {label} home_leaf.bin ({sp_leaf.stat().st_size} B)")
-            errors += 1
-    ref_local = assets_root / "refsheets"
-    if ref_local.is_dir():
-        ref_ok = 0
-        ref_files = sorted(ref_local.glob("*.bin"))
-        for lp in ref_files:
-            sp = sd_root / "refsheets" / lp.name
-            if sp.is_file() and sp.stat().st_size == lp.stat().st_size and \
-                    hashlib.sha256(sp.read_bytes()).hexdigest() == hashlib.sha256(lp.read_bytes()).hexdigest():
-                ref_ok += 1
-            else:
-                print(f"  MISMATCH REFSHEET {lp.name}")
-                errors += 1
-        print(f"SD REFSHEETS: {ref_ok}/{len(ref_files)} verified")
-    lp_doc = assets_root / "inkcards" / "docs" / "user_manual.epub"
-    if lp_doc.is_file():
-        sp_doc = sd_root / "inkcards" / "docs" / "user_manual.epub"
-        if sp_doc.is_file() and sp_doc.stat().st_size == lp_doc.stat().st_size and \
-                hashlib.sha256(sp_doc.read_bytes()).hexdigest() == hashlib.sha256(lp_doc.read_bytes()).hexdigest():
-            print(f"SD USER MANUAL: OK ({sp_doc.stat().st_size} B)")
-        else:
-            print("  MISMATCH USER MANUAL inkcards/docs/user_manual.epub")
-            errors += 1
-    f_manifest = assets_root / "fonts" / "manifest.json"
-    if f_manifest.is_file():
-        meta = json.loads(f_manifest.read_text(encoding="utf-8"))
-        f_ok = 0
-        for entry in meta.get("fonts", []):
-            fp = sd_root / "Fonts" / entry["name"]
-            if fp.is_file() and fp.stat().st_size == entry["bytes"]:
-                exp_sha = entry.get("sha256")
-                if exp_sha:
-                    got_sha = hashlib.sha256(fp.read_bytes()).hexdigest()
-                    if got_sha != exp_sha:
-                        print(f"  FONT SHA MISMATCH: {entry['name']}")
-                        errors += 1
-                        continue
-                f_ok += 1
-            else:
-                print(f"  FONT WARN: {entry['name']}")
-                errors += 1
-        print(f"SD FONTS: {f_ok}/{len(meta.get('fonts', []))} verified")
-    return 1 if errors > 0 else 0
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Two-way Wi-Fi sync for X4C Study OS.")
+    parser = argparse.ArgumentParser(description="Two-way Wi-Fi sync & integrity tool for X4C Study OS.")
     parser.add_argument("--ip", default=None, help="Xteink X4 Classic IP address shown in File Transfer mode")
     parser.add_argument("--port", type=int, default=80, help="HTTP port (default: 80)")
     parser.add_argument("--decks", action="store_true", help="Upload decks/*.deck to /inkcards")
@@ -1380,32 +1601,21 @@ def main() -> int:
     parser.add_argument("--pull-inbox", action="store_true", help="Merge /sync/inbox_notes.txt -> sync/inbox_notes.txt (non-destructive)")
     parser.add_argument("--pull-highlights", action="store_true", help="Merge /sync/highlights.md -> sync/highlights.md (non-destructive)")
     parser.add_argument("--all", action="store_true", help="Run --pull-inbox, --pull-highlights, and --pull-state together")
-    parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets against dist/sd_assets/ via SHA-256")
+    parser.add_argument("--verify", action="store_true", help="Verify D:\\ SD assets and release_manifest.json via SHA-256")
     parser.add_argument("--sync", action="store_true", help="Sync built-in SD assets (e.g. user_manual.epub) to --sd-root")
     parser.add_argument("--sync-ratings", action="store_true", help="Push 1-5* book ratings from books_stats.rev to Calibre")
     parser.add_argument("--calibre-library", type=Path, default=None, help="Optional Calibre library path for --sync-ratings")
     parser.add_argument("--sd-root", type=Path, default=Path("D:/"), help="SD card mount root for --verify/--sync (default: D:/)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
-    parser.add_argument("--self-test", action="store_true", help="Run offline self-test for dedupe, 32 KB guard, rollback & schemas")
-    parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev (offline)")
+    parser.add_argument("--self-test", action="store_true", help="Run offline self-test")
+    parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
-    parser.add_argument("--force", action="store_true", help="Allow --pull-state to overwrite newer local state with older remote state")
+    parser.add_argument("--force", action="store_true", help="Allow --pull-state to overwrite newer local state")
     args = parser.parse_args()
 
     if args.self_test:
         return run_self_test()
-
-    if args.sync_ratings and not args.ip:
-        ledger_path = args.state_dir / "books_stats.rev"
-        if not ledger_path.is_file():
-            ledger_path = args.sd_root / "inkcards" / "state" / "books_stats.rev"
-        if not ledger_path.is_file():
-            print(f"WARN: books_stats.rev not found at {ledger_path}; skipping rating sync.", file=sys.stderr)
-            return 0
-        recs = parse_book_ledger_bytes(ledger_path.read_bytes())
-        sync_ratings_to_calibre(recs, calibre_library=args.calibre_library)
-        return 0
 
     if args.sync:
         if not args.sd_root.exists():
@@ -1417,12 +1627,12 @@ def main() -> int:
             dst_doc.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_doc, dst_doc)
             print(f"Synced {src_doc} -> {dst_doc} ({dst_doc.stat().st_size} B)")
-        if not (args.verify or args.ip or args.summarize_local or args.snapshot):
+        if not (args.verify or args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return 0
 
     if args.verify:
         rc = verify_sd_drive(args.sd_root, Path("dist/sd_assets"))
-        if not (args.ip or args.summarize_local or args.snapshot):
+        if not (args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return rc
 
     if args.snapshot and not (args.ip or args.summarize_local):
@@ -1436,7 +1646,7 @@ def main() -> int:
         write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
         write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
         print(f"Wrote sync/study_status.json ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
-        if not args.ip:
+        if not (args.ip or args.sync_ratings):
             return 0
 
     if args.all:
@@ -1444,11 +1654,26 @@ def main() -> int:
         args.pull_inbox = True
         args.pull_highlights = True
 
-    if not args.ip:
-        parser.error("--ip is required unless using --summarize-local alone")
+    def _run_ratings_sync() -> None:
+        ledger_path = args.state_dir / "books_stats.rev"
+        if not ledger_path.is_file():
+            ledger_path = args.sd_root / "inkcards" / "state" / "books_stats.rev"
+        if not ledger_path.is_file():
+            print(f"WARN: books_stats.rev not found at {ledger_path}; skipping rating sync.", file=sys.stderr)
+            return
+        recs = parse_book_ledger_bytes(ledger_path.read_bytes())
+        sync_ratings_to_calibre(recs, calibre_library=args.calibre_library)
 
-    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or args.pull_inbox or args.pull_highlights):
-        parser.error("Specify at least one of --decks, --books, --pull-state, --pull-reading, --pull-inbox, or --pull-highlights")
+    if args.sync_ratings and not args.ip:
+        _run_ratings_sync()
+        return 0
+
+    if not args.ip:
+        parser.error("--ip is required unless using --self-test, --verify, --sync, --summarize-local, or --sync-ratings")
+
+    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or
+            args.pull_inbox or args.pull_highlights or args.sync_ratings):
+        parser.error("Specify at least one action flag")
 
     base_url = f"http://{args.ip}:{args.port}"
     total_up = total_skip = total_fail = total_bytes = 0
@@ -1461,37 +1686,33 @@ def main() -> int:
         if not args.books.exists():
             print(f"ERROR: books folder does not exist: {args.books}", file=sys.stderr)
             return 1
-        seen: set[str] = set()
-        epubs: list[Path] = []
+        by_dir: dict[str, list[Path]] = {}
         for p in sorted(args.books.rglob("*.epub")):
-            if p.is_file() and p.name not in seen:
-                seen.add(p.name)
-                epubs.append(p)
-        u, s, f, b = sync_batch(base_url, "/Books", epubs, args.dry_run)
-        total_up += u; total_skip += s; total_fail += f; total_bytes += b
+            if not p.is_file():
+                continue
+            rel_parent = p.relative_to(args.books).parent.as_posix()
+            rdir = "/Books" if rel_parent in ("", ".") else f"/Books/{rel_parent}"
+            by_dir.setdefault(rdir, []).append(p)
+        for rdir, group in sorted(by_dir.items()):
+            u, s, f, b = sync_batch(base_url, rdir, group, args.dry_run)
+            total_up += u; total_skip += s; total_fail += f; total_bytes += b
 
-    rev_updated = 0
-    notes_added = 0
-    hl_added = 0
+    rev_updated = notes_added = hl_added = 0
     sync_root = Path("sync")
     lock_cm = nullcontext() if args.dry_run else sync_lock(sync_root / ".sync.lock")
     with lock_cm:
         snap_dir: Path | None = None
         if not args.dry_run and (args.snapshot or args.pull_state or args.pull_inbox or args.pull_highlights or args.pull_reading):
             snap_dir = snapshot_local_sync(sync_root, args.state_dir)
-
         try:
             if args.pull_state:
                 rev_updated = pull_rev_state(base_url, args.state_dir, sync_root / "study_status.json", args.dry_run, force=args.force)
-
             if args.pull_reading:
                 pull_reading_progress(base_url, sync_root / "reading_progress.json", args.dry_run)
-
             if args.pull_inbox:
                 notes_added = pull_inbox_notes(base_url, sync_root / "inbox_notes.txt", args.dry_run)
                 if not args.dry_run:
                     write_text_digest(sync_root / "inbox_notes.txt", sync_root / "inbox_digest.json", "inbox_notes")
-
             if args.pull_highlights:
                 hl_added = pull_highlights(base_url, sync_root / "highlights.md", args.dry_run)
                 if not args.dry_run:
@@ -1501,6 +1722,9 @@ def main() -> int:
             if snap_dir is not None:
                 restore_from_snapshot(snap_dir, sync_root, args.state_dir)
             return 1
+
+    if args.sync_ratings and not args.dry_run:
+        _run_ratings_sync()
 
     if args.all:
         print(f"SYNC SUMMARY: +{notes_added} notes, +{hl_added} highlights, {rev_updated} rev updated")

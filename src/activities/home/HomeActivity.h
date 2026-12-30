@@ -44,7 +44,7 @@ class HomeActivity final : public Activity {
   uint32_t homeTotalPages = 0u;
   uint32_t homeTodayMinutes = 0u;
   uint16_t homeDailyGoalMinutes = 60u;
-  uint8_t homeSleepPolarityMode = 0u;  // 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
+  uint8_t homeSleepPolarityMode = 0u;  // 0=CYCLE, 1=PIN
   bool quickCmdOpen = false;
   int quickCmdSel = 0;
   bool quickCmdSuppressRelease = false;
@@ -77,7 +77,7 @@ class HomeActivity final : public Activity {
       case HomeMenuItem::FILE_TRANSFER:
       case HomeMenuItem::OPDS_BROWSER:
       case HomeMenuItem::PLUGINS:
-        return 2;  // 03 MORNING ED.
+        return 2;  // 03 NEWS
       case HomeMenuItem::INKCARDS:
         return 3;  // 04 INKCARDS
       case HomeMenuItem::READ_HUB:

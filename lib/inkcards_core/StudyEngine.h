@@ -28,14 +28,29 @@ struct ReadinessInputs {
   uint32_t streakDays = 0;
 };
 
-// Compute a 0..100 exam readiness index combining maturity (50%), accuracy (35%),
-// and recent study consistency/streak (15%).
 uint8_t computeReadinessScore(const ReadinessInputs& in);
 
-// Collect indices whose cardIds are weak (lapses > 0 or lastGrade <= GRADE_HARD)
-// without modifying any SM-2 schedule record.
 void filterWeakCardIndices(const std::vector<uint32_t>& cardIds, const ReviewStore& store,
                            std::vector<uint32_t>& outIndices);
+
+constexpr size_t alternativesNeeded(bool trueFalse) { return trueFalse ? 1u : 3u; }
+
+// Reservoir sampling bounds memory even when the source deck is very large.
+template <typename Random>
+std::vector<uint32_t> sampleCards(uint32_t total, uint32_t limit, Random randomWord) {
+  std::vector<uint32_t> ids;
+  if (total == 0u || limit == 0u) return ids;
+  ids.reserve(total < limit ? total : limit);
+  for (uint32_t i = 0u; i < total; ++i) {
+    if (i < limit) {
+      ids.push_back(i);
+    } else {
+      const uint32_t j = randomWord() % (i + 1u);
+      if (j < limit) ids[j] = i;
+    }
+  }
+  return ids;
+}
 
 class ExamSession {
  public:
@@ -47,6 +62,7 @@ class ExamSession {
   uint32_t answeredCount() const { return answered_; }
   uint32_t correctCount() const { return correct_; }
   uint32_t limitSeconds() const { return limitSec_; }
+  bool isFinished() const { return finished_; }
   uint32_t elapsedSeconds(uint32_t nowSec) const;
   uint32_t remainingSeconds(uint32_t nowSec) const;
   bool isExpired(uint32_t nowSec) const;

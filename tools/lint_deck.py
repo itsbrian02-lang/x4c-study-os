@@ -18,9 +18,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import art_util as gs  # noqa: E402
 import csv2deck  # noqa: E402
-import gen_refsheets as _gr  # noqa: E402, F401  (loads full ASCII font table)
-import gen_screensavers as gs  # noqa: E402
 
 SAFE_NON_ASCII = set("—–‘’“”×÷π€°·•éèêàáíóúñçü")
 

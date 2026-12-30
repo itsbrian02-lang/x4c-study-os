@@ -1,85 +1,63 @@
-# X4C Study OS Architecture
+# X4C Study OS v13.0 — Architecture
 
-Target: **Xteink X4 Classic (`x4c`)** — ESP32-S3, 16 MB Flash + PSRAM, 800×480 monochrome e-ink, button-only (no touch / no frontlight), built on pinned `crosspoint-reader` commit `a7821a29aa61677a0a768dd84dfc60a0404b74ff`.
+## 1. Repository Layout (Native Git Source Tree)
 
-## Binary Wire Formats (All Little-Endian)
+Starting in **v13.0**, the monolithic `inkcards-x4c.patch` workflow is retired. The patched CrossPoint Reader (`a7821a29aa61677a0a768dd84dfc60a0404b74ff`) tree lives directly in the repository root with upstream dependencies registered as git submodules:
 
-### `.deck` (`INKD` v1) — read-only deck content
-| Offset | Size | Field | Notes |
+- `freeink-sdk/` (`dae6a49a6fcfa1709a090c25ed4e691e8df4316d`)
+- `dessen/` (`015fbc04d2f94c95dbe57682c9057fba2f7336f9`)
+- `lib/inkcards_core/` — Pure C++17 host-testable core libraries (SM-2, ReviewStore, Session, ReadingStats, BookLedger, SystemPrefs, DeckReader, StudyEngine, Fnv, Utf8Util, TimeUtil, MonogramUtil, InkCardsFormat/Serialization)
+- `src/util/X4cStorage.{h,cpp}` — Shared ESP32/SdFat storage bridge (`safeClose()`, `HalByteReader`, `HalByteWriter`, atomic `.tmp` -> read-back verify -> `.bak` -> `replaceFile()`, `< 10%` battery guard, `load/saveSystemPrefs`, `load/saveReadingStats`, `load/saveBookLedger`, `rtcTodayEpochDay()`)
+- `src/activities/X4cTheme.{h,cpp}` — Out-of-line 1-bit drawing primitives, palettes (`Paper Classic` / `Night Ink`), hardcover chrome, omnibus helpers, UTF-8 truncation
+- `src/activities/home/HomeActivity.*` — 6-tile `01..06` command grid + Resume Hero + All-Time ledger + leaf plate
+- `src/activities/games/GamesActivity.*` & `MorningEditionUtil.h` — Focused reading/system host for `ReadShelf`, `MorningEdition`, `ReadHub`, `HighlightsView`, `SleepManager`, `SleepGallery`, and `Diagnostics` (all Games/Chill/Almanac screens removed)
+- `src/activities/inkcards/InkCardsActivity.*` — Spaced-repetition UI, Practice mode, Quiz, True/False, Timed Mock Exam, `WEEK`/`30D`/`YEAR` telemetry
+- `src/activities/library/LibraryListActivity.*` — Indexed book catalog, `READ` tab, `1–5*` ratings, capped sync genre enrichment
+- `src/activities/reader/ReaderActivity.cpp` — EPUB/XTC reader with long-press Focus Mode & Quick Highlights, streaming 256 B undo, and sleep-safe reading timer
+- `tools/` — Stdlib-first Python utilities (`sync_x4.py`, `release.py`, `art_util.py`, `lint_deck.py`, `csv2deck.py`, `watch_decks.py`, `import_decks.py`, `build_manual_epub.py`, `build_omni_covers.py`, `import_art.py`) and simulator (`tools/sim/`)
+- `tests/` — Host unit, property, fuzz, torture-deck, and storage-fault test suites
+
+## 2. Binary Persistence Formats (CRC32-Guarded, Little-Endian)
+
+| File | Magic & Ver | Size | Key Fields |
 |---|---|---|---|
-| `0` | 4 | `magic` | `49 4E 4B 44` (`"INKD"`) |
-| `4` | 1 | `version` | `1` |
-| `5` | 1 | `flags` | bit 0 = `DECK_FLAG_HAS_PINYIN` |
-| `6` | 2 | `fieldMask` | bitmask of present `FieldType` (0..6) |
-| `8` | 4 | `cardCount` | number of cards (`u32`) |
-| `12` | 4 | `offsetTablePos` | byte offset of offset table (`>= 20`) |
-| `16` | 4 | `cardDataPos` | byte offset of card payload (`>= offsetTablePos + cardCount * 4`) |
-| `20` | var | `name`, `description`, `fontHint` | LEB128 length-prefixed UTF-8 strings |
-| `offsetTablePos` | `4 * N` | `offsets[N]` | absolute `u32` byte offsets into card data |
-| `cardDataPos` | var | `cards[N]` | `cardId (u32)`, `fieldCount (u8)`, `[fieldType (u8), len (varint), utf8]...` |
+| `/inkcards/state/system_prefs.rev` | `X4PR` v1 | `16 B` | `themeId` (0/1), `refreshCadenceIdx` (0..3), `deckShuffle`, `sleepPolarityMode` (`0=CYCLE`, `1=PIN`), `pinnedSleepSlot` (`0..11`/`0xFF`), `sleepArtMask` (`0x0FFF`), CRC32 |
+| `/inkcards/state/books_stats.rev` | `BKLD` v2 | `12 + 64N + 4 B` | `bookHash` (FNV-1a 32-bit, nonzero), `totalSeconds`, `pagesRead`, `lastReadDay`, `flags`, `progressPercent`, `rating` (0..5), `omnibusSubCount`, `omnibusDoneMask`, UTF-8 title (42 B slot), CRC32 |
+| `/inkcards/state/reading_stats.rev` | `RDST` v3 | `320 B` | totals, streak/best, `dailyGoalMinutes` (floor `15`), `pagesPerDay[7]` & `minsPerDay[7]` (`Sun=0..Sat=6`), `pagesPerDay30[30]`, `minsPerDay30[30]`, `yearlyPages[12]`, `yearlyMinutes[12]`, `lastKnownEpochDay`, CRC32 |
+| `/inkcards/state/<deckId>.rev` | `INKR` v2 | `20 + 16N + 4 B` | `newIntroduced`, `lastReviewDay`, `streakDays`, sorted records (`cardId`, `dueDay`, `intervalDays`, `easinessMilli`, `reps`, `lapses`, `lastGrade`, `flags`), CRC32 |
 
-Generated and verified by `tools/csv2deck.py`. Parsed streaming-style by `DeckReader` (at most one card in RAM).
+### Key Invariants
 
-### `.rev` (`INKR` v2) — crash-safe per-deck review state
-| Offset | Size | Field | Notes |
-|---|---|---|---|
-| `0` | 4 | `magic` | `49 4E 4B 52` (`"INKR"`) |
-| `4` | 1 | `version` | `2` (CRC32 trailer + `flags` byte); legacy `1` accepted on load |
-| `5` | 1 | `reserved` | `0` |
-| `6` | 2 | `newIntroduced` | new cards introduced on `lastReviewDay` |
-| `8` | 4 | `lastReviewDay` | integer local day number (or clockless monotonic day) |
-| `12` | 4 | `streakDays` | consecutive-day study streak |
-| `16` | 4 | `recordCount` | number of 16-byte records (`M`) |
-| `20` | `16 * M` | `records[M]` | sorted ascending by `cardId`: `cardId (u32)`, `dueDay (u32)`, `intervalDays (u16)`, `easinessMilli (u16)`, `reps (u8)`, `lapses (u8)`, `lastGrade (u8)`, `flags (u8, bit 0 = flagged)` |
-| `20 + 16 * M` | 4 | `crc32` | IEEE 802.3 CRC32 (poly `0xEDB88320`) over bytes `[0, 20 + 16 * M)` |
+- **Fixed-Point SM-2**: Zero `double` floating-point math; `easinessMilli` clamped to `[1300, 5000]`; `dueDay` saturates cleanly at `UINT32_MAX`.
+- **Flagged Unstudied Isolation**: `isDue()` and `ReviewStore::dueCount()` require `reps > 0 || lapses > 0`. Flagging an unseen card never classifies it as due.
+- **Bounded Undo**: `Session::Snapshot` is a single-grade delta (`static_assert(sizeof(Snapshot) <= 64u)`) that preserves unrelated card flags on `restore()`.
+- **Omnibus 99% Parity**: `BookLedger::syncOmnibusProgress()` and `computeActiveOmnibusPart()` agree on `>= 99%` completion, and `completeOmnibusSubBook()` uses the stored `omnibusSubCount`.
+- **Low-Battery Write Guard**: `x4c::batteryAllowsWrite()` checks `>= 10%` before clearing session counters or mutating SD files.
+- **Zero Raw `HalFile::close()`**: X4C code uses `x4c::safeClose(HalFile&)` exclusively.
+- **Stack/Global Buffer Limit**: `0` char/byte arrays `> 256 B` in X4C code (dynamic headline/path buffers use heap-backed `std::string` / `std::vector`).
 
-Exact v2 size: `20 + 16 * M + 4` bytes. Legacy v1 files (`20 + 16 * M` bytes, no CRC32 trailer) load transparently with `flags = 0` and upgrade to v2 on next save.
+## 3. Night Ink Polarity Architecture
 
-### Atomic Write-Ahead Commit Protocol (`.rev`)
-1. Write full v2 payload + CRC32 trailer to `<deck>.rev.tmp`.
-2. Close `.tmp`, re-open and verify exact byte length + CRC32 before mutating live files.
-3. Rotate existing `<deck>.rev` → `<deck>.rev.bak`.
-4. Rename `<deck>.rev.tmp` → `<deck>.rev`.
-5. On load: if `<deck>.rev` is missing or fails magic/version/bounds/CRC32 validation, fall back automatically to `<deck>.rev.bak` via `ReviewStore::loadWithBackup()` and display `"Recovered backup"` in the UI.
+- **Direct-Draw X4C Activities**: `HomeActivity`, `InkCardsActivity`, `GamesActivity`, `BootActivity`, `SleepActivity`, `SetDateTimeActivity`, `SettingsListActivity`, and `NetworkModeSelectionActivity` always call `display.setInverted(false)` and draw strictly using `x4c::makePalette(themeId)` (`p.ink` / `p.bg`).
+- **FreeInkUI & Reader Activities**: `UiListActivity` / `UiTabListActivity` (covering `LibraryListActivity`, `FileBrowserActivity`, `SettingsActivity`) and `ReaderActivity` paint black-on-white onto a `0xFF` canvas, call `display.setInverted(false)`, and perform a single in-place `renderer.invertScreen()` when `x4c::cachedThemeId() == 1u`.
 
-### Game Saves (`/games/`)
-- `/games/sudoku.sav`: magic `"GSD1"`, 81-byte grid + 81-byte fixed mask + cursor + difficulty + IEEE CRC32 trailer.
-- `/games/2048.sav`: magic `"G204"`, 16× `u16` tiles + `score` (`u32`) + `bestScore` (`u32`) + PRNG state (`u32`) + IEEE CRC32 trailer.
-- Atomic save uses `.tmp` → `Storage.replaceFile(...)` with `.tmp` cleanup on error.
+## 4. Excised Subsystems (v13.0 Flash Recovery)
 
-## Failure-Mode Matrix
+Removed to recover Flash headroom (`< 75.0%` CI gate) and eliminate flash-wear/backdoor loops:
+- `lib/games_core/` and `tests/test_games_core.cpp`
+- `src/activities/refsheets_art.h` and legacy Flash-array generators (`tools/gen_screensavers.py`, `tools/gen_refsheets.py`)
+- Orphaned `GamesActivity` screens (`Hub`, `GamesHub`, `ChillHub`, `AlmanacHub`, `Sudoku`, `Game2048`, `Minesweeper`, `Chess`, `Pomodoro`, `Dice`, `Breathing`, `Quotes`, `Writer`, `Checklist`, `RefSheets`, `QuickCapture`)
 
-| Failure Mode | Mitigation | Covering Test(s) |
-|---|---|---|
-| Corrupt / bit-flipped `.rev` file | IEEE CRC32 trailer validation + automatic `.rev.bak` fallback | `testRevFaultInjectionAndBackup` (`tests/test_inkcards_core.cpp`) |
-| Truncated `.rev` or power loss mid-write | Write-ahead `.tmp` + verify + `.bak` rotation; every truncation offset rejected | `testRevFaultInjectionAndBackup` (`tests/test_inkcards_core.cpp`) |
-| Corrupt `.rev` with huge `recordCount` | Overflow-safe `count <= (payloadEnd - pos) / 16u` check before `reserve()` | `testMalformedDecksAndVarints` (`tests/test_inkcards_core.cpp`) |
-| Malformed / fuzzed `.deck` header, varint, or offsets | Byte-5 varint overflow check, remaining-byte cap before `resize()`, local `DeckHeader` commit only on success | `testMalformedDecksAndVarints`, `testDeckReaderFuzz` (`tests/test_inkcards_core.cpp`) |
-| Empty valid deck (`cardCount == 0`) | `InkCardsActivity::openDeck()` calls `deck.reset()` and returns to `Screen::Decks` | `testMalformedDecksAndVarints` (`tests/test_inkcards_core.cpp`) |
-| Backward RTC jump or unset clock | `Session` preserves `streakDays`, `lastReviewDay`, `newIntroduced`; clockless `config.clocklessDay` + `"New Day"` fallback | `testSessionAndBackwardClock` (`tests/test_inkcards_core.cpp`) |
-| Failed save during Study grade or Undo | Full `Session::Snapshot` rollback (`queue`, `pos`, `reviewedToday`, `store`) | `testSm2PropertyInvariants`, `testSessionAndBackwardClock` (`tests/test_inkcards_core.cpp`) |
-| Legacy v1 `.rev` upgrade | Loads v1 with `flags = 0`, re-saves as v2 with CRC32 + `flagged` bit | `testLegacyV1AndFlaggedCram` (`tests/test_inkcards_core.cpp`) |
-| Games core stack overflow / corrupt save | Iterative 81-cell Minesweeper flood-fill; CRC32-guarded Sudoku & 2048 saves | `testSudoku`, `testGame2048`, `testMinesweeper` (`tests/test_games_core.cpp`) |
+## 5. CI Gates (`.github/workflows/build.yml`)
 
-## Strict Verification
-All pure C++17 core libraries (`lib/inkcards_core/` and `lib/games_core/`) and the host UI simulator (`tools/sim/`) have zero Arduino/SdFat/display dependencies and are checked in GitHub Actions with `cppcheck --enable=warning,performance,portability --error-exitcode=1` and:
-```text
--std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined
-```
-
-## Resource & Reliability Summary
-- **Static Gates:** `RAM <= 85.0%` and `Flash <= 90.0%` enforced in CI after `pio run -e x4c`, with exact bytes, percentages, commit hash, and `firmware.bin` SHA-256 written to `$GITHUB_STEP_SUMMARY`.
-- **Visual Regression Gate:** `tools/sim/verify_bmps.py` asserts all 6 simulator BMPs are valid uncompressed 24-bit `800x480` frames (`1,152,054` bytes exact), non-blank/non-inverted (`0.5% <= dark <= 60.0%`), and logs deterministic payload SHA-256 hashes.
-- **Fault Injection:** `tests/test_storage_faults.cpp` tests `ENOSPC`/partial writes (`0`, `1`, `mid`, `size-1`), silent bit-flips during `.rev.tmp` verification, failed `.rev`→`.rev.bak` and `.rev.tmp`→`.rev` renames, and power loss between rotation and promotion.
-- **Pipeline Torture Test:** `tests/test_torture_deck.cpp` validates UTF-8 accents/CJK/symbols, embedded commas/quotes, empty lines, duplicate prompts, and 1,500-char fields end-to-end from `tools/csv2deck.py` through `DeckReader`, `Session`, Undo, and `INKR` v2 CRC32 persistence.
-- **Dynamic Memory & Stack Hygiene:** Zero raw `new`/`delete`/`malloc`/`calloc`/`realloc` and zero unbounded recursion in `lib/inkcards_core/` and `lib/games_core/` (Minesweeper flood-fill uses a fixed 81-byte stack + `queued` mask).
-
-## Hardware Acceptance Matrix (Xteink X4 Classic Day-One Checklist)
-| Check | Procedure | Pass Criterion |
-|---|---|---|
-| Cold boot & SD mount | Flash `firmware.bin`, power-cycle with fresh FAT32 SD card | Boots to CrossPoint Home; `/inkcards/{decks,state}` and `/games` created cleanly on first open |
-| List vs. Cover Grid parity | Toggle Home between List theme and Cover Grid theme | Both **InkCards** and **Games** appear and launch in List themes; no ghost row or crash in Cover Grid |
-| Orientation & button mapping | Open InkCards & Games in Portrait and Landscape rotations | On-screen footer labels match physical bottom 4 buttons; `PageBack` undoes/exits, `PageForward` stars/opens options |
-| Mid-write power loss / SD eject | Grade cards, interrupt power / eject SD, reboot & reopen deck | Either latest `.rev` or `.rev.bak` loads cleanly; `"Recovered backup"` shown if `.bak` used; zero boot loop |
-| E-ink ghosting & refresh cadence | Flip 20+ cards and play 20+ moves in Minesweeper / 2048 | Full refresh triggers automatically every `fullRefreshEvery` flips (default 12), clearing ghost artifacts |
-| Clockless RTC fallback | Boot offline with unset RTC, open Study, use Side Next → New Day | Study runs in `Day N` mode without getting stuck at `remaining == 0` |
+Triggered on `push`, `pull_request`, and `workflow_dispatch`:
+1. **`host-tests`**:
+   - CSV-to-deck byte-exact round-trip + `lint_deck.py --strict` on all 8 `decks/*.deck` + torture deck build
+   - `cppcheck --enable=warning,performance,portability --error-exitcode=1 --std=c++17` on `lib/inkcards_core`, `tools/sim`, `MorningEditionUtil.h`, `X4cStorage.cpp`, and `X4cTheme.cpp`
+   - `-Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fsanitize=address,undefined` across `test_inkcards_core`, `test_storage_faults`, `test_torture_deck`, and `x4c_sim`
+   - `tools/sim/verify_bmps.py` visual regression check
+   - `python3 -m py_compile tools/*.py tools/sim/*.py`, `sync_x4.py --self-test`, and `sync_x4.py --verify`
+2. **`build`**:
+   - Native repo-root checkout with `submodules: recursive`
+   - `pio run -e x4c` enforcing **Flash < 75.0%** and **RAM <= 85.0%**
+   - Uploads `.pio/build/x4c/firmware.bin` as `inkcards-x4c-firmware`

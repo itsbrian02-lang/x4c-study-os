@@ -1,5 +1,5 @@
 // A study session: turns a deck plus its review state into an ordered queue of
-// cards to review today (or flagged-only cram mode), and applies grades back.
+// cards to review today (or flagged-only cram / practice mode), and applies grades back.
 #pragma once
 
 #include <cstddef>
@@ -15,9 +15,9 @@ namespace inkcards {
 struct SessionConfig {
   uint16_t newCardsPerDay = 20;
   uint16_t maxReviews = 0;
-  bool flaggedOnly = false;   // Cram mode: queue only flagged cards regardless of dueDay.
-  bool includeAll = false;    // Study all cards in deck without due-date lockouts.
-  uint32_t shuffleSeed = 0u;  // 0 = natural deck order; != 0 = deterministic xorshift32 Fisher-Yates.
+  bool flaggedOnly = false;
+  bool includeAll = false;
+  uint32_t shuffleSeed = 0u;
 };
 
 struct SessionStats {
@@ -30,54 +30,42 @@ struct SessionStats {
 
 class Session {
  public:
+  static constexpr uint8_t kMaxRequeuesPerCard = 2u;
+
   Session(DeckReader& deck, ReviewStore& store, const SessionConfig& config)
       : deck_(deck), store_(store), config_(config) {}
 
   bool build(uint32_t todayDay);
 
   bool hasCurrent() const { return pos_ < queue_.size(); }
-  uint32_t currentIndex() const { return queue_[pos_].deckIndex; }
-  uint32_t currentCardId() const { return queue_[pos_].cardId; }
-  bool currentIsNew() const { return queue_[pos_].isNew; }
+  uint32_t currentIndex() const { return hasCurrent() ? queue_[pos_].deckIndex : 0u; }
+  uint32_t currentCardId() const { return hasCurrent() ? queue_[pos_].cardId : 0u; }
+  bool currentIsNew() const { return hasCurrent() && queue_[pos_].isNew; }
   bool isFlaggedOnly() const { return config_.flaggedOnly; }
 
   void grade(Grade g, uint32_t todayDay);
+  void practiceNext() {
+    if (hasCurrent()) ++pos_;
+  }
 
   uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
 
+  // Compact single-grade undo delta (<= 64 B, zero heap allocation).
   struct Snapshot {
-    size_t pos = 0;
-    uint32_t reviewedToday = 0;
-    ReviewStore store;
-    std::vector<uint32_t> deckIndices;
-    std::vector<uint32_t> cardIds;
-    std::vector<uint8_t> isNewFlags;
+    uint32_t pos = 0u;
+    uint32_t length = 0u;
+    uint32_t reviewed = 0u;
+    uint32_t day = 0u;
+    uint32_t streak = 0u;
+    uint32_t id = 0u;
+    uint16_t introduced = 0u;
+    uint8_t existed = 0u;
+    uint8_t pad = 0u;
+    CardSchedule previous{};
   };
-  Snapshot snapshot() const {
-    Snapshot s;
-    s.pos = pos_;
-    s.reviewedToday = reviewedToday_;
-    s.store = store_;
-    s.deckIndices.reserve(queue_.size());
-    s.cardIds.reserve(queue_.size());
-    s.isNewFlags.reserve(queue_.size());
-    for (const auto& it : queue_) {
-      s.deckIndices.push_back(it.deckIndex);
-      s.cardIds.push_back(it.cardId);
-      s.isNewFlags.push_back(it.isNew ? 1u : 0u);
-    }
-    return s;
-  }
-  void restore(const Snapshot& s) {
-    pos_ = s.pos;
-    reviewedToday_ = s.reviewedToday;
-    store_ = s.store;
-    queue_.clear();
-    queue_.reserve(s.cardIds.size());
-    for (size_t i = 0; i < s.cardIds.size(); ++i) {
-      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0u});
-    }
-  }
+
+  Snapshot snapshot() const;
+  void restore(const Snapshot& s);
 
   SessionStats stats() const;
 
@@ -85,7 +73,8 @@ class Session {
   struct QueueItem {
     uint32_t deckIndex;
     uint32_t cardId;
-    bool isNew;
+    uint8_t isNew;
+    uint8_t requeueCount;
   };
 
   DeckReader& deck_;
@@ -93,13 +82,15 @@ class Session {
   SessionConfig config_;
 
   std::vector<QueueItem> queue_;
-  size_t pos_ = 0;
-  uint32_t reviewedToday_ = 0;
-  uint32_t dueReviews_ = 0;
-  uint32_t newCards_ = 0;
+  size_t pos_ = 0u;
+  uint32_t reviewedToday_ = 0u;
+  uint32_t dueReviews_ = 0u;
+  uint32_t newCards_ = 0u;
 
   void recordReviewDay(uint32_t todayDay);
   void shuffleQueue();
 };
+
+static_assert(sizeof(Session::Snapshot) <= 64u, "Session::Snapshot must stay <= 64 bytes");
 
 }  // namespace inkcards

@@ -13,6 +13,7 @@ tools/csv2deck.py.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import sys
@@ -35,9 +36,9 @@ def parse_markdown_cards(text: str) -> list[dict[str, str]]:
             if len(cells) >= 2 and cells[0].lower() not in ("front", "prompt", "question", "term"):
                 rows.append({"front": cells[0], "back": cells[1], "hint": cells[2] if len(cells) > 2 else ""})
             continue
-        # Inline delimiter: "Question :: Answer"
-        if "::" in line:
-            parts = [p.strip() for p in line.split("::", 2)]
+        # Inline delimiter: require surrounding whitespace so C++ scope "std::vector" isn't split.
+        if " :: " in line:
+            parts = [p.strip() for p in line.split(" :: ", 2)]
             if len(parts) >= 2 and parts[0] and parts[1]:
                 rows.append({"front": parts[0], "back": parts[1], "hint": parts[2] if len(parts) > 2 else ""})
             continue
@@ -65,7 +66,9 @@ def parse_text_cards(text: str) -> list[dict[str, str]]:
         else:
             continue
         if len(parts) >= 2 and parts[0] and parts[1]:
-            rows.append({"front": parts[0], "back": parts[1], "hint": parts[2] if len(parts) > 2 else ""})
+            # Preserve all '|' quiz distractors beyond column 2.
+            hint = "|".join(p for p in parts[2:] if p) if len(parts) > 2 else ""
+            rows.append({"front": parts[0], "back": parts[1], "hint": hint})
     return rows
 
 
@@ -87,7 +90,9 @@ def build_from_file(src: Path, out_dir: Path) -> Path | None:
     csv2deck.verify_deck(deck_bytes)
     dest = out_dir / f"{src.stem}.deck"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(deck_bytes)
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    tmp.write_bytes(deck_bytes)
+    os.replace(tmp, dest)
     print(f"BUILT {src.name} -> {dest} ({len(deck_bytes):,} B, {len(rows)} cards)")
     return dest
 
@@ -101,10 +106,10 @@ def scan_once(inbox: Path, out_dir: Path, seen: dict[Path, float]) -> int:
         mtime = src.stat().st_mtime
         if seen.get(src) == mtime:
             continue
-        seen[src] = mtime
         try:
             if build_from_file(src, out_dir) is not None:
                 built += 1
+            seen[src] = mtime
         except Exception as exc:
             print(f"ERROR {src.name}: {exc}", file=sys.stderr)
     return built

@@ -31,33 +31,33 @@ void Session::shuffleQueue() {
 
 bool Session::build(uint32_t todayDay) {
   queue_.clear();
-  pos_ = 0;
-  reviewedToday_ = 0;
-  dueReviews_ = 0;
-  newCards_ = 0;
+  pos_ = 0u;
+  reviewedToday_ = 0u;
+  dueReviews_ = 0u;
+  newCards_ = 0u;
   if (!deck_.isOpen()) return false;
 
   const uint32_t total = deck_.cardCount();
   if (config_.flaggedOnly) {
-    // Cram mode: queue all flagged cards regardless of dueDay or new-card budget.
-    for (uint32_t i = 0; i < total; ++i) {
-      uint32_t cardId = 0;
+    for (uint32_t i = 0u; i < total; ++i) {
+      uint32_t cardId = 0u;
       if (!deck_.readCardId(i, cardId)) continue;
       if (store_.isFlagged(cardId)) {
-        queue_.push_back(QueueItem{i, cardId, false});
+        queue_.push_back(QueueItem{i, cardId, 0u, 0u});
         ++dueReviews_;
       }
     }
+    shuffleQueue();
     return true;
   }
 
   if (config_.includeAll) {
-    // Queue every card in the deck without due-date or daily-new lockouts.
-    for (uint32_t i = 0; i < total; ++i) {
-      uint32_t cardId = 0;
+    for (uint32_t i = 0u; i < total; ++i) {
+      uint32_t cardId = 0u;
       if (!deck_.readCardId(i, cardId)) continue;
-      const bool isNew = (store_.find(cardId) == nullptr);
-      queue_.push_back(QueueItem{i, cardId, isNew});
+      const CardSchedule* sched = store_.find(cardId);
+      const bool isNew = (sched == nullptr || !isStudied(*sched));
+      queue_.push_back(QueueItem{i, cardId, isNew ? uint8_t{1u} : uint8_t{0u}, 0u});
       if (isNew) ++newCards_;
       else ++dueReviews_;
     }
@@ -67,26 +67,27 @@ bool Session::build(uint32_t todayDay) {
 
   const bool keepIntroduced = (store_.lastReviewDay != 0u && todayDay <= store_.lastReviewDay);
   const uint16_t introducedToday = keepIntroduced ? store_.newIntroduced : 0u;
-  uint16_t newBudget = 0;
+  uint16_t newBudget = 0u;
   if (config_.newCardsPerDay > introducedToday) {
     newBudget = static_cast<uint16_t>(config_.newCardsPerDay - introducedToday);
   }
 
   std::vector<QueueItem> newItems;
-  for (uint32_t i = 0; i < total; ++i) {
-    uint32_t cardId = 0;
+  for (uint32_t i = 0u; i < total; ++i) {
+    uint32_t cardId = 0u;
     if (!deck_.readCardId(i, cardId)) continue;
 
     const CardSchedule* sched = store_.find(cardId);
-    if (sched != nullptr) {
+    // Flagged-but-unstudied cards (reps == 0 && lapses == 0) stay classified as NEW.
+    if (sched != nullptr && isStudied(*sched)) {
       if (isDue(*sched, todayDay)) {
         if (config_.maxReviews == 0u || dueReviews_ < config_.maxReviews) {
-          queue_.push_back(QueueItem{i, cardId, false});
+          queue_.push_back(QueueItem{i, cardId, 0u, 0u});
           ++dueReviews_;
         }
       }
     } else if (newCards_ < newBudget) {
-      newItems.push_back(QueueItem{i, cardId, true});
+      newItems.push_back(QueueItem{i, cardId, 1u, 0u});
       ++newCards_;
     }
   }
@@ -98,20 +99,61 @@ bool Session::build(uint32_t todayDay) {
 
 void Session::recordReviewDay(uint32_t todayDay) {
   if (store_.lastReviewDay == 0u) {
-    store_.streakDays = 1;
+    store_.streakDays = 1u;
     store_.lastReviewDay = todayDay;
-    store_.newIntroduced = 0;
+    store_.newIntroduced = 0u;
     return;
   }
   if (todayDay <= store_.lastReviewDay) return;
 
-  if (store_.lastReviewDay + 1u == todayDay) {
-    store_.streakDays += 1u;
+  if (store_.lastReviewDay < 0xFFFFFFFFu && store_.lastReviewDay + 1u == todayDay) {
+    if (store_.streakDays < 0xFFFFFFFFu) store_.streakDays += 1u;
   } else {
     store_.streakDays = 1u;
   }
   store_.lastReviewDay = todayDay;
-  store_.newIntroduced = 0;
+  store_.newIntroduced = 0u;
+}
+
+Session::Snapshot Session::snapshot() const {
+  Snapshot s;
+  s.pos = static_cast<uint32_t>(pos_);
+  s.length = static_cast<uint32_t>(queue_.size());
+  s.reviewed = reviewedToday_;
+  s.day = store_.lastReviewDay;
+  s.streak = store_.streakDays;
+  s.introduced = store_.newIntroduced;
+  if (hasCurrent()) {
+    s.id = currentCardId();
+    if (const auto* prev = store_.find(s.id)) {
+      s.previous = *prev;
+      s.existed = 1u;
+    }
+  }
+  return s;
+}
+
+void Session::restore(const Snapshot& s) {
+  if (pos_ != static_cast<size_t>(s.pos) + 1u || static_cast<size_t>(s.pos) >= queue_.size() ||
+      queue_[s.pos].cardId != s.id) {
+    return;
+  }
+  if (queue_.size() == static_cast<size_t>(s.length) + 1u) {
+    const size_t insertPos =
+        (static_cast<size_t>(s.pos) + 3u < static_cast<size_t>(s.length)) ? (static_cast<size_t>(s.pos) + 3u)
+                                                                          : static_cast<size_t>(s.length);
+    queue_.erase(queue_.begin() + static_cast<std::ptrdiff_t>(insertPos));
+  }
+  pos_ = static_cast<size_t>(s.pos);
+  reviewedToday_ = s.reviewed;
+  store_.lastReviewDay = s.day;
+  store_.streakDays = s.streak;
+  store_.newIntroduced = s.introduced;
+  if (s.existed != 0u || store_.isFlagged(s.id)) {
+    store_.upsert(s.id, s.previous);
+  } else {
+    store_.eraseRecord(s.id);
+  }
 }
 
 void Session::grade(Grade g, uint32_t todayDay) {
@@ -125,14 +167,14 @@ void Session::grade(Grade g, uint32_t todayDay) {
   const CardSchedule updated = sm2Apply(base, g, todayDay);
   store_.upsert(item.cardId, updated);
 
-  if (item.isNew && store_.newIntroduced < 0xFFFFu) {
+  if (item.isNew != 0u && store_.newIntroduced < 0xFFFFu) {
     store_.newIntroduced = static_cast<uint16_t>(store_.newIntroduced + 1u);
   }
 
-  if (g == GRADE_AGAIN) {
+  if (g == GRADE_AGAIN && item.requeueCount < kMaxRequeuesPerCard) {
     const size_t insertPos = std::min(pos_ + 3u, queue_.size());
     queue_.insert(queue_.begin() + static_cast<std::ptrdiff_t>(insertPos),
-                  QueueItem{item.deckIndex, item.cardId, false});
+                  QueueItem{item.deckIndex, item.cardId, 0u, static_cast<uint8_t>(item.requeueCount + 1u)});
   }
 
   ++reviewedToday_;

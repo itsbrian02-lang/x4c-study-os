@@ -13,6 +13,7 @@
 #include "activities/X4cTheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -90,7 +91,7 @@ void NetworkModeSelectionActivity::onModeSelected(NetworkMode mode) {
 }
 
 void NetworkModeSelectionActivity::drawChrome() {
-  const x4c::Palette p = x4c::makePalette(0u);
+  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};
@@ -100,10 +101,11 @@ void NetworkModeSelectionActivity::drawChrome() {
 }
 
 void NetworkModeSelectionActivity::render(RenderLock&&) {
-  renderer.clearScreen();
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const x4c::Palette p = x4c::makePalette(0u);
+  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  display.setInverted(false);
+  renderer.clearScreen(p.bgByte);
   drawChrome();
   const int rowH = 74;
   int y = x4c::kHeaderH + 10;

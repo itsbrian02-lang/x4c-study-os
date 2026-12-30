@@ -91,6 +91,10 @@ class ActivityManager {
   void goToFileTransfer();
   void goToInkCards();
   void goToGames();
+  void goToReadShelf();
+  void goToMorningEdition();
+  void goToSleepManager(bool push = false);
+  void goToDiagnostics(bool push = false);
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
   void goToUsbDrive();
   // openSection jumps straight into one group (End = the section list).

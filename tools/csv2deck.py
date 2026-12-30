@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 from pathlib import Path
 import struct
 import sys
@@ -98,6 +99,9 @@ def build_deck(
     flags = 0
 
     for idx, row in enumerate(rows, start=1):
+        front_val = (row.get("front") or "").strip()
+        if not front_val:
+            raise ValueError(f"card {idx} has empty 'front' field")
         fields: list[tuple[int, str]] = []
         for col, fid in FIELD_COLUMNS:
             val = (row.get(col) or "").strip()
@@ -149,6 +153,8 @@ def verify_deck(data: bytes) -> dict[str, object]:
     )
     if version != DECK_VERSION:
         raise ValueError(f"unsupported version: {version}")
+    if (flags & ~DECK_FLAG_HAS_PINYIN) != 0:
+        raise ValueError(f"unsupported header flags: 0x{flags:02x}")
 
     pos = 20
     name, pos = decode_string(data, pos)
@@ -167,6 +173,8 @@ def verify_deck(data: bytes) -> dict[str, object]:
         raise ValueError(f"cardDataPos mismatch: header={card_data_pos}, expected={expected_data_pos}")
 
     cards: list[dict[str, object]] = []
+    seen_ids: set[int] = set()
+    computed_mask = 0
     end_pos = card_data_pos
     for i, off in enumerate(offsets):
         if off < card_data_pos or off >= len(data):
@@ -176,18 +184,31 @@ def verify_deck(data: bytes) -> dict[str, object]:
         if off + 5 > len(data):
             raise ValueError(f"card {i} truncated header")
         card_id, field_count = struct.unpack_from("<IB", data, off)
+        if card_id == 0 or card_id in seen_ids:
+            raise ValueError(f"card {i} invalid or duplicate card_id: {card_id}")
+        seen_ids.add(card_id)
         cpos = off + 5
         fields: dict[str, str] = {}
+        seen_fids: set[int] = set()
         for _ in range(field_count):
             if cpos >= len(data):
                 raise ValueError(f"card {i} truncated field type")
             fid = data[cpos]
             cpos += 1
+            if fid in seen_fids:
+                raise ValueError(f"card {i} duplicate field id {fid}")
+            seen_fids.add(fid)
+            if fid <= FIELD_TAGS:
+                computed_mask |= 1 << fid
             val, cpos = decode_string(data, cpos)
             fields[FIELD_NAMES.get(fid, f"unknown_{fid}")] = val
+        if not fields.get("front", "").strip():
+            raise ValueError(f"card {i} (id={card_id}) missing non-empty 'front' field")
         cards.append({"id": card_id, "fields": fields})
         end_pos = cpos
 
+    if field_mask != computed_mask:
+        raise ValueError(f"field_mask mismatch: header=0x{field_mask:04x}, computed=0x{computed_mask:04x}")
     if end_pos != len(data):
         raise ValueError(f"trailing bytes: parsed {end_pos} of {len(data)} bytes")
 
@@ -250,7 +271,9 @@ def main(argv: list[str] | None = None) -> int:
     # Always self-verify before writing.
     verify_deck(deck_bytes)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_bytes(deck_bytes)
+    tmp_path = args.output.with_suffix(args.output.suffix + ".tmp")
+    tmp_path.write_bytes(deck_bytes)
+    os.replace(tmp_path, args.output)
     print(f"Wrote {args.output} ({len(deck_bytes)} bytes, {len(rows)} cards)")
     return 0
 

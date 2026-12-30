@@ -13,10 +13,10 @@
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
-#include <HighScoreStore.h>
 #include <I18n.h>
 #include <Memory.h>
 #include <PNGdec.h>
+#include <SystemPrefs.h>
 #include <Xtc.h>
 
 #include <algorithm>
@@ -29,6 +29,7 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "util/X4cStorage.h"
 #include <esp_attr.h>
 #include <esp_random.h>
 
@@ -45,10 +46,25 @@ RTC_DATA_ATTR uint16_t s_sleepArtMask = 0x0FFFu;
 RTC_DATA_ATTR uint16_t s_prevSleepBattPct = 0xFFFFu;
 RTC_DATA_ATTR int16_t s_lastSleepBattDelta = 0;
 RTC_DATA_ATTR uint8_t s_sleepArtPinned = 0xFFu;
-RTC_DATA_ATTR uint8_t s_sleepPolarityMode = 0u;  // 0=AUTO, 1=DARK, 2=LIGHT, 3=PIN
+RTC_DATA_ATTR uint8_t s_sleepPolarityMode = 0u;  // 0=CYCLE, 1=PIN
 RTC_DATA_ATTR uint16_t s_sleepSeenMask = 0u;
 RTC_DATA_ATTR uint8_t s_sleepBagInit = 0u;
 RTC_DATA_ATTR bool s_safeMode = false;
+
+bool syncPrefsFromSd(inkcards::SystemPrefs& out) {
+  if (!x4c::loadSystemPrefs(out)) return false;
+  s_sleepPolarityMode = out.sleepPolarityMode;
+  s_sleepArtMask = out.sleepArtMask;
+  s_sleepArtPinned = out.pinnedSleepSlot;
+  return true;
+}
+
+bool isBmpExtCi(const std::string& name) {
+  if (name.size() <= 4u) return false;
+  const char* ext = name.c_str() + name.size() - 4u;
+  auto lo = [](char c) -> char { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+  return ext[0] == '.' && lo(ext[1]) == 'b' && lo(ext[2]) == 'm' && lo(ext[3]) == 'p';
+}
 
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
 // 0xFC partials), matching the clean pass before absolute gray below.
@@ -677,7 +693,7 @@ bool selectRandomSleepFile(const char* firstDirPath, const char* secondDirPath, 
         }
       } else {
         // Validate in directory order once, then retry in shuffle order using one bit per candidate.
-        file.close();
+        x4c::safeClose(file);
         const size_t bitmapBytes = (static_cast<size_t>(fileCount) + 7) / 8;
         validCandidates = makeUniqueNoThrow<uint8_t[]>(bitmapBytes);
         if (!validCandidates) {
@@ -803,7 +819,9 @@ void SleepActivity::onEnter() {
   }
 
   // Clean full-width Field Instrument modal strip (never bleeds into underlying cards).
-  const auto sleepPal = x4c::makePalette(1u);
+  inkcards::SystemPrefs sleepPrefs;
+  (void)syncPrefsFromSd(sleepPrefs);
+  const auto sleepPal = x4c::makePalette(s_safeMode ? 0u : sleepPrefs.themeId);
   if (APP_STATE.lastSleepFromReader) {
     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     x4c::drawSleepModalStrip(renderer, UI_12_FONT_ID, SMALL_FONT_ID, tr(STR_ENTERING_SLEEP), sleepPal);
@@ -873,7 +891,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
       renderBitmapSleepScreen(bitmap);
       return true;
     }
-    cached.close();
+    x4c::safeClose(cached);
     Storage.remove(cachePath.c_str());
   }
   LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
@@ -904,7 +922,9 @@ void SleepActivity::renderCustomSleepScreen() const {
 int SleepActivity::artCount() { return kSleepArtCount; }
 
 uint8_t SleepActivity::currentArtIndex() {
-  if (s_sleepArtPinned < kSleepArtCount) return s_sleepArtPinned;
+  if (s_sleepPolarityMode == inkcards::kSleepModePin && s_sleepArtPinned < kSleepArtCount) {
+    return s_sleepArtPinned;
+  }
   return static_cast<uint8_t>(s_sleepArtIndex % kSleepArtCount);
 }
 
@@ -943,7 +963,9 @@ void SleepActivity::setSleepMask(uint16_t mask) { s_sleepArtMask = (mask & 0x0FF
 uint16_t SleepActivity::getSleepMask() { return s_sleepArtMask; }
 void SleepActivity::setPinnedArt(uint8_t idx) { s_sleepArtPinned = idx < kSleepArtCount ? idx : 0xFFu; }
 uint8_t SleepActivity::getPinnedArt() { return s_sleepArtPinned; }
-void SleepActivity::setSleepPolarityMode(uint8_t mode) { s_sleepPolarityMode = mode <= 3u ? mode : 0u; }
+void SleepActivity::setSleepPolarityMode(uint8_t mode) {
+  s_sleepPolarityMode = (mode == inkcards::kSleepModePin) ? inkcards::kSleepModePin : inkcards::kSleepModeCycle;
+}
 uint8_t SleepActivity::getSleepPolarityMode() { return s_sleepPolarityMode; }
 void SleepActivity::setSafeMode(bool on) { s_safeMode = on; }
 bool SleepActivity::isSafeMode() { return s_safeMode; }
@@ -952,65 +974,50 @@ bool SleepActivity::isArtPortrait(uint8_t idx) { return kSleepArtPortrait[idx % 
 const char* SleepActivity::artName(uint8_t idx) { return kSleepArtNames[idx % kSleepArtCount]; }
 
 void SleepActivity::drawArt(GfxRenderer& renderer, uint8_t idx) {
+  inkcards::SystemPrefs prefs;
+  (void)syncPrefsFromSd(prefs);
   uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
+  if (prefs.sleepPolarityMode == inkcards::kSleepModePin && prefs.pinnedSleepSlot < kSleepArtCount) {
+    slot = prefs.pinnedSleepSlot;
+  }
   uint8_t* fb = renderer.getFrameBuffer();
   if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
       renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {
-    // Always stream canonical plates from /screensavers/slot*.bin regardless of active theme.
-    uint8_t polMode = s_sleepPolarityMode;
-    uint8_t pinned = s_sleepArtPinned;
-    const char* const kHsPaths[2] = {"/games/highscores.sav", "/games/highscores.sav.bak"};
-    for (const char* hp : kHsPaths) {
-      HalFile hf;
-      if (Storage.exists(hp) && Storage.openFileForRead("SLP", hp, hf) && hf) {
-        uint8_t hsBuf[games::HighScoreData::kTotalSize] = {};
-        if (hf.size() == sizeof(hsBuf) && hf.read(hsBuf, sizeof(hsBuf)) == static_cast<int>(sizeof(hsBuf))) {
-          games::HighScoreData hs;
-          if (hs.deserialize(hsBuf, sizeof(hsBuf))) {
-            polMode = hs.sleepPolarityMode;
-            pinned = hs.pinnedSleep;
-            s_sleepPolarityMode = polMode;
-            s_sleepArtMask = hs.sleepMask;
-            s_sleepArtPinned = hs.pinnedSleep;
-            hf = HalFile{};
-            break;
-          }
-        }
-      }
-      hf = HalFile{};
-    }
-    if (polMode == 3u && pinned < kSleepArtCount) slot = pinned;
     HalFile f;
     if (Storage.exists(kSleepArtFiles[slot]) && Storage.openFileForRead("SLP", kSleepArtFiles[slot], f) && f) {
       const size_t sz = f.size();
       if (sz == kSleepArtBytes && f.read(fb, kSleepArtBytes) == static_cast<int>(kSleepArtBytes)) {
-        f = HalFile{};
+        x4c::safeClose(f);
         return;
       }
     }
-    f = HalFile{};
+    x4c::safeClose(f);
   }
-  // Clean zero-asset fallback if SD plate isn't staged yet.
+  // Clean zero-asset fallback honoring active theme palette.
+  const auto pal = x4c::makePalette(s_safeMode ? 0u : prefs.themeId);
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
-  renderer.clearScreen();
-  renderer.drawRect(20, 20, w - 40, h - 40, 3, true);
-  renderer.drawRect(30, 30, w - 60, h - 60, 1, true);
-  renderer.drawCenteredText(UI_12_FONT_ID, h / 2 - 24, "X4C // STUDY OS", true, EpdFontFamily::BOLD);
-  renderer.drawCenteredText(UI_10_FONT_ID, h / 2 + 12, artName(slot));
+  renderer.clearScreen(pal.bgByte);
+  renderer.drawRect(20, 20, w - 40, h - 40, 3, pal.ink);
+  renderer.drawRect(30, 30, w - 60, h - 60, 1, pal.ink);
+  renderer.drawCenteredText(UI_12_FONT_ID, h / 2 - 24, "X4C // STUDY OS", pal.ink, EpdFontFamily::BOLD);
+  renderer.drawCenteredText(UI_10_FONT_ID, h / 2 + 12, artName(slot), pal.ink);
 }
 
 void SleepActivity::renderDefaultSleepScreen() const {
-  // Full-frame 800x480 1-bit plates overwrite all 48,000 bytes; avoid a redundant blank flash beforehand.
-
   if (s_safeMode) {
-    renderer.clearScreen();
-    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2 - 12, "X4C // SAFE MODE SLEEP");
+    display.setInverted(false);
+    renderer.clearScreen(0xFF);
+    renderer.drawCenteredText(UI_12_FONT_ID, renderer.getScreenHeight() / 2 - 12, "X4C // SAFE MODE SLEEP", true);
     renderer.displayBuffer(kSleepClean);
     return;
   }
 
-  // Optional custom 1-bit BMP override from /screensavers/ when present.
+  // Load persisted SystemPrefs BEFORE choosing or advancing art on cold boot.
+  inkcards::SystemPrefs prefs;
+  (void)syncPrefsFromSd(prefs);
+
+  // Optional custom 1-bit BMP override from /screensavers/ when present (case-insensitive).
   HalFile customDir = Storage.open("/screensavers");
   if (customDir && customDir.isDirectory()) {
     std::string found;
@@ -1018,23 +1025,24 @@ void SleepActivity::renderDefaultSleepScreen() const {
       char buf[128] = {};
       entry.getName(buf, sizeof(buf));
       const bool isDir = entry.isDirectory();
-      entry = HalFile{};
+      x4c::safeClose(entry);
       const std::string name = buf;
-      if (!isDir && name.size() > 4u && name[0] != '.' && name.compare(name.size() - 4u, 4u, ".bmp") == 0) {
+      if (!isDir && !name.empty() && name[0] != '.' && isBmpExtCi(name)) {
         found = std::string("/screensavers/") + name;
         break;
       }
     }
-    customDir = HalFile{};
+    x4c::safeClose(customDir);
     if (!found.empty() && renderCustomSleepBmp(found)) return;
   } else {
-    customDir = HalFile{};
+    x4c::safeClose(customDir);
   }
 
-  if (s_sleepArtPinned == 0xFFu && s_sleepBagInit == 0u) (void)nextArtIndex();
+  const bool pinned = (s_sleepPolarityMode == inkcards::kSleepModePin && s_sleepArtPinned < kSleepArtCount);
+  if (!pinned && s_sleepBagInit == 0u) (void)nextArtIndex();
   const uint8_t idx = currentArtIndex();
   drawArt(renderer, idx);
-  if (s_sleepArtPinned == 0xFFu) (void)nextArtIndex();
+  if (!pinned) (void)nextArtIndex();
   renderer.displayBuffer(kSleepClean);
 }
 

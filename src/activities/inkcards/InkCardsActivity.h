@@ -22,6 +22,7 @@ class InkCardsActivity final : public Activity {
     Modes,
     Tools,
     Settings,
+    Practice,
     ConfirmReset,
     Front,
     Back,
@@ -83,15 +84,17 @@ class InkCardsActivity final : public Activity {
 
   Screen screen = Screen::Decks;
   Mode mode = Mode::Study;
-  Config config;
+  Config config, savedConfig;
   GlobalStats globalStats;
   inkcards::ReadingStats readingStats;
   inkcards::BookLedger bookLedger;
   bool statsShowReading = false;
-  uint8_t statsWindowMode = 0u;  // 0=W (7d), 1=M (30d), 2=Y (12mo)
+  bool statsFromReadHub = false;
+  uint8_t statsWindowMode = 0u;  // 0=WEEK (1/3), 1=30D (2/3), 2=YEAR (3/3)
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
   uint8_t refreshCadenceIdx = 0u;
+  uint8_t savedRefreshCadenceIdx = 0u;
   void sortDecks();
   uint8_t uiThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
   uint8_t lastRenderedThemeId = 0xFFu;
@@ -105,12 +108,14 @@ class InkCardsActivity final : public Activity {
   inkcards::ReviewStore store;
   std::unique_ptr<inkcards::Session> session;
   inkcards::Session::Snapshot lastSnap;
+  uint32_t lastGradeDay = 0;
+  inkcards::Grade lastGrade = inkcards::GRADE_AGAIN;
   bool hasUndo = false;
   uint32_t dayOverride = 0;
   inkcards::DeckCard card;
   inkcards::ClozeResult cloze;
   bool cardReversed = false;
-  bool weakFilterMode = false;
+  bool practiceMode = false;
   std::vector<uint32_t> queue, missed;
   size_t pos = 0;
   int score = 0;
@@ -131,7 +136,9 @@ class InkCardsActivity final : public Activity {
   // Timed Exam state
   inkcards::ExamSession exam;
   uint32_t examStartMs = 0u;
-  uint32_t examLastDrawnMin = 9999u;
+  uint32_t lastTimerTick = 0u;
+  uint32_t examSeconds() const;
+  bool expireExam();
 
   uint32_t effectiveDay() const;
   void loadConfig();
@@ -143,7 +150,7 @@ class InkCardsActivity final : public Activity {
   void computeGlobalStats();
   void refreshModeStats();
   void openDeck();
-  void startStudy(bool flaggedOnly, bool weakOnly = false);
+  void startStudy(bool flaggedOnly, bool practice = false);
   void startQuiz(Mode m, std::vector<uint32_t> cards);
   void startExam();
   void loadStudyCard();

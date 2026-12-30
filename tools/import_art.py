@@ -29,12 +29,19 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-PORTRAIT_W = 480
-PORTRAIT_H = 800
-PANEL_W = 800
-PANEL_H = 480
-PANEL_ROW_BYTES = PANEL_W // 8
-FB_SIZE = PANEL_ROW_BYTES * PANEL_H  # 48,000 bytes
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from art_util import (  # noqa: E402
+    BAYER_4X4,
+    FB_SIZE,
+    PANEL_H,
+    PANEL_ROW_BYTES,
+    PANEL_W,
+    PORTRAIT_H,
+    PORTRAIT_W,
+    dark_pct_from_panel,
+    pack_portrait_to_panel,
+    save_upright_bmp_from_bits,
+)
 
 SRC_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 
@@ -175,14 +182,6 @@ def edge_aware_etching(gray: Image.Image, strength: float = 0.28) -> Image.Image
     return res
 
 
-BAYER_4X4 = (
-    0, 8, 2, 10,
-    12, 4, 14, 6,
-    3, 11, 1, 9,
-    15, 7, 13, 5,
-)
-
-
 def preprocess_plate(
     img_path: Path,
     invert_mode: bool,
@@ -283,52 +282,11 @@ def atkinson_dither(gray: Image.Image, stipple_blend: float = 0.0) -> bytearray:
     return out
 
 
-def pack_portrait_to_panel(bits: bytearray) -> bytes:
-    """Rotate upright 480x800 bits (0=black, 1=white) into 800x480 panel bytes."""
-    panel = bytearray(b"\xFF" * FB_SIZE)
-    for ly in range(PORTRAIT_H):
-        row = ly * PORTRAIT_W
-        phy_x = ly
-        byte_col = phy_x >> 3
-        mask = 0x80 >> (phy_x & 7)
-        for lx in range(PORTRAIT_W):
-            if bits[row + lx] == 0:
-                phy_y = PANEL_H - 1 - lx
-                panel[phy_y * PANEL_ROW_BYTES + byte_col] &= ~mask
-    return bytes(panel)
-
-
-def save_upright_bmp_from_bits(bits: bytearray, w: int, h: int, path: Path) -> None:
-    row_stride = (w * 3 + 3) & ~3
-    payload = bytearray(row_stride * h)
-    for y in range(h - 1, -1, -1):
-        dst = (h - 1 - y) * row_stride
-        row = y * w
-        for x in range(w):
-            v = 255 if bits[row + x] else 0
-            payload[dst] = v
-            payload[dst + 1] = v
-            payload[dst + 2] = v
-            dst += 3
-    file_size = 54 + len(payload)
-    hdr = struct.pack("<2sIHHI", b"BM", file_size, 0, 0, 54) + struct.pack(
-        "<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(payload), 2835, 2835, 0, 0
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(hdr + payload)
-
-
-def dark_pct_from_panel(panel_bytes: bytes) -> float:
-    white = sum(bin(b).count("1") for b in panel_bytes)
-    total = PANEL_W * PANEL_H
-    return ((total - white) * 100.0) / total
-
-
 def update_baselines(baselines_path: Path, out_dir: Path) -> None:
     rows: dict[str, dict] = {}
     if baselines_path.is_file():
         rows = json.loads(baselines_path.read_text(encoding="utf-8"))
-    valid_sleep = {SLOT_META[s][1] for s in range(1, 11)}
+    valid_sleep = {SLOT_META[s][1] for s in range(1, 13)}
     for k in list(rows.keys()):
         base = k.split("/")[-1]
         if base.startswith("sleep_") and base not in valid_sleep:

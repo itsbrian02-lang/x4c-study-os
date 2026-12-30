@@ -1,5 +1,7 @@
 #include "FileBrowserActivity.h"
 #include "activities/X4cTheme.h"
+#include "util/X4cStorage.h"
+#include <HalDisplay.h>
 #include <HalPowerManager.h>
 
 #include <Epub.h>
@@ -102,11 +104,12 @@ const char* fbSortTag() {
 uint8_t x4cFileBrowserSortMode() { return s_fbSortMode; }
 
 void FileBrowserActivity::loadFiles() {
-  files.clear();
-  prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
-
+  std::vector<std::string> nextFiles;
   auto root = Storage.open(basepath.c_str());
   if (!root || !root.isDirectory()) {
+    x4c::safeClose(root);
+    files.clear();
+    prewarmedStart = -1;
     return;
   }
 
@@ -114,18 +117,16 @@ void FileBrowserActivity::loadFiles() {
 
   if (!fileNameBuffer) {
     LOG_ERR("FileBrowser", "fileNameBuffer not allocated");
-    root.close();
+    x4c::safeClose(root);
+    files.clear();
+    prewarmedStart = -1;
     return;
   }
 
-  // Size `files` once before the fill loop: doubling growth on a large folder
-  // holds the old and new string blocks live across the final realloc. The
-  // count-only pass reads no names, so filtered-out entries just over-reserve
-  // by a few slots.
   size_t entryCount = 0;
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) ++entryCount;
   root.rewindDirectory();
-  files.reserve(entryCount);
+  nextFiles.reserve(entryCount);
 
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
@@ -136,40 +137,37 @@ void FileBrowserActivity::loadFiles() {
     }
 
     if (isDirectory) {
-      files.emplace_back(std::string(fileNameBuffer.get()) + "/");
+      nextFiles.emplace_back(std::string(fileNameBuffer.get()) + "/");
     } else {
       std::string_view filename{fileNameBuffer.get()};
       if (mode == Mode::PickFirmware) {
-        // Firmware picker: only show .bin files.
         if (FsHelpers::checkFileExtension(filename, ".bin")) {
-          files.emplace_back(filename);
+          nextFiles.emplace_back(filename);
         }
       } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
                  FsHelpers::hasImageExtension(filename)) {
-        files.emplace_back(filename);
+        nextFiles.emplace_back(filename);
       }
     }
   }
-  root = HalFile{};
-  // Cycleable X4C File Browser sort: 0=NAME (folders first), 1=SIZE (desc, folders first), 2=FLAT (A-Z)
-  extern uint8_t x4cFileBrowserSortMode();
-  const uint8_t sortMode = x4cFileBrowserSortMode();
+  x4c::safeClose(root);
+  const uint8_t sortMode = s_fbSortMode;
   if (sortMode == 0u) {
-    FsHelpers::sortFileList(files);
+    FsHelpers::sortFileList(nextFiles);
   } else if (sortMode == 2u) {
-    std::sort(files.begin(), files.end(), [](const std::string& a, const std::string& b) { return a < b; });
+    std::sort(nextFiles.begin(), nextFiles.end(), [](const std::string& a, const std::string& b) { return a < b; });
   } else {
-    std::vector<std::pair<std::string, uint32_t>> sized;
-    sized.reserve(files.size());
-    for (const auto& name : files) {
-      uint32_t sz = 0u;
+    std::vector<std::pair<std::string, uint64_t>> sized;
+    sized.reserve(nextFiles.size());
+    for (const auto& name : nextFiles) {
+      uint64_t sz = 0u;
       if (!name.empty() && name.back() != '/') {
         std::string full = basepath;
         if (full.back() != '/') full += '/';
         full += name;
         HalFile sf;
-        if (Storage.openFileForRead("FB", full, sf) && sf) sz = static_cast<uint32_t>(sf.size());
-        sf = HalFile{};
+        if (Storage.openFileForRead("FB", full, sf) && sf) sz = static_cast<uint64_t>(sf.size());
+        x4c::safeClose(sf);
       }
       sized.emplace_back(name, sz);
     }
@@ -180,9 +178,11 @@ void FileBrowserActivity::loadFiles() {
       if (!ad && a.second != b.second) return a.second > b.second;
       return a.first < b.first;
     });
-    files.clear();
-    for (auto& p : sized) files.push_back(std::move(p.first));
+    nextFiles.clear();
+    for (auto& pair : sized) nextFiles.push_back(std::move(pair.first));
   }
+  files.swap(nextFiles);
+  prewarmedStart = -1;
 }
 
 // fui::ListProps::rowProvider — formats row `index` from files[index] into the
@@ -290,10 +290,10 @@ bool FileBrowserActivity::removeDirFile(const std::string& fullPath) {
   }
 
   if (!file.isDirectory()) {
-    file.close();
+    x4c::safeClose(file);
     return removeBookFile(fullPath);
   }
-  file.close();
+  x4c::safeClose(file);
 
   if (!fileNameBuffer) {
     LOG_ERR("FileBrowser", "fileNameBuffer not allocated");
@@ -343,7 +343,7 @@ bool FileBrowserActivity::removeDirFile(const std::string& fullPath) {
       entryPath += fileNameBuffer.get();
 
       const bool isDir = entry.isDirectory();
-      entry.close();
+      x4c::safeClose(entry);
 
       if (isDir) {
         stack.push_back({std::move(entryPath), false});
@@ -598,12 +598,12 @@ bool FileBrowserActivity::handleCustomInput() {
 }
 
 bool FileBrowserActivity::handleButtons() {
-  // Long-press Up cycles sort mode: NAME -> SIZE -> FLAT.
+  // Long-press Up cycles sort mode: NAME -> SIZE -> FLAT (outside RenderLock to avoid blocking display on SIZE stat).
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Up, 650)) {
     s_fbSortMode = static_cast<uint8_t>((s_fbSortMode + 1u) % 3u);
+    loadFiles();
     {
       RenderLock lock(*this);
-      loadFiles();
       nav.selected = 0;
       nav.top = 0;
       nav.follow(listCount());
@@ -661,6 +661,7 @@ bool FileBrowserActivity::handleButtons() {
 }
 
 void FileBrowserActivity::render(RenderLock&& lock) {
+  display.setInverted(false);
   if (optionPopup.processRender(renderer, mappedInput)) return;
   UiListActivity::render(std::move(lock));
 }
@@ -741,7 +742,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
 
 void FileBrowserActivity::drawChrome() {
   const auto pageWidth = renderer.getScreenWidth();
-  const x4c::Palette p = x4c::makePalette(0u);
+  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};

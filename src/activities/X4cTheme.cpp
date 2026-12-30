@@ -1,0 +1,823 @@
+#include "X4cTheme.h"
+
+#include <BookLedger.h>
+#include <HalStorage.h>
+#include <MonogramUtil.h>
+#include <Utf8Util.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <string>
+
+namespace x4c {
+
+namespace {
+
+std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* src, int maxW,
+                                 EpdFontFamily::Style style) {
+  std::string s = src ? src : "";
+  if (r.getTextWidth(fontId, s.c_str(), style) <= maxW) return s;
+  while (!s.empty() && r.getTextWidth(fontId, (s + "...").c_str(), style) > maxW) {
+    const size_t prev = s.size();
+    inkcards::utf8PopBack(s);
+    if (s.size() >= prev) break;
+  }
+  return s.empty() ? "..." : (s + "...");
+}
+
+}  // namespace
+
+void drawBracketFrame(const GfxRenderer& r, int x, int y, int w, int h, int arm, int thick, bool ink) {
+  if (w <= 0 || h <= 0 || arm <= 0 || thick <= 0) return;
+  const int a = std::min(arm, std::min(w / 2, h / 2));
+  const int t = std::min(thick, a);
+  r.fillRect(x, y, a, t, ink);
+  r.fillRect(x, y, t, a, ink);
+  r.fillRect(x + w - a, y, a, t, ink);
+  r.fillRect(x + w - t, y, t, a, ink);
+  r.fillRect(x, y + h - t, a, t, ink);
+  r.fillRect(x, y + h - a, t, a, ink);
+  r.fillRect(x + w - a, y + h - t, a, t, ink);
+  r.fillRect(x + w - t, y + h - a, t, a, ink);
+}
+
+void drawCardFrame(const GfxRenderer& r, int x, int y, int w, int h, const Palette& p, bool selected) {
+  if (w <= 0 || h <= 0) return;
+  r.fillRect(x, y, w, h, p.bg);
+  r.drawRect(x, y, w, h, 1, p.ink);
+  if (selected) {
+    drawBracketFrame(r, x - 2, y - 2, w + 4, h + 4, 12, 3, p.ink);
+  } else {
+    drawBracketFrame(r, x, y, w, h, 10, 2, p.ink);
+  }
+}
+
+void drawSegmentedBar(const GfxRenderer& r, int x, int y, int w, int h, uint32_t current, uint32_t total,
+                      int segments, bool ink) {
+  if (w <= 0 || h <= 0 || segments <= 0) return;
+  const int gap = 3;
+  const int totalGap = gap * (segments - 1);
+  const int segW = (w - totalGap) / segments;
+  if (segW < 3) {
+    r.drawRect(x, y, w, h, 1, ink);
+    const uint32_t clamped = (total > 0u && current > total) ? total : current;
+    const int fillW = total > 0u ? static_cast<int>((static_cast<uint64_t>(w - 4) * clamped) / total) : 0;
+    if (fillW > 0) r.fillRect(x + 2, y + 2, fillW, h - 4, ink);
+    return;
+  }
+  const uint32_t clamped = (total > 0u && current > total) ? total : current;
+  int filled = 0;
+  if (total > 0u && clamped > 0u) {
+    filled = static_cast<int>((static_cast<uint64_t>(clamped) * static_cast<uint32_t>(segments) + (total / 2u)) / total);
+    if (filled == 0) filled = 1;
+    if (filled > segments) filled = segments;
+  }
+  for (int i = 0; i < segments; ++i) {
+    const int sx = x + i * (segW + gap);
+    if (i < filled) {
+      r.fillRect(sx, y, segW, h, ink);
+    } else {
+      r.drawRect(sx, y + 2, segW, h - 4, 1, ink);
+    }
+  }
+}
+
+int drawPillTag(const GfxRenderer& r, int fontId, int x, int y, const char* text, bool ink, bool bg,
+                int padX, int padY) {
+  if (!text || text[0] == '\0') return 0;
+  const int tw = r.getTextWidth(fontId, text, EpdFontFamily::BOLD);
+  const int lh = r.getLineHeight(fontId);
+  const int bw = tw + padX * 2;
+  const int bh = lh + padY * 2;
+  r.fillRect(x, y, bw, bh, ink);
+  r.drawText(fontId, x + padX, y + padY, text, bg, EpdFontFamily::BOLD);
+  return bw;
+}
+
+void drawBatteryGlyph(const GfxRenderer& r, int x, int y, uint16_t pct, bool ink) {
+  const bool bg = !ink;
+  const int cy = y + 6;
+  const uint16_t clamped = pct > 100u ? 100u : pct;
+  r.fillRect(x, cy - 2, 7, 5, ink);
+  r.fillRect(x + 2, cy - 1, 1, 3, bg);
+  r.fillRect(x + 4, cy - 1, 1, 3, bg);
+  r.fillRect(x + 7, cy - 3, 1, 7, bg);
+  const int bodyLen = (clamped == 0u)
+                          ? 2
+                          : (clamped <= 10u ? 3 : (3 + ((static_cast<int>(clamped) - 10) * 21 + 45) / 90));
+  const int bx = x + 8;
+  for (int i = 0; i < bodyLen; ++i) {
+    const int halfH = (i < 9) ? 2 : 3;
+    r.fillRect(bx + i, cy - halfH, 1, halfH * 2 + 1, ink);
+  }
+  for (int i = 3; i < bodyLen - 1; i += 6) {
+    r.fillRect(bx + i, cy - 1, 1, 1, bg);
+    if (i + 1 < bodyLen) r.fillRect(bx + i + 1, cy, 1, 1, bg);
+  }
+  if (clamped > 0u) {
+    const int tipX = bx + bodyLen;
+    const int tipHalfH = (bodyLen > 9) ? 3 : 2;
+    r.fillRect(tipX, cy - tipHalfH, 1, tipHalfH * 2 + 1, bg);
+    r.fillRect(tipX + 1, cy - tipHalfH, 2, tipHalfH * 2 + 1, ink);
+    r.fillRect(tipX + 3, cy - 1, 1, 3, ink);
+    r.fillRect(tipX + 2, cy - tipHalfH - 2, 1, 1, ink);
+    r.fillRect(tipX + 3, cy - tipHalfH - 3, 1, 1, ink);
+    r.fillRect(tipX + 2, cy - tipHalfH - 5, 1, 1, ink);
+  }
+}
+
+void drawHeroBatteryGlyph(const GfxRenderer& r, int cx, int cy, uint16_t pct, bool ink) {
+  const bool bg = !ink;
+  const uint16_t clamped = pct > 100u ? 100u : pct;
+  constexpr int kTotalMaxW = 176;
+  constexpr int kFilterW = 28;
+  constexpr int kCollarW = 3;
+  constexpr int kEmberReserve = 21;
+  constexpr int kMaxBodyW = kTotalMaxW - kFilterW - kCollarW - kEmberReserve;
+
+  const int rightEdge = cx + (kTotalMaxW / 2);
+  const int filterX = rightEdge - kFilterW;
+  const int bodyRight = filterX - kCollarW;
+
+  r.fillRect(filterX, cy - 10, kFilterW, 20, ink);
+  for (int i = 5; i < kFilterW - 4; i += 6) {
+    r.fillRect(filterX + i, cy - 7, 2, 14, bg);
+  }
+  r.fillRect(bodyRight, cy - 12, kCollarW, 24, bg);
+
+  const int bodyLen =
+      (clamped == 0u) ? 10 : (clamped <= 10u ? 14 : (14 + ((static_cast<int>(clamped) - 10) * (kMaxBodyW - 14) + 45) / 90));
+  const int bodyLeft = bodyRight - bodyLen;
+  for (int i = 0; i < bodyLen; ++i) {
+    const int halfH = 10 + ((bodyLen - 1 - i) * 3) / std::max(1, bodyLen);
+    r.fillRect(bodyLeft + i, cy - halfH, 1, halfH * 2, ink);
+  }
+  for (int sx = bodyRight - 14; sx > bodyLeft + 4; sx -= 22) {
+    for (int k = 0; k < 14; ++k) {
+      const int px = sx - k / 2;
+      const int py = (cy - 7) + k;
+      if (px > bodyLeft + 1 && px < bodyRight - 1) r.fillRect(px, py, 2, 1, bg);
+    }
+  }
+  for (int hx = bodyLeft + 4; hx < bodyRight - 2; hx += 6) {
+    r.fillRect(hx, cy - 5, 2, 1, bg);
+    r.fillRect(hx + 2, cy + 4, 2, 1, bg);
+  }
+
+  if (clamped > 0u) {
+    const int tipHalfH = 13;
+    const int ashGapX = bodyLeft - 3;
+    const int emberX = ashGapX - 10;
+    r.fillRect(ashGapX, cy - tipHalfH, 3, tipHalfH * 2, bg);
+    r.fillRect(emberX, cy - (tipHalfH - 1), 10, (tipHalfH - 1) * 2, ink);
+    r.fillRect(emberX + 1, cy - tipHalfH, 8, tipHalfH * 2, ink);
+    r.fillRect(emberX - 3, cy - (tipHalfH - 4), 3, (tipHalfH - 4) * 2, ink);
+    r.fillRect(emberX - 5, cy - (tipHalfH - 7), 2, (tipHalfH - 7) * 2, ink);
+    r.fillRect(emberX + 2, cy - 5, 2, 2, bg);
+    r.fillRect(emberX + 5, cy + 1, 2, 2, bg);
+    r.fillRect(emberX + 1, cy + 5, 1, 2, bg);
+
+    const int wBaseX = emberX + 2;
+    const int wBaseY = cy - tipHalfH - 4;
+    static constexpr int8_t kWisp1[10][2] = {
+        {0, 0}, {3, -3}, {5, -7}, {4, -11}, {1, -15}, {-2, -19}, {-1, -23}, {3, -27}, {5, -31}, {3, -35},
+    };
+    static constexpr int8_t kWisp2[7][2] = {
+        {-6, -2}, {-8, -6}, {-7, -11}, {-4, -16}, {-1, -20}, {-3, -25}, {-1, -29},
+    };
+    for (int i = 0; i < 10; ++i) {
+      const int sz = (i < 5) ? 2 : 1;
+      r.fillRect(wBaseX + kWisp1[i][0], wBaseY + kWisp1[i][1], sz, sz, ink);
+    }
+    for (int i = 0; i < 7; ++i) {
+      r.fillRect(wBaseX + kWisp2[i][0], wBaseY + kWisp2[i][1], 1, 2, ink);
+    }
+  }
+}
+
+bool formatHeaderClock(char* buf, size_t bufSize, bool use12Hour) {
+  if (!buf || bufSize < (use12Hour ? 9u : 6u)) return false;
+  const time_t raw = time(nullptr);
+  if (raw < 1577836800) return false;
+  struct tm local = {};
+  if (localtime_r(&raw, &local) == nullptr || local.tm_year < 120) return false;
+  if (use12Hour) {
+    const bool pm = local.tm_hour >= 12;
+    int h12 = local.tm_hour % 12;
+    if (h12 == 0) h12 = 12;
+    std::snprintf(buf, bufSize, "%d:%02d %s", h12, local.tm_min, pm ? "PM" : "AM");
+  } else {
+    std::snprintf(buf, bufSize, "%02d:%02d", local.tm_hour, local.tm_min);
+  }
+  return true;
+}
+
+void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const char* leftMuted,
+                   const char* centerBadge, const char* rightText, bool showBattery, uint16_t battPct,
+                   const Palette& p, int fontBold, int fontSmall) {
+  const int midY = 12;
+  int lx = kEdgeMargin;
+  if (leftBold && leftBold[0] != '\0') {
+    r.drawText(fontBold, lx, midY, leftBold, p.ink, EpdFontFamily::BOLD);
+    lx += r.getTextWidth(fontBold, leftBold, EpdFontFamily::BOLD) + 6;
+  }
+  if (leftMuted && leftMuted[0] != '\0') {
+    r.drawText(fontSmall, lx, midY + 2, leftMuted, p.ink, EpdFontFamily::REGULAR);
+    lx += r.getTextWidth(fontSmall, leftMuted, EpdFontFamily::REGULAR);
+  }
+  int minClockX = lx + 12;
+  if (centerBadge && centerBadge[0] != '\0') {
+    const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
+    const int pillH = r.getLineHeight(fontSmall) + 4;
+    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
+    const int bx = (width - (tw + 14)) / 2;
+    drawPillTag(r, fontSmall, bx, pillY, centerBadge, p.ink, p.bg, 7, 2);
+    minClockX = std::max(minClockX, bx + tw + 14 + 10);
+  }
+  int rx = width - kEdgeMargin;
+  if (rightText && rightText[0] != '\0') {
+    const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
+    rx -= rw;
+    r.drawText(fontSmall, rx, midY + 2, rightText, p.ink, EpdFontFamily::REGULAR);
+    rx -= 8;
+  }
+  if (showBattery) {
+    rx -= 36;
+    drawBatteryGlyph(r, rx, midY + 5, battPct, p.ink);
+    rx -= 8;
+  }
+  char clkBuf[10];
+  if (formatHeaderClock(clkBuf, sizeof(clkBuf), false)) {
+    const int cw = r.getTextWidth(fontSmall, clkBuf, EpdFontFamily::REGULAR);
+    const bool hasRight = (rightText && rightText[0] != '\0') || showBattery;
+    const int reserve = cw + (hasRight ? 9 : 0);
+    if (rx - reserve >= minClockX) {
+      if (hasRight) {
+        const int sepX = rx + 2;
+        const int sepY = midY + std::max(2, (r.getLineHeight(fontSmall) - 10) / 2) + 2;
+        r.fillRect(sepX, sepY, 1, 10, p.ink);
+        rx -= 8;
+      }
+      rx -= cw;
+      r.drawText(fontSmall, rx, midY + 2, clkBuf, p.ink, EpdFontFamily::REGULAR);
+    }
+  }
+  r.fillRect(0, kHeaderH - 1, width, 1, p.ink);
+}
+
+void drawIndexRow(const GfxRenderer& r, int x, int y, int w, int h, int indexNum, const char* label,
+                  const char* rightBadge, bool selected, const Palette& p, int fontMain, int fontSmall) {
+  const bool fg = selected ? p.bg : p.ink;
+  const bool fill = selected ? p.ink : p.bg;
+  r.fillRect(x, y, w, h, fill);
+  if (!selected) r.fillRect(x, y + h - 1, w, 1, p.ink);
+
+  char idxBuf[8];
+  const int shown = indexNum < 0 ? 0 : (indexNum > 99 ? 99 : indexNum);
+  std::snprintf(idxBuf, sizeof(idxBuf), "%02d", shown);
+
+  const int smallLh = r.getLineHeight(fontSmall);
+  const int mainLh = r.getLineHeight(fontMain);
+  r.drawText(fontSmall, x + 10, y + (h - smallLh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
+  int badgeReserve = 12;
+  if (rightBadge && rightBadge[0] != '\0') {
+    const int rw = r.getTextWidth(fontSmall, rightBadge, EpdFontFamily::BOLD);
+    badgeReserve = rw + 32;
+    if (selected) {
+      r.drawText(fontSmall, x + w - rw - 12, y + (h - smallLh) / 2, rightBadge, fg, EpdFontFamily::BOLD);
+    } else {
+      drawPillTag(r, fontSmall, x + w - rw - 24, y + (h - smallLh - 4) / 2, rightBadge, p.ink, p.bg, 6, 2);
+    }
+  }
+  if (label && label[0] != '\0') {
+    const auto style = selected ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    const int maxLabelW = std::max(24, w - 40 - badgeReserve);
+    const std::string shownLabel = truncateToWidthUtf8(r, fontMain, label, maxLabelW, style);
+    r.drawText(fontMain, x + 40, y + (h - mainLh) / 2, shownLabel.c_str(), fg, style);
+  }
+}
+
+void drawFooterBar(const GfxRenderer& r, int width, int height, int barH, const char* const labels[4],
+                   const Palette& p, int fontId) {
+  const int fy = height - barH;
+  r.fillRect(0, fy, width, barH, p.bg);
+  r.fillRect(0, fy, width, 1, p.ink);
+  const int cellW = width / 4;
+  const int lh = r.getLineHeight(fontId);
+  for (int i = 0; i < 4; ++i) {
+    if (i > 0) r.fillRect(i * cellW, fy + 10, 1, std::max(4, barH - 20), p.ink);
+    const char* lbl = labels[i];
+    if (!lbl || lbl[0] == '\0') continue;
+    const int lw = r.getTextWidth(fontId, lbl, EpdFontFamily::BOLD);
+    r.drawText(fontId, i * cellW + (cellW - lw) / 2, fy + (barH - lh) / 2, lbl, p.ink, EpdFontFamily::BOLD);
+  }
+}
+
+void drawCircularGoalRing(const GfxRenderer& r, int cx, int cy, int outerR, int strokeW, uint32_t currentMin,
+                          uint32_t goalMin, const Palette& p, int fontId) {
+  if (outerR < 20 || strokeW < 2) return;
+  const int innerR = std::max(6, outerR - strokeW);
+  const float midR = static_cast<float>(innerR + outerR) * 0.5f;
+  constexpr float kTwoPi = 6.2831853f;
+  constexpr float kStart = -1.5707963f;
+
+  const int dotCount = std::max(24, static_cast<int>(kTwoPi * midR / 5.5f));
+  for (int i = 0; i < dotCount; ++i) {
+    const float ang = kStart + kTwoPi * (static_cast<float>(i) / static_cast<float>(dotCount));
+    const int px = cx + static_cast<int>(std::round(std::cos(ang) * midR));
+    const int py = cy + static_cast<int>(std::round(std::sin(ang) * midR));
+    r.fillRect(px, py, 1, 1, p.ink);
+  }
+
+  const bool met = (goalMin > 0u && currentMin >= goalMin);
+  const float frac =
+      (goalMin == 0u) ? 0.0f : (met ? 1.0f : static_cast<float>(currentMin) / static_cast<float>(goalMin));
+  if (frac > 0.0f) {
+    const float sweep = kTwoPi * frac;
+    const int steps = std::max(12, static_cast<int>(sweep * static_cast<float>(outerR) * 2.0f));
+    for (int i = 0; i <= steps; ++i) {
+      const float ang = kStart + sweep * (static_cast<float>(i) / static_cast<float>(steps));
+      const float ca = std::cos(ang);
+      const float sa = std::sin(ang);
+      const int x0 = cx + static_cast<int>(std::round(ca * static_cast<float>(innerR)));
+      const int y0 = cy + static_cast<int>(std::round(sa * static_cast<float>(innerR)));
+      const int x1 = cx + static_cast<int>(std::round(ca * static_cast<float>(outerR)));
+      const int y1 = cy + static_cast<int>(std::round(sa * static_cast<float>(outerR)));
+      r.drawLine(x0, y0, x1, y1, 2, p.ink);
+    }
+  }
+
+  const std::string txt = std::to_string(currentMin) + "/" + std::to_string(goalMin) + "m";
+  const int tw = r.getTextWidth(fontId, txt.c_str(), EpdFontFamily::BOLD);
+  const int lh = r.getLineHeight(fontId);
+  if (met) {
+    r.drawLine(cx - 7, cy - 10, cx - 2, cy - 5, 2, p.ink);
+    r.drawLine(cx - 2, cy - 5, cx + 8, cy - 15, 2, p.ink);
+    r.drawText(fontId, cx - tw / 2, cy + 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+  } else {
+    r.drawText(fontId, cx - tw / 2, cy - lh / 2, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+  }
+}
+
+void drawPulsePair(const GfxRenderer& r, int x, int y, int w, int h, const char* leftLbl, uint32_t leftStreak,
+                   const uint32_t leftVals[7], const char* rightLbl, uint32_t rightStreak,
+                   const uint32_t rightVals[7], const Palette& p, int fontSmall) {
+  const int gap = 12;
+  const int boxW = (w - gap) / 2;
+  auto drawOne = [&](int bx, const char* lbl, uint32_t streak, const uint32_t vals[7]) {
+    r.drawRect(bx, y, boxW, h, 1, p.ink);
+    drawBracketFrame(r, bx, y, boxW, h, 6, 2, p.ink);
+    r.drawText(fontSmall, bx + 8, y + 6, lbl, p.ink, EpdFontFamily::BOLD);
+    uint32_t peak = 0u;
+    for (int d = 0; d < 7; ++d) {
+      if (vals[d] > peak) peak = vals[d];
+    }
+    const std::string tag = streak > 0u ? (std::to_string(streak) + "D") : ("PK " + std::to_string(peak));
+    const int tw = r.getTextWidth(fontSmall, tag.c_str(), EpdFontFamily::BOLD);
+    drawPillTag(r, fontSmall, bx + boxW - tw - 18, y + 5, tag.c_str(), p.ink, p.bg, 5, 1);
+
+    const uint32_t scale = peak > 0u ? peak : 1u;
+    const int chartTop = y + r.getLineHeight(fontSmall) + 12;
+    const int chartH = std::max(14, h - (chartTop - y) - 8);
+    const int colW = (boxW - 16) / 7;
+    for (int d = 0; d < 7; ++d) {
+      const int cx = bx + 8 + d * colW + 2;
+      const int cw = std::max(4, colW - 4);
+      const int bh = static_cast<int>((static_cast<uint64_t>(chartH) * vals[d]) / scale);
+      if (bh > 0) {
+        r.fillRect(cx, chartTop + chartH - bh, cw, bh, p.ink);
+      } else {
+        r.fillRect(cx, chartTop + chartH - 2, cw, 2, p.ink);
+      }
+    }
+  };
+  drawOne(x, leftLbl, leftStreak, leftVals);
+  drawOne(x + boxW + gap, rightLbl, rightStreak, rightVals);
+}
+
+void drawSleepModalStrip(const GfxRenderer& r, int fontTitle, int fontSub, const char* message, const Palette& p) {
+  const int sw = r.getScreenWidth();
+  const int sh = r.getScreenHeight();
+  const int stripH = 112;
+  const int sy = (sh - stripH) / 2;
+  r.fillRect(0, sy, sw, stripH, p.bg);
+  r.fillRect(0, sy, sw, 2, p.ink);
+  r.fillRect(0, sy + 5, sw, 1, p.ink);
+  r.fillRect(0, sy + stripH - 6, sw, 1, p.ink);
+  r.fillRect(0, sy + stripH - 2, sw, 2, p.ink);
+  drawBracketFrame(r, kEdgeMargin, sy + 14, sw - 2 * kEdgeMargin, stripH - 28, 8, 2, p.ink);
+  r.drawCenteredText(fontSub, sy + 24, "X4C // STANDBY", p.ink, EpdFontFamily::REGULAR);
+  r.drawCenteredText(fontTitle, sy + 48, (message && message[0] != '\0') ? message : "ENTERING SLEEP", p.ink,
+                     EpdFontFamily::BOLD);
+  const int dotW = 6;
+  const int startX = (sw - 3 * dotW - 2 * 10) / 2;
+  for (int i = 0; i < 3; ++i) r.fillRect(startX + i * (dotW + 10), sy + stripH - 24, dotW, 3, p.ink);
+  r.displayBuffer();
+}
+
+void drawDiamond(const GfxRenderer& r, int cx, int cy, int halfSize, bool ink) {
+  if (halfSize <= 0) return;
+  for (int dy = -halfSize; dy <= halfSize; ++dy) {
+    const int span = halfSize - std::abs(dy);
+    r.fillRect(cx - span, cy + dy, span * 2 + 1, 1, ink);
+  }
+}
+
+void drawHomeStatusBar(const GfxRenderer& r, int width, int barBottom, const char* leftBold, const char* leftMuted,
+                       const char* centerText, const char* rightText, bool showBattery, uint16_t battPct,
+                       const Palette& p, int fontBold, int fontSmall, int sidePad, const char* clockOverride) {
+  const int boldLh = r.getLineHeight(fontBold);
+  const int smallLh = r.getLineHeight(fontSmall);
+  const int boldY = std::max(2, (barBottom - boldLh) / 2);
+  const int smallY = std::max(2, (barBottom - smallLh) / 2);
+  int lx = sidePad;
+  if (leftBold && leftBold[0] != '\0') {
+    r.drawText(fontBold, lx, boldY, leftBold, p.ink, EpdFontFamily::BOLD);
+    lx += r.getTextWidth(fontBold, leftBold, EpdFontFamily::BOLD) + 6;
+  }
+  if (leftMuted && leftMuted[0] != '\0') {
+    r.drawText(fontSmall, lx, smallY, leftMuted, p.ink, EpdFontFamily::REGULAR);
+  }
+  int minClockX = lx + 12;
+  if (centerText && centerText[0] != '\0') {
+    const int tw = r.getTextWidth(fontBold, centerText, EpdFontFamily::BOLD);
+    const int cx = (width - tw) / 2;
+    r.drawText(fontBold, cx, boldY, centerText, p.ink, EpdFontFamily::BOLD);
+    minClockX = std::max(minClockX, cx + tw + 10);
+  }
+  int rx = width - sidePad;
+  if (rightText && rightText[0] != '\0') {
+    const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
+    rx -= rw;
+    r.drawText(fontSmall, rx, smallY, rightText, p.ink, EpdFontFamily::REGULAR);
+    rx -= 6;
+  }
+  if (showBattery) {
+    rx -= 36;
+    drawBatteryGlyph(r, rx, std::max(2, (barBottom - 13) / 2) + 2, battPct, p.ink);
+    rx -= 8;
+  }
+  char clkBuf[10];
+  const char* clkStr = nullptr;
+  if (clockOverride && clockOverride[0] != '\0') {
+    clkStr = clockOverride;
+  } else if (formatHeaderClock(clkBuf, sizeof(clkBuf), false)) {
+    clkStr = clkBuf;
+  }
+  if (clkStr) {
+    const int cw = r.getTextWidth(fontSmall, clkStr, EpdFontFamily::REGULAR);
+    const bool hasRight = (rightText && rightText[0] != '\0') || showBattery;
+    if (rx - (cw + (hasRight ? 9 : 0)) >= minClockX) {
+      if (hasRight) {
+        r.fillRect(rx, std::max(2, (barBottom - 10) / 2), 1, 10, p.ink);
+        rx -= 8;
+      }
+      rx -= cw;
+      r.drawText(fontSmall, rx, smallY, clkStr, p.ink, EpdFontFamily::REGULAR);
+    }
+  }
+  r.fillRect(0, barBottom, width, 2, p.ink);
+}
+
+void drawHomeFooterBar(const GfxRenderer& r, int width, int height, int barH, const char* const labels[4],
+                       const Palette& p, int fontId, bool boldFirst) {
+  const int fy = height - barH;
+  r.fillRect(0, fy, width, barH, p.bg);
+  r.fillRect(0, fy, width, 2, p.ink);
+  const int lh = r.getLineHeight(fontId);
+  const int ty = fy + 2 + (barH - 2 - lh) / 2;
+  const int dotY = fy + 2 + (barH - 2) / 2;
+  int widths[4] = {0, 0, 0, 0};
+  int count = 0;
+  int totalW = 0;
+  const int sepW = 28;
+  for (int i = 0; i < 4; ++i) {
+    if (!labels[i] || labels[i][0] == '\0') continue;
+    const auto style = (i == 0 && boldFirst) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    widths[i] = r.getTextWidth(fontId, labels[i], style);
+    totalW += widths[i];
+    ++count;
+  }
+  if (count <= 0) return;
+  totalW += sepW * (count - 1);
+  int cx = std::max(12, (width - totalW) / 2);
+  bool emitted = false;
+  for (int i = 0; i < 4; ++i) {
+    if (!labels[i] || labels[i][0] == '\0') continue;
+    if (emitted) {
+      r.fillRect(cx + (sepW / 2) - 1, dotY - 1, 2, 2, p.ink);
+      cx += sepW;
+    }
+    const auto style = (i == 0 && boldFirst) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    r.drawText(fontId, cx, ty, labels[i], p.ink, style);
+    cx += widths[i];
+    emitted = true;
+  }
+}
+
+void formatArticleStrippedMonogram(const std::string& title, char out[3]) {
+  inkcards::formatArticleStrippedMonogram(title, out);
+}
+
+void drawHomeIcon(const GfxRenderer& r, int iconId, int x, int y, bool fg, bool bg) {
+  switch (iconId) {
+    case 0:  // SHELF
+      r.fillRect(x + 2, y + 20, 20, 2, fg);
+      r.fillRect(x + 3, y + 2, 5, 18, fg);
+      r.fillRect(x + 4, y + 5, 3, 1, bg);
+      r.fillRect(x + 4, y + 16, 3, 1, bg);
+      r.fillRect(x + 9, y + 0, 6, 20, fg);
+      r.fillRect(x + 10, y + 3, 4, 1, bg);
+      r.fillRect(x + 10, y + 16, 4, 1, bg);
+      r.fillRect(x + 16, y + 4, 5, 16, fg);
+      r.fillRect(x + 17, y + 7, 3, 1, bg);
+      break;
+    case 1:  // LIBRARY
+      for (int row = 0; row < 7; ++row) {
+        const int halfW = (row * 10) / 6;
+        r.fillRect(x + 12 - halfW, y + 2 + row, halfW * 2, 1, fg);
+      }
+      r.fillRect(x + 2, y + 8, 20, 2, fg);
+      r.fillRect(x + 4, y + 10, 3, 10, fg);
+      r.fillRect(x + 10, y + 10, 4, 10, fg);
+      r.fillRect(x + 17, y + 10, 3, 10, fg);
+      r.fillRect(x + 2, y + 20, 20, 2, fg);
+      break;
+    case 2:  // NEWS
+      r.drawRect(x + 2, y + 2, 20, 20, 2, fg);
+      r.fillRect(x + 4, y + 4, 16, 4, fg);
+      r.fillRect(x + 4, y + 10, 7, 2, fg);
+      r.fillRect(x + 4, y + 14, 7, 1, fg);
+      r.fillRect(x + 4, y + 17, 5, 1, fg);
+      r.fillRect(x + 13, y + 10, 7, 5, fg);
+      r.fillRect(x + 13, y + 17, 7, 1, fg);
+      break;
+    case 3:  // INKCARDS
+      r.drawRect(x + 6, y + 2, 15, 15, 1, fg);
+      r.fillRect(x + 3, y + 6, 15, 15, bg);
+      r.drawRect(x + 3, y + 6, 15, 15, 2, fg);
+      r.drawLine(x + 6, y + 14, x + 9, y + 17, 2, fg);
+      r.drawLine(x + 9, y + 17, x + 15, y + 10, 2, fg);
+      break;
+    case 4:  // READ HUB
+      r.drawRect(x + 2, y + 4, 20, 16, 2, fg);
+      r.fillRect(x + 11, y + 4, 2, 16, fg);
+      r.fillRect(x + 5, y + 8, 4, 1, fg);
+      r.fillRect(x + 5, y + 11, 4, 1, fg);
+      r.fillRect(x + 5, y + 14, 4, 1, fg);
+      r.fillRect(x + 14, y + 14, 2, 4, fg);
+      r.fillRect(x + 17, y + 11, 2, 7, fg);
+      r.fillRect(x + 20, y + 8, 1, 10, fg);
+      break;
+    default: {  // 5 SYSTEM gear
+      const int cx = x + 12;
+      const int cy = y + 12;
+      r.fillRect(cx - 2, y + 1, 4, 4, fg);
+      r.fillRect(cx - 2, y + 19, 4, 4, fg);
+      r.fillRect(x + 1, cy - 2, 4, 4, fg);
+      r.fillRect(x + 19, cy - 2, 4, 4, fg);
+      r.fillRect(x + 4, y + 4, 4, 4, fg);
+      r.fillRect(x + 16, y + 4, 4, 4, fg);
+      r.fillRect(x + 4, y + 16, 4, 4, fg);
+      r.fillRect(x + 16, y + 16, 4, 4, fg);
+      r.fillRect(cx - 7, cy - 5, 14, 10, fg);
+      r.fillRect(cx - 5, cy - 7, 10, 14, fg);
+      r.fillRect(cx - 3, cy - 3, 6, 6, bg);
+      break;
+    }
+  }
+}
+
+void drawHardcoverChrome(const GfxRenderer& r, int fx, int fy, int fw, int fh, int spineW, int edgeW, int shOff,
+                         bool drawRibbon, const Palette& p) {
+  // 1. Offset bottom-right stippled drop shadow
+  for (int sy = fy + shOff; sy < fy + fh + shOff; sy += 2) {
+    for (int sx = fx + fw; sx < fx + fw + shOff; sx += 2) r.drawPixel(sx, sy, p.ink);
+  }
+  for (int sy = fy + fh; sy < fy + fh + shOff; ++sy) {
+    for (int sx = fx + shOff; sx < fx + fw + shOff; sx += 2) r.drawPixel(sx + (sy & 1), sy, p.ink);
+  }
+  // 2. Dark banded left spine + highlight groove + crease
+  r.fillRect(fx + 2, fy + 2, std::max(2, spineW - 2), fh - 4, p.ink);
+  const int topBandY = fy + std::max(8, fh / 14);
+  const int botBandY = fy + fh - std::max(10, fh / 13);
+  r.fillRect(fx + 3, topBandY, std::max(2, spineW - 4), 2, p.bg);
+  r.fillRect(fx + 3, botBandY, std::max(2, spineW - 4), 2, p.bg);
+  r.fillRect(fx + spineW, fy + 2, 1, fh - 4, p.bg);
+  r.fillRect(fx + spineW + 1, fy + 2, 1, fh - 4, p.ink);
+  // 3. Right page-edge stack with vertical paper hairlines
+  const int edgeX = fx + fw - edgeW;
+  r.fillRect(edgeX, fy + 2, edgeW, fh - 4, p.bg);
+  r.fillRect(edgeX, fy + 2, 1, fh - 4, p.ink);
+  if (edgeW >= 4) r.fillRect(edgeX + 2, fy + 3, 1, fh - 6, p.ink);
+  if (edgeW >= 6) r.fillRect(edgeX + 4, fy + 4, 1, fh - 8, p.ink);
+  // 4. Crisp 2px outer border
+  r.drawRect(fx, fy, fw, fh, 2, p.ink);
+  // 5. Optional hanging V-notched bookmark ribbon
+  if (drawRibbon && fw >= 90 && fh >= 120) {
+    const int ribW = (fw >= 180) ? 18 : 14;
+    const int ribH = (fh >= 250) ? 38 : 28;
+    const int notchH = (fh >= 250) ? 9 : 7;
+    const int ribX = edgeX - ribW - 6;
+    const int ribY = fy - 1;
+    for (int ry = 0; ry < ribH; ++ry) {
+      const int notch = (ry >= ribH - notchH) ? (ry - (ribH - notchH)) : 0;
+      if (notch == 0) {
+        r.fillRect(ribX, ribY + ry, ribW, 1, p.ink);
+      } else {
+        const int sideW = std::max(1, (ribW / 2) - notch);
+        r.fillRect(ribX, ribY + ry, sideW, 1, p.ink);
+        r.fillRect(ribX + ribW - sideW, ribY + ry, sideW, 1, p.ink);
+      }
+    }
+    r.drawRect(ribX + 1, ribY + 1, ribW - 2, ribH - notchH - 1, 1, p.bg);
+  }
+}
+
+void drawHardcoverBook(const GfxRenderer& r, int x, int y, int w, int h, const char* title, const char* author,
+                       const char* badge, uint32_t bookHash, const Palette& p, int fontTitle, int fontSmall,
+                       bool compact, int progressPct) {
+  if (w < 40 || h < 56) return;
+  const int shOff = compact ? 4 : 5;
+  const int spineW = compact ? std::max(8, w / 11) : 12;
+  const int pageEdgeW = 4;
+  const int edgeX = x + w - pageEdgeW;
+  const int covX = x + spineW + 2;
+  const int covY = y + 2;
+  const int covW = std::max(12, edgeX - covX);
+  const int covH = std::max(16, h - 4);
+
+  r.fillRect(x, y, w, h, p.bg);
+
+  // Full-bleed 1-bit geometric cover pattern (bookHash % 4)
+  const uint32_t pat = bookHash % 4u;
+  if (pat == 0u) {
+    const int cellSz = compact ? 9 : 14;
+    for (int py = 0; py < covH; py += cellSz) {
+      for (int px = 0; px < covW; px += cellSz) {
+        if (((px / cellSz) + (py / cellSz)) % 2 == 0) {
+          r.fillRect(covX + px, covY + py, std::min(cellSz, covW - px), std::min(cellSz, covH - py), p.ink);
+        }
+      }
+    }
+  } else if (pat == 1u) {
+    const int stripe = compact ? 7 : 10;
+    for (int py = 0; py < covH; ++py) {
+      for (int px = 0; px < covW; ++px) {
+        if (((px + py) / stripe) % 2 == 0) r.drawPixel(covX + px, covY + py, p.ink);
+      }
+    }
+  } else if (pat == 2u) {
+    const int grid = compact ? 12 : 16;
+    for (int py = 0; py < covH; ++py) {
+      for (int px = 0; px < covW; ++px) {
+        if (((px + py) % grid == 0) || ((px - py + covH * grid) % grid == 0)) {
+          r.drawPixel(covX + px, covY + py, p.ink);
+        }
+      }
+    }
+    for (int ny = grid / 2; ny < covH; ny += grid) {
+      for (int nx = grid / 2; nx < covW; nx += grid) {
+        drawDiamond(r, covX + nx, covY + ny, compact ? 1 : 2, p.ink);
+      }
+    }
+  } else {
+    const int barOn = compact ? 5 : 8;
+    const int barOff = compact ? 4 : 6;
+    const int period = barOn + barOff;
+    for (int px = 0; px < covW; px += period) {
+      r.fillRect(covX + px, covY, std::min(barOn, covW - px), covH, p.ink);
+    }
+    const int capH = compact ? 12 : 20;
+    r.fillRect(covX, covY, covW, capH, p.ink);
+    r.fillRect(covX, covY + covH - capH, covW, capH, p.ink);
+  }
+
+  // Centered inset title plate
+  const int plateM = compact ? 10 : 22;
+  const int plX = covX + plateM;
+  const int plY = covY + (compact ? 16 : 36);
+  const int plW = std::max(16, covW - 2 * plateM);
+  const int plH = std::max(28, covH - (compact ? 32 : 72));
+  r.fillRect(plX, plY, plW, plH, p.bg);
+  r.drawRect(plX, plY, plW, plH, 2, p.ink);
+  r.drawRect(plX + 3, plY + 3, std::max(4, plW - 6), std::max(4, plH - 6), 1, p.ink);
+
+  const int innerPad = compact ? 6 : 10;
+  const int twAvail = std::max(12, plW - 2 * innerPad);
+  const int tLh = r.getLineHeight(fontTitle);
+  const int sLh = r.getLineHeight(fontSmall);
+  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
+  int curY = plY + (compact ? 8 : 18);
+  const auto tLines = r.wrappedText(fontTitle, safeTitle, twAvail, compact ? 2 : 3);
+  for (const auto& ln : tLines) {
+    if (curY + tLh > plY + plH - (compact ? 6 : 40)) break;
+    const int lw = r.getTextWidth(fontTitle, ln.c_str(), EpdFontFamily::BOLD);
+    r.drawText(fontTitle, plX + std::max(4, (plW - lw) / 2), curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
+    curY += tLh;
+  }
+
+  if (!compact) {
+    curY += 6;
+    const int ruleW = std::max(24, plW / 2);
+    r.fillRect(plX + (plW - ruleW) / 2, curY, ruleW, 1, p.ink);
+    curY += 10;
+    if (author && author[0] != '\0' && curY + sLh <= plY + plH - 12) {
+      const std::string aStr = truncateToWidthUtf8(r, fontSmall, author, twAvail, EpdFontFamily::REGULAR);
+      const int aw = r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR);
+      r.drawText(fontSmall, plX + std::max(4, (plW - aw) / 2), curY, aStr.c_str(), p.ink, EpdFontFamily::REGULAR);
+    }
+  }
+
+  const bool showRibbon = (!compact && progressPct > 0 && progressPct < 100);
+  drawHardcoverChrome(r, x, y, w, h, spineW, pageEdgeW, shOff, showRibbon, p);
+
+  if (!compact && !showRibbon && badge && badge[0] != '\0') {
+    const int bw = r.getTextWidth(fontSmall, badge, EpdFontFamily::BOLD);
+    drawPillTag(r, fontSmall, edgeX - bw - 20, y + 6, badge, p.ink, p.bg, 6, 2);
+  }
+}
+
+namespace chrome {
+
+void drawHeader(const GfxRenderer& r, int width, const char* leftTag, const char* centerPillOrNull,
+                const char* rightText, bool showBattery, uint16_t battPct, const Palette& p, int fontBold,
+                int fontSmall) {
+  drawStatusBar(r, width, leftTag, nullptr, centerPillOrNull, rightText, showBattery, battPct, p, fontBold,
+                fontSmall);
+}
+
+void drawFooter(const GfxRenderer& r, int width, int height, int barH, const char* k0, const char* k1,
+                const char* k2, const char* k3, const Palette& p, int fontId) {
+  const char* labels[4] = {k0, k1, k2, k3};
+  drawFooterBar(r, width, height, barH, labels, p, fontId);
+}
+
+void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* idxStr, const char* title,
+                 const char* subtitleOrNull, const char* rightBadgeOrNull, bool selected, const Palette& p,
+                 int fontMain, int fontSmall) {
+  const bool fg = selected ? p.bg : p.ink;
+  const bool fill = selected ? p.ink : p.bg;
+  r.fillRect(x, y, w, h, fill);
+  if (!selected) r.fillRect(x, y + h - 1, w, 1, p.ink);
+
+  const int smallLh = r.getLineHeight(fontSmall);
+  const int mainLh = r.getLineHeight(fontMain);
+  if (idxStr && idxStr[0] != '\0') {
+    r.drawText(fontSmall, x + 10, y + (h - smallLh) / 2, idxStr, fg, EpdFontFamily::REGULAR);
+  }
+  int badgeReserve = 12;
+  if (rightBadgeOrNull && rightBadgeOrNull[0] != '\0') {
+    const int rw = r.getTextWidth(fontSmall, rightBadgeOrNull, EpdFontFamily::BOLD);
+    badgeReserve = rw + 32;
+    if (selected) {
+      r.drawText(fontSmall, x + w - rw - 12, y + (h - smallLh) / 2, rightBadgeOrNull, fg, EpdFontFamily::BOLD);
+    } else {
+      drawPillTag(r, fontSmall, x + w - rw - 24, y + (h - smallLh - 4) / 2, rightBadgeOrNull, p.ink, p.bg, 6, 2);
+    }
+  }
+  const int textX = x + 40;
+  const int maxLabelW = std::max(24, w - 40 - badgeReserve);
+  const bool hasSub = (subtitleOrNull && subtitleOrNull[0] != '\0');
+  const auto mStyle = selected ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+  if (hasSub) {
+    const int topY = y + std::max(3, (h - mainLh - smallLh - 2) / 2);
+    const std::string tStr = truncateToWidthUtf8(r, fontMain, title, maxLabelW, mStyle);
+    const std::string sStr = truncateToWidthUtf8(r, fontSmall, subtitleOrNull, maxLabelW, EpdFontFamily::REGULAR);
+    r.drawText(fontMain, textX, topY, tStr.c_str(), fg, mStyle);
+    r.drawText(fontSmall, textX, topY + mainLh + 2, sStr.c_str(), fg, EpdFontFamily::REGULAR);
+  } else {
+    const std::string tStr = truncateToWidthUtf8(r, fontMain, title, maxLabelW, mStyle);
+    r.drawText(fontMain, textX, y + (h - mainLh) / 2, tStr.c_str(), fg, mStyle);
+  }
+}
+
+}  // namespace chrome
+
+uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct) {
+  return inkcards::computeActiveOmnibusPart(finishedParts, subCount, progressPct);
+}
+
+bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* outBuf, size_t outSize) {
+  if (!outBuf || outSize == 0u) return false;
+  outBuf[0] = '\0';
+  if (!sdBookPath || sdBookPath[0] == '\0' || activePart == 0u || outSize < 48u) return false;
+  const uint32_t bh = inkcards::BookLedger::computeBookHash(sdBookPath, "");
+  if (bh == 0u) return false;
+  const int n = std::snprintf(outBuf, outSize, "/inkcards/omni_covers/%08lx_p%u.bmp",
+                              static_cast<unsigned long>(bh), static_cast<unsigned>(activePart));
+  if (n <= 0 || static_cast<size_t>(n) >= outSize) {
+    outBuf[0] = '\0';
+    return false;
+  }
+  if (!Storage.exists(outBuf)) {
+    outBuf[0] = '\0';
+    return false;
+  }
+  return true;
+}
+
+}  // namespace x4c
