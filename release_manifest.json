@@ -1,7 +1,7 @@
 {
-  "version": "v12.16",
-  "generatedAt": "2026-12-30T04:08:25.337521+00:00",
-  "baseCommit": "6fd7796",
+  "version": "v13.0",
+  "generatedAt": "2026-12-30T06:35:06.642323+00:00",
+  "baseCommit": "b6f2724",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -11,13 +11,13 @@
     "artifactBytes": 3809419,
     "runUrl": "https://github.com/itsbrian02-lang/x4c-study-os/actions/runs/51969184278"
   },
-  "patch": {
-    "files": 73,
-    "hunks": 164,
-    "safeCloseCalls": 98,
+  "sourceAudit": {
+    "filesScanned": 44,
+    "safeCloseCalls": 114,
     "rawCloseCalls": 0,
-    "bytes": 633935,
-    "sha256": "7a265319ec6dad12ccfc29d4e23f125bc00e1a286c05a70658f0997ac9a400b2"
+    "largeBuffers": 0,
+    "deadHooks": 0,
+    "treeSha256": "60d816ac1cd726b2a27d0571aff5fabe7d6590b952bb8c738d302808a29130c6"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -103,8 +103,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 16574,
-      "sha256": "bf71eae619b534b02823680df4fd2590e24cc676c9ce0f17a688e93615bed19a"
+      "bytes": 12779,
+      "sha256": "0756bee901b43c0dfb705695fd9e487620651493ec4169c88300b0f5bdacccc8"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
