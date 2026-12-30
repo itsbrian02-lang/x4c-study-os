@@ -1058,4 +1058,288 @@ void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const Plat
   }
 }
 
+namespace {
+
+// Compact 5x6 antique condensed uppercase bitmasks (36 glyphs * 4 B = 144 B, zero heap).
+// Bit (29 - (ry * 5 + rx)) is pixel (rx, ry), top-to-bottom, left-to-right.
+uint32_t plateGlyphBits(char ch, int& outW) {
+  static constexpr uint32_t kUpper5x6[36] = {
+      0x1D18FE31u, 0x3D1F463Eu, 0x1F08420Fu, 0x3D18C63Eu, 0x3F0F421Fu, 0x3F0F4210u,
+      0x1F0BC62Eu, 0x231FC631u, 0x3884211Cu, 0x0E214A4Cu, 0x232E4A31u, 0x2108421Fu,
+      0x23BAC631u, 0x239ACE31u, 0x1D18C62Eu, 0x3D18FA10u, 0x1D18D64Du, 0x3D18FA51u,
+      0x1F07043Eu, 0x3E421084u, 0x2318C62Eu, 0x2318C544u, 0x2318D771u, 0x22A21151u,
+      0x22A21084u, 0x3E22221Fu, 0x1D3AE62Eu, 0x1184211Cu, 0x1D11111Fu, 0x3C17043Eu,
+      0x252F8842u, 0x3F0F043Eu, 0x1D0F462Eu, 0x3E111108u, 0x1D17462Eu, 0x1D17842Eu,
+  };
+  if (ch >= 'A' && ch <= 'Z') {
+    outW = (ch == 'I') ? 3 : 5;
+    return kUpper5x6[static_cast<size_t>(ch - 'A')];
+  }
+  if (ch >= '0' && ch <= '9') {
+    outW = (ch == '1') ? 3 : 5;
+    return kUpper5x6[static_cast<size_t>(26 + (ch - '0'))];
+  }
+  switch (ch) {
+    case '-':
+      outW = 3;
+      return 0x000E0000u;  // row 2: 111
+    case '&':
+      outW = 5;
+      return 0x1926564Du;
+    case '\'':
+      outW = 1;
+      return 0x21000000u;
+    case '.':
+      outW = 1;
+      return 0x00000010u;
+    case ':':
+      outW = 1;
+      return 0x01000200u;
+    default:
+      outW = 0;
+      return 0u;
+  }
+}
+
+int plateGlyphAdvance(char ch, int scale, int boldX) {
+  if (ch == ' ') return 3 * scale;
+  int gw = 0;
+  (void)plateGlyphBits(ch, gw);
+  return gw > 0 ? (gw * scale + boldX) : 0;
+}
+
+int plateLineWidth(const char* text, int scale, int track, int boldX) {
+  if (!text || text[0] == '\0') return 0;
+  int total = 0;
+  for (size_t i = 0u; text[i] != '\0'; ++i) {
+    total += plateGlyphAdvance(text[i], scale, boldX);
+    if (text[i + 1u] != '\0') total += track;
+  }
+  return total;
+}
+
+bool plateCharAllowed(char u) {
+  if ((u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9')) return true;
+  return u == '-' || u == '&' || u == '\'' || u == '.' || u == ':';
+}
+
+void plateCleanUpper(const char* src, char* out, size_t outCap) {
+  if (!out || outCap == 0u) return;
+  size_t w = 0u;
+  bool prevSpace = true;
+  const char* s = (src && src[0] != '\0') ? src : "UNTITLED";
+  for (size_t i = 0u; s[i] != '\0' && w + 1u < outCap; ++i) {
+    const unsigned char raw = static_cast<unsigned char>(s[i]);
+    if (raw >= 0x80u) continue;
+    char u = static_cast<char>(raw);
+    if (u >= 'a' && u <= 'z') u = static_cast<char>(u - 'a' + 'A');
+    if (plateCharAllowed(u)) {
+      out[w++] = u;
+      prevSpace = false;
+    } else if (!prevSpace) {
+      out[w++] = ' ';
+      prevSpace = true;
+    }
+  }
+  while (w > 0u && out[w - 1u] == ' ') --w;
+  if (w == 0u) {
+    const char* fb = "UNTITLED";
+    for (size_t i = 0u; fb[i] != '\0' && w + 1u < outCap; ++i) out[w++] = fb[i];
+  }
+  out[w] = '\0';
+}
+
+// Wraps space-separated words (and hyphenated words like MOBY-DICK) into up to maxLines.
+// Returns true if every character of cleaned fit untruncated.
+bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int maxLines, int boldX,
+                    char lines[4][32], int& outCount) {
+  outCount = 0;
+  if (maxLines < 1) return false;
+  if (maxLines > 4) maxLines = 4;
+  for (int i = 0; i < 4; ++i) lines[i][0] = '\0';
+
+  bool allFit = true;
+  size_t pos = 0u;
+  char tok[32] = {};
+  auto emitToken = [&](const char* t) -> bool {
+    if (!t || t[0] == '\0') return true;
+    if (outCount > 0) {
+      const size_t curLen = std::strlen(lines[outCount - 1]);
+      const size_t tokLen = std::strlen(t);
+      if (curLen + 1u + tokLen < 32u) {
+        char cand[32] = {};
+        std::memcpy(cand, lines[outCount - 1], curLen);
+        cand[curLen] = ' ';
+        std::memcpy(cand + curLen + 1u, t, tokLen + 1u);
+        if (plateLineWidth(cand, scale, track, boldX) <= maxW) {
+          std::memcpy(lines[outCount - 1], cand, curLen + tokLen + 2u);
+          return true;
+        }
+      }
+    }
+    if (outCount >= maxLines) {
+      allFit = false;
+      return false;
+    }
+    if (plateLineWidth(t, scale, track, boldX) <= maxW) {
+      const size_t tokLen = std::min<size_t>(31u, std::strlen(t));
+      std::memcpy(lines[outCount], t, tokLen);
+      lines[outCount][tokLen] = '\0';
+      ++outCount;
+      return true;
+    }
+    // Single oversized word: clip cleanly and mark truncated.
+    allFit = false;
+    size_t keep = 0u;
+    char tmp[32] = {};
+    for (size_t k = 0u; t[k] != '\0' && keep + 1u < 32u; ++k) {
+      tmp[keep] = t[k];
+      tmp[keep + 1u] = '\0';
+      if (plateLineWidth(tmp, scale, track, boldX) <= maxW) {
+        ++keep;
+      } else {
+        break;
+      }
+    }
+    if (keep == 0u) {
+      lines[outCount][0] = t[0];
+      lines[outCount][1] = '\0';
+    } else {
+      std::memcpy(lines[outCount], t, keep);
+      lines[outCount][keep] = '\0';
+    }
+    ++outCount;
+    return true;
+  };
+
+  while (cleaned[pos] != '\0') {
+    while (cleaned[pos] == ' ') ++pos;
+    if (cleaned[pos] == '\0') break;
+    size_t tLen = 0u;
+    while (cleaned[pos] != '\0' && cleaned[pos] != ' ' && tLen + 1u < sizeof(tok)) {
+      tok[tLen++] = cleaned[pos++];
+      if (tok[tLen - 1u] == '-' && cleaned[pos] != '\0' && cleaned[pos] != ' ') {
+        // Allow breaking right after hyphen when full hyphenated word won't fit on one line.
+        size_t fullLen = tLen;
+        size_t scan = pos;
+        while (cleaned[scan] != '\0' && cleaned[scan] != ' ' && fullLen + 1u < sizeof(tok)) {
+          tok[fullLen++] = cleaned[scan++];
+        }
+        tok[fullLen] = '\0';
+        if (plateLineWidth(tok, scale, track, boldX) <= maxW) {
+          pos = scan;
+          tLen = fullLen;
+        } else {
+          tok[tLen] = '\0';
+          break;
+        }
+      }
+    }
+    tok[tLen] = '\0';
+    while (cleaned[pos] != '\0' && cleaned[pos] != ' ') ++pos;
+    if (!emitToken(tok)) break;
+  }
+  return allFit && outCount > 0;
+}
+
+}  // namespace
+
+void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, int centerY, int bedW, int bedH,
+                          float slope, bool allowScale2) {
+  char cleaned[96] = {};
+  plateCleanUpper(title, cleaned, sizeof(cleaned));
+
+  const int usableW = std::max(20, bedW - 8);
+  const int usableH = std::max(14, bedH - 8);
+
+  struct FitCfg {
+    int scale;
+    int track;
+    int gapY;
+    int boldX;
+  };
+  static constexpr FitCfg kCfgs2[4] = {{2, 2, 4, 0}, {1, 2, 4, 1}, {1, 1, 3, 1}, {1, 1, 3, 0}};
+  static constexpr FitCfg kCfgs1[3] = {{1, 2, 4, 1}, {1, 1, 3, 0}, {1, 1, 2, 0}};
+  const FitCfg* cfgs = allowScale2 ? kCfgs2 : kCfgs1;
+  const int cfgCount = allowScale2 ? 4 : 3;
+
+  char lines[4][32] = {};
+  int lineCount = 0;
+  FitCfg chosen{1, 1, 2, 0};
+  bool foundFit = false;
+  for (int ci = 0; ci < cfgCount; ++ci) {
+    const FitCfg& c = cfgs[ci];
+    const int maxLines = std::max(1, std::min(4, (usableH + c.gapY) / (6 * c.scale + c.gapY)));
+    if (plateWrapWords(cleaned, usableW, c.scale, c.track, maxLines, c.boldX, lines, lineCount)) {
+      chosen = c;
+      foundFit = true;
+      break;
+    }
+  }
+  if (!foundFit) {
+    const int maxLines = std::max(1, std::min(4, (usableH + chosen.gapY) / (6 * chosen.scale + chosen.gapY)));
+    (void)plateWrapWords(cleaned, usableW, chosen.scale, chosen.track, maxLines, chosen.boldX, lines, lineCount);
+    if (lineCount > 0) {
+      char* last = lines[lineCount - 1];
+      size_t len = std::strlen(last);
+      while (len > 0u) {
+        char probe[32] = {};
+        std::memcpy(probe, last, len);
+        if (len + 2u < sizeof(probe)) {
+          probe[len] = '.';
+          probe[len + 1u] = '.';
+          probe[len + 2u] = '\0';
+        } else {
+          probe[len] = '\0';
+        }
+        if (plateLineWidth(probe, chosen.scale, chosen.track, chosen.boldX) <= usableW) {
+          std::memcpy(last, probe, std::strlen(probe) + 1u);
+          break;
+        }
+        --len;
+      }
+    }
+  }
+  if (lineCount <= 0) return;
+
+  const int charH = 6 * chosen.scale;
+  const int totalH = lineCount * charH + (lineCount - 1) * chosen.gapY;
+  const int topY = centerY - (totalH / 2);
+
+  // Dark leather bed inside home_book.bin / shelf_book.bin is always physical black in both themes;
+  // GfxRenderer state false is always physical white ink.
+  constexpr bool kWhiteInk = false;
+  for (int li = 0; li < lineCount; ++li) {
+    const char* text = lines[li];
+    const int lw = plateLineWidth(text, chosen.scale, chosen.track, chosen.boldX);
+    int cursorX = centerX - (lw / 2);
+    const int lyBase = topY + li * (charH + chosen.gapY);
+    for (size_t i = 0u; text[i] != '\0'; ++i) {
+      const char ch = text[i];
+      if (ch == ' ') {
+        cursorX += 3 * chosen.scale + chosen.track;
+        continue;
+      }
+      int gw = 0;
+      const uint32_t bits = plateGlyphBits(ch, gw);
+      if (gw <= 0) continue;
+      for (int ry = 0; ry < 6; ++ry) {
+        for (int rx = 0; rx < gw; ++rx) {
+          const int bitIdx = 29 - (ry * 5 + rx);
+          if (((bits >> bitIdx) & 1u) == 0u) continue;
+          for (int sy = 0; sy < chosen.scale; ++sy) {
+            for (int sx = 0; sx < chosen.scale + chosen.boldX; ++sx) {
+              const int px = cursorX + rx * chosen.scale + sx;
+              const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
+              const int py = lyBase + ry * chosen.scale + sy + tiltDy;
+              r.drawPixel(px, py, kWhiteInk);
+            }
+          }
+        }
+      }
+      cursorX += gw * chosen.scale + chosen.boldX + chosen.track;
+    }
+  }
+}
+
 }  // namespace x4c

@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v14.5";
-constexpr char kVersionUpper[] = "V14.5";
+constexpr char kVersionStr[] = "v1.0";
+constexpr char kVersionUpper[] = "V1.0";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -97,5 +97,9 @@ bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const Plate
 // Draws a crisp gilt-bordered clothbound title medallion inside an engraved 3D plate's front board.
 void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const PlateQuadPt quad[4], const Palette& p,
                              int fontSmall);
+// Renders an antique uppercase title (perspective-tilted to match the engraved 3D leather cover)
+// directly inside the dark leather title bed of home_book.bin / shelf_book.bin in pure white ink.
+void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, int centerY, int bedW, int bedH,
+                          float slope = -0.195f, bool allowScale2 = true);
 
 }  // namespace x4c

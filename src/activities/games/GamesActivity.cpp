@@ -1189,7 +1189,7 @@ void GamesActivity::render(RenderLock&&) {
         break;
       }
 
-      // BOOKWORM v14.5: SD-streamed engraved 3D hero book (shelf_book.bin) + carved oak woodcut shelf (shelf_wood.bin)
+      // BOOKWORM v1.0: SD-streamed antique engraved 3D hero book (shelf_book.bin) + carved oak shelf (shelf_wood.bin)
       const int totalBooks = static_cast<int>(shelfVisible.size());
       const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
       const bool curDone = cur.progress >= 99;
@@ -1205,19 +1205,7 @@ void GamesActivity::render(RenderLock&&) {
           const int px = bx + (bw - kShelfBookW) / 2;
           const int py = by + std::max(0, (bh - kShelfBookH) / 2);
           if (x4c::streamPlateBin(renderer, heroPlatePath, px, py, kShelfBookW, kShelfBookH, p.ink, p.night)) {
-            const x4c::PlateQuadPt quad[4] = {
-                {px + 61, py + 57},
-                {px + 190, py + 42},
-                {px + 190, py + 233},
-                {px + 61, py + 258},
-            };
-            bool coverOk = false;
-            if (!bkItem.resolvedCoverPath.empty()) {
-              coverOk = x4c::projectCoverOntoQuad(renderer, bkItem.resolvedCoverPath.c_str(), quad, p);
-            }
-            if (!coverOk) {
-              x4c::drawCoverFallbackOnQuad(renderer, bkItem.title.c_str(), quad, p, SMALL_FONT_ID);
-            }
+            x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), px + 116, py + 131, 96, 60, -0.195f, true);
             return;
           }
         }
