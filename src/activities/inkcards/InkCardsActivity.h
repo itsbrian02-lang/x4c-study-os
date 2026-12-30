@@ -92,6 +92,8 @@ class InkCardsActivity final : public Activity {
   uint8_t statsTab = 0u;  // 0=WEEK, 1=30D, 2=YEAR, 3=BOOKS, 4=CARDS
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
+  bool savedDeckShuffle = false;
+  int toolsSel = 0;
   uint8_t refreshCadenceIdx = 0u;
   uint8_t savedRefreshCadenceIdx = 0u;
   void sortDecks();

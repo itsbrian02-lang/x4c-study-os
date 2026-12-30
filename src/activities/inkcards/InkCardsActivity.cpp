@@ -961,15 +961,13 @@ void InkCardsActivity::loop() {
       return show(Screen::Practice);
     }
     if (screen == Screen::Settings) {
-      if (!saveDeckShuffleAndCadence(!deckShuffle, refreshCadenceIdx)) {
-        config = savedConfig;
-        refreshCadenceIdx = savedRefreshCadenceIdx;
-        return fail("Shuffle not saved. Check battery and SD card.");
-      }
       deckShuffle = !deckShuffle;
       return requestUpdate();
     }
-    if (screen == Screen::Modes && deck && deck->isOpen()) return show(Screen::Tools);
+    if (screen == Screen::Modes && deck && deck->isOpen()) {
+      toolsSel = 0;
+      return show(Screen::Tools);
+    }
     if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent()) {
       RenderLock lock(*this);
       const uint32_t cid = session->currentCardId();
@@ -1000,6 +998,11 @@ void InkCardsActivity::loop() {
     if (screen == Screen::Settings) {
       config = savedConfig;
       refreshCadenceIdx = savedRefreshCadenceIdx;
+      deckShuffle = savedDeckShuffle;
+      return show(Screen::Tools);
+    }
+    if (screen == Screen::ConfirmReset) {
+      return show(Screen::Tools);
     }
     if (screen == Screen::Decks) return onGoHome();
     if (screen == Screen::Stats) {
@@ -1062,15 +1065,27 @@ void InkCardsActivity::loop() {
     }
     case Screen::Tools: {
       RenderLock lock(*this);
-      if (slot == 0) return startStudy(true, false);
-      if (slot == 1) return startExam();
+      if (slot == 0) {
+        refreshModeStats();
+        return show(Screen::Modes);
+      }
       if (slot == 2) {
+        toolsSel = (toolsSel + 3) % 4;
+        return requestUpdate();
+      }
+      if (slot == 3) {
+        toolsSel = (toolsSel + 1) % 4;
+        return requestUpdate();
+      }
+      if (toolsSel == 0) return startStudy(true, false);
+      if (toolsSel == 1) return startExam();
+      if (toolsSel == 2) {
         savedConfig = config;
         savedRefreshCadenceIdx = refreshCadenceIdx;
+        savedDeckShuffle = deckShuffle;
         return show(Screen::Settings);
       }
-      if (slot == 3) return show(Screen::ConfirmReset);
-      return;
+      return show(Screen::ConfirmReset);
     }
     case Screen::Practice: {
       RenderLock lock(*this);
@@ -1086,6 +1101,7 @@ void InkCardsActivity::loop() {
         if (!saveConfig() || !saveDeckShuffleAndCadence(deckShuffle, refreshCadenceIdx)) {
           config = savedConfig;
           refreshCadenceIdx = savedRefreshCadenceIdx;
+          deckShuffle = savedDeckShuffle;
           return fail("Could not save config");
         }
         refreshModeStats();
@@ -1100,7 +1116,7 @@ void InkCardsActivity::loop() {
       return requestUpdate();
     }
     case Screen::ConfirmReset: {
-      if (slot == 0) return show(Screen::Modes);
+      if (slot == 0) return show(Screen::Tools);
       if (slot == 1) return resetDeckProgress();
       return;
     }
@@ -1666,18 +1682,18 @@ void InkCardsActivity::render(RenderLock&&) {
       x4c::drawStatusBar(renderer, screenW, "DECK", "// OPTIONS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
                          SMALL_FONT_ID);
       x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Cram Flagged Cards",
-                        std::to_string(modeFlaggedCount).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
+                        std::to_string(modeFlaggedCount).c_str(), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Timed Mock Exam", "EXAM", false, p, UI_10_FONT_ID,
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Timed Mock Exam", "EXAM", toolsSel == 1, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
       y += 56;
       x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Deck Settings",
-                        std::to_string(config.dailyNewCap).c_str(), false, p, UI_10_FONT_ID, SMALL_FONT_ID);
+                        std::to_string(config.dailyNewCap).c_str(), toolsSel == 2, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", false, p, UI_10_FONT_ID,
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", toolsSel == 3, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
       renderer.drawText(SMALL_FONT_ID, pad, y + 62, "Side Next: Practice / Offline Day", p.ink);
-      set("Flagged", "Exam", "Settings", "Reset");
+      set("Back", "Open", "Up", "Down");
       break;
     }
     case Screen::Practice: {

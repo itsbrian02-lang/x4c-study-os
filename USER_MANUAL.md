@@ -1,6 +1,6 @@
-# X4C Study OS v14.1 — Owner's Guide
+# X4C Study OS v1.1.3 — Owner's Guide
 
-Welcome to **X4C Study OS v14.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v1.1.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
 ## Hardware Overview
 
@@ -31,7 +31,7 @@ Below the hero progress bar is the deliberate **5-item editorial index**:
 2. **02 NEWS** — **Morning Edition** daily briefing EPUB reader. A flush-right `READY` tag lights up cleanly left of `02` whenever a valid `Morning_Edition_YYYY-MM-DD.epub` is waiting in `/MorningEdition/`.
 3. **03 STUDY** — Spaced-repetition flashcard studio backed by pure integer SM-2 scheduling, Practice mode, quizzes, and timed mock exams.
 4. **04 STATS** — Unified 5-tab analytics dashboard (`WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS`). Pressing `Back` returns directly to whichever screen opened it (`Home` or `STUDY`).
-5. **05 SYSTEM** — Device, files, and logs: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Highlights`, `Field Notes`, and `Ratings Log`.
+5. **05 SYSTEM** — Device, files, logs, and settings: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, and `Device & Network` (`General`, `Library`, `Network`).
 
 The bottom band uses symmetric `20px` outer margins: your flush-right tabular **ALL-TIME** ledger (`BOOKS`, `PAGES`, `TIME`, `BEST STREAK`) beside the centered botanical leaf plate.
 
@@ -43,7 +43,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 2. **New Day (+1)** (offline-safe manual day rollover)
 3. **Quick Transfer** (opens `File Transfer`)
 4. **Full Refresh** (clears e-ink ghosting immediately)
-5. **Sleep Now** (enters sleep artwork screen)
+5. **Sleep Now** (enters deep sleep and renders the sleep artwork screen; preserves Quick Resume / Transparent sleep frames)
 
 ## 01 BOOKS — Unified Shelf & 5-Tab Index
 
@@ -109,17 +109,18 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — Toggle plates in the 12-bit mask, `PIN` or `CYCLE`, press `Page Forward` to preview full-screen.
 7. **Clock** — Set date and time (`lastKnownEpochDay` continuity).
-8. **Diagnostics** — Firmware version (`V14.1`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V1.1.3`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
 12. **Ratings Log** — Rated and finished books cached from `BookLedger` with quick `Open` into Reader.
+13. **Device & Network** — Submenu opening `General` (language, keyboard, OTA/SD update, About), `Library` (rebuild index, metadata, recents), and `Network` (Wi-Fi, Bluetooth page turner, KOReader sync, OPDS).
 
 ## Night Ink & Paper Classic Polarity
 
-- Toggle between **Paper Classic** (`themeId = 0`) and **Night Ink** (`themeId = 1`); polarity changes always trigger `FULL_REFRESH`.
+- Toggle between **Paper Classic** (`themeId = 0`) and **Night Ink** (`themeId = 1`) from Home Quick Command, `Display & Theme -> Night Mode`, Reader Menu, or Diagnostics; all entry points share a single active theme source with `HALF_REFRESH` / `FULL_REFRESH` on polarity flips.
 - Direct-draw X4C screens paint directly in the active palette with `display.setInverted(false)`.
-- List/Reader views paint on a white canvas and apply one in-place screen invert under Night Ink.
+- List/Reader views and popups keep consistent Night Ink polarity with zero double-inversion; 2-bit grayscale XTC comic/manga art preserves natural polarity.
 
 ## Wi-Fi Sync & Desktop Tools
 

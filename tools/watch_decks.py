@@ -97,9 +97,10 @@ def build_from_file(src: Path, out_dir: Path) -> Path | None:
     return dest
 
 
-def scan_once(inbox: Path, out_dir: Path, seen: dict[Path, float]) -> int:
+def scan_once(inbox: Path, out_dir: Path, seen: dict[Path, float]) -> tuple[int, int]:
     inbox.mkdir(parents=True, exist_ok=True)
     built = 0
+    failed = 0
     for src in sorted(inbox.iterdir()):
         if not src.is_file() or src.suffix.lower() not in (".csv", ".md", ".txt"):
             continue
@@ -111,8 +112,9 @@ def scan_once(inbox: Path, out_dir: Path, seen: dict[Path, float]) -> int:
                 built += 1
             seen[src] = mtime
         except Exception as exc:
+            failed += 1
             print(f"ERROR {src.name}: {exc}", file=sys.stderr)
-    return built
+    return built, failed
 
 
 def main() -> int:
@@ -125,9 +127,9 @@ def main() -> int:
 
     seen: dict[Path, float] = {}
     if args.once:
-        n = scan_once(args.inbox, args.out_dir, seen)
-        print(f"Processed inbox once: {n} deck(s) built.")
-        return 0
+        n, failed = scan_once(args.inbox, args.out_dir, seen)
+        print(f"Processed inbox once: {n} deck(s) built, {failed} error(s).")
+        return 1 if failed > 0 else 0
 
     print(f"Watching {args.inbox} -> {args.out_dir} (Ctrl+C to stop)...")
     try:

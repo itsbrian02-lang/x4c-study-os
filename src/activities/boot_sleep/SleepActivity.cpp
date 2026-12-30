@@ -1039,10 +1039,8 @@ void SleepActivity::renderDefaultSleepScreen() const {
   }
 
   const bool pinned = (s_sleepPolarityMode == inkcards::kSleepModePin && s_sleepArtPinned < kSleepArtCount);
-  if (!pinned && s_sleepBagInit == 0u) (void)nextArtIndex();
-  const uint8_t idx = currentArtIndex();
+  const uint8_t idx = pinned ? currentArtIndex() : nextArtIndex();
   drawArt(renderer, idx);
-  if (!pinned) (void)nextArtIndex();
   renderer.displayBuffer(kSleepClean);
 }
 

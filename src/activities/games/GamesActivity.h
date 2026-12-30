@@ -93,8 +93,6 @@ class GamesActivity final : public Activity {
     std::string path;
     std::string title;
     std::string author;
-    std::string coverBmpPath;
-    std::string resolvedCoverPath;
     int progress = 0;
     uint32_t minutes = 0u;
     uint32_t bookHash = 0u;
@@ -104,7 +102,6 @@ class GamesActivity final : public Activity {
   std::vector<ShelfItem> shelfItems;
   std::vector<ShelfItem> shelfVisible;
   int shelfSel = 0;
-  bool shelfListView = false;    // false=Carousel (default), true=List
   uint8_t shelfFilterMode = 0u;  // 0=ALL, 1=READING (<99%), 2=READ (>=99%)
 
   // Morning Edition browser + cached EPUB headlines (heap-backed, refreshed outside render)
@@ -123,7 +120,6 @@ class GamesActivity final : public Activity {
   void savePrefs();
   void rebuildShelfView();
   void loadReadShelf();
-  void resolveShelfCovers();
   void loadMorningEditions();
   void refreshMorningHeadlines();
   void loadHighlights();

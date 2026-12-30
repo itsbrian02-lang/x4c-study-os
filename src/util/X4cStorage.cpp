@@ -126,9 +126,8 @@ bool loadSystemPrefs(inkcards::SystemPrefs& out, bool* outUsedBackup) {
 }
 
 bool saveSystemPrefs(const inkcards::SystemPrefs& prefs) {
-  const bool ok = saveWithBak("PREF", kSystemPrefsPath, kSystemPrefsBak, prefs);
-  if (ok) g_cachedThemeId = prefs.themeId == 0u ? 0u : 1u;
-  return ok;
+  g_cachedThemeId = (prefs.themeId == 0u) ? 0u : 1u;
+  return saveWithBak("PREF", kSystemPrefsPath, kSystemPrefsBak, prefs);
 }
 
 bool setActiveThemeId(uint8_t themeId) {

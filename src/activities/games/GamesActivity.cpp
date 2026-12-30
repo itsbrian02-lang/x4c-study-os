@@ -87,19 +87,6 @@ bool titlesMatch(const std::string& a, const std::string& b) {
          (sep == ' ' || sep == '-' || sep == ':' || sep == '_');
 }
 
-std::string findShelfCoverPath(const std::string& basePath, int targetH) {
-  if (basePath.empty()) return "";
-  if (Storage.exists(basePath.c_str())) return basePath;
-  const std::string pHi =
-      UITheme::getCoverThumbPath(basePath, UITheme::getInstance().getMetrics().homeCoverHeight);
-  if (!pHi.empty() && Storage.exists(pHi.c_str())) return pHi;
-  const std::string p1 = UITheme::getCoverThumbPath(basePath, targetH);
-  if (!p1.empty() && Storage.exists(p1.c_str())) return p1;
-  const std::string p2 = UITheme::getCoverThumbPath(basePath, 226);
-  if (!p2.empty() && Storage.exists(p2.c_str())) return p2;
-  return "";
-}
-
 std::string formatSpineTitle(const std::string& raw) {
   std::string s = raw;
   auto startsCi = [&](const char* pref) -> bool {
@@ -329,6 +316,16 @@ void GamesActivity::loadMorningEditions() {
       std::string iso;
       std::string lbl;
       if (!x4c::parseMorningEditionDate(buf, iso, lbl)) continue;
+      if (archived) {
+        bool alreadyActive = false;
+        for (const auto& existing : morningEditions) {
+          if (!existing.archived && existing.dateIso == iso) {
+            alreadyActive = true;
+            break;
+          }
+        }
+        if (alreadyActive) continue;
+      }
       morningEditions.push_back(MorningEditionItem{iso, lbl, std::string(dirPath) + "/" + buf, archived});
     }
     x4c::safeClose(dir);
@@ -415,7 +412,6 @@ void GamesActivity::loadReadShelf() {
     it.path = bk.path;
     it.title = bk.title.empty() ? bk.path : bk.title;
     it.author = bk.author;
-    it.coverBmpPath = bk.coverBmpPath;
     const int prog = loadBookProgress(bk.path);
     it.progress = prog > 0 ? std::min(100, prog) : 0;
     const uint32_t bh = inkcards::BookLedger::computeBookHash(bk.path, bk.title);
@@ -446,28 +442,6 @@ void GamesActivity::loadReadShelf() {
   rebuildShelfView();
 }
 
-void GamesActivity::resolveShelfCovers() {
-  if (shelfVisible.empty()) return;
-  const int n = static_cast<int>(shelfVisible.size());
-  const int idxs[3] = {shelfSel, (shelfSel + n - 1) % n, (shelfSel + 1) % n};
-  const int count = (n > 1) ? 3 : 1;
-  for (int i = 0; i < count; ++i) {
-    auto& bkItem = shelfVisible[static_cast<size_t>(idxs[i])];
-    if (!bkItem.resolvedCoverPath.empty()) continue;
-    if (bkItem.omniTotal >= 2u) {
-      const uint8_t actPart = x4c::computeActiveOmnibusPart(
-          bkItem.omniDone, bkItem.omniTotal,
-          static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress))));
-      char omniBuf[64] = {};
-      if (x4c::resolveOmnibusCoverPath(bkItem.path.c_str(), actPart, omniBuf, sizeof(omniBuf))) {
-        bkItem.resolvedCoverPath = omniBuf;
-        continue;
-      }
-    }
-    bkItem.resolvedCoverPath = findShelfCoverPath(bkItem.coverBmpPath, i == 0 ? 332 : 278);
-  }
-}
-
 void GamesActivity::rebuildShelfView() {
   shelfVisible.clear();
   for (const auto& it : shelfItems) {
@@ -478,7 +452,6 @@ void GamesActivity::rebuildShelfView() {
   }
   if (shelfSel >= static_cast<int>(shelfVisible.size())) shelfSel = 0;
   s_lastShelfSel = shelfSel;
-  resolveShelfCovers();
 }
 
 void GamesActivity::refreshDiagnosticsAssets(bool scanFreeSpace) {
@@ -568,6 +541,8 @@ void GamesActivity::show(Screen s) {
 void GamesActivity::returnFromSubScreen() {
   if (screen == Screen::ReadShelf) {
     activityManager.goHome(HomeMenuItem::FILE_BROWSER);
+  } else if (screen == Screen::MorningEdition) {
+    activityManager.goHome(HomeMenuItem::FILE_TRANSFER);
   } else {
     activityManager.popActivity();
   }
@@ -628,7 +603,6 @@ void GamesActivity::loop() {
           const int n = static_cast<int>(shelfVisible.size());
           shelfSel = (shelfSel + n - 1) % n;
           s_lastShelfSel = shelfSel;
-          resolveShelfCovers();
           requestUpdate();
         }
         return;
@@ -667,7 +641,6 @@ void GamesActivity::loop() {
           const int n = static_cast<int>(shelfVisible.size());
           shelfSel = (shelfSel + 1) % n;
           s_lastShelfSel = shelfSel;
-          resolveShelfCovers();
           requestUpdate();
         }
         return;
@@ -1165,28 +1138,6 @@ void GamesActivity::render(RenderLock&&) {
                                   EpdFontFamily::BOLD);
         renderer.drawCenteredText(SMALL_FONT_ID, std::max(148, screenH / 3 + 28), "Press Filter or Index", p.ink);
         set("Back", "", "Filter", "Index");
-        break;
-      }
-      if (shelfListView) {
-        const int first = (shelfSel / 9) * 9;
-        const int rowH = 54;
-        bool drewDivider = false;
-        for (size_t i = static_cast<size_t>(first); i < shelfVisible.size() && i < static_cast<size_t>(first + 9);
-             ++i) {
-          const auto& it = shelfVisible[i];
-          const bool done = it.progress >= 99;
-          if (!drewDivider && shelfFilterMode == 0u && i > static_cast<size_t>(first) && done &&
-              shelfVisible[i - 1u].progress < 99) {
-            renderer.fillRect(pad, y, innerW, 2, p.ink);
-            y += 6;
-            drewDivider = true;
-          }
-          const std::string tag = (done ? "* " : "") + std::to_string(it.progress) + "%";
-          x4c::drawIndexRow(renderer, pad, y, innerW, rowH, static_cast<int>(i) + 1, it.title.c_str(), tag.c_str(),
-                            static_cast<int>(i) == shelfSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
-          y += rowH;
-        }
-        set("Back", "Open", "Filter", "Shelf");
         break;
       }
 

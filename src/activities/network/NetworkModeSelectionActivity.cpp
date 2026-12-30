@@ -41,8 +41,12 @@ static_assert(sizeof(MODE_ROWS) / sizeof(MODE_ROWS[0]) == NetworkModeSelectionAc
 NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("NetworkModeSelection", renderer, mappedInput) {
   // Home shows OPDS in its Plugins slot while plugins are off and a server
-  // exists, so the row is listed here only in the other cases.
+  // exists on non-X4C builds; X4C always exposes OPDS Browser here.
+#if defined(FREEINK_DEVICE_X4CLASSIC) && FREEINK_DEVICE_X4CLASSIC
+  const bool opdsOnHome = false;
+#else
   const bool opdsOnHome = !SETTINGS.pluginsEnabled && OPDS_STORE.hasServers();
+#endif
   // Static for the screen's lifetime, so built once here rather than every
   // buildScreen() call.
   for (const ModeRow& row : MODE_ROWS) {
@@ -91,7 +95,7 @@ void NetworkModeSelectionActivity::onModeSelected(NetworkMode mode) {
 }
 
 void NetworkModeSelectionActivity::drawChrome() {
-  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  const x4c::Palette p = x4c::makePalette(x4c::cachedThemeId());
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};
@@ -103,7 +107,7 @@ void NetworkModeSelectionActivity::drawChrome() {
 void NetworkModeSelectionActivity::render(RenderLock&&) {
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  const x4c::Palette p = x4c::makePalette(x4c::cachedThemeId());
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   drawChrome();

@@ -21,28 +21,25 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int kSystemRowH = 54;
-// Row icons, indexed by SettingsSection.
-constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
-    &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
-};
-// X4C OS v14.1 SYS // SYSTEM (12 items; device, files, highlights/notes/ratings):
+constexpr int kSystemRowH = 52;
+// X4C OS SYS // SYSTEM (13 items; device, files, highlights/notes/ratings, more sections):
 // 01 File Transfer, 02 File Browser, 03 Display & Theme, 04 Reader, 05 Controls,
 // 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual,
-// 10 Highlights, 11 Field Notes, 12 Ratings Log
+// 10 Highlights, 11 Field Notes, 12 Ratings Log, 13 Device & Network
 constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
     "File Transfer",        "File Browser", "Display & Theme", "Reader",      "Controls",
     "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual", "Highlights",
-    "Field Notes",          "Ratings Log",
+    "Field Notes",          "Ratings Log",  "Device & Network",
 };
 constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
     "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper,
-    "EPUB",     "/SYNC",   "/NOTES", "LEDGER",
+    "EPUB",     "/SYNC",   "/NOTES", "LEDGER", "MORE",
 };
 constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
     SettingsSection::End,     SettingsSection::End, SettingsSection::Display, SettingsSection::Reader,
     SettingsSection::Controls, SettingsSection::End, SettingsSection::End,    SettingsSection::End,
     SettingsSection::End,     SettingsSection::End, SettingsSection::End,     SettingsSection::End,
+    SettingsSection::End,
 };
 }  // namespace
 
@@ -73,24 +70,28 @@ void SettingsListActivity::loop() {
 // Rebuilds row labels; call when entering and after a section returns (the
 // UI language may have changed).
 void SettingsListActivity::rebuildRows() {
-  for (size_t i = 0; i < SETTINGS_SECTION_COUNT; ++i) {
-    auto& item = rowItems_[i];
-    item.label = I18N.get(SETTINGS_SECTION_TITLES[i]);
-    item.icon = fui::bitmapFromIcon(*SECTION_ICONS[i]);
+  for (int i = 0; i < kSystemMenuCount; ++i) {
+    auto& item = rowItems_[static_cast<size_t>(i)];
+    item.label = kSysLabels[i];
+    item.value = kSysBadges[i];
     item.actionValue = static_cast<int16_t>(i);
   }
 }
 
 void SettingsListActivity::buildScreen(UiScreen& screen) {
-  screen.setContentMarginFromScreen(fullWidthContentMargin());
+  screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(x4c::kHeaderH + 8), 0, 52, 0});
 
   fui::ListProps props = makeListProps();
   props.items = rowItems_.data();
-  props.count = static_cast<uint16_t>(rowItems_.size());
+  props.count = static_cast<uint16_t>(kSystemMenuCount);
   props.action = ACTION_ROW;
   props.rowHeight = static_cast<int16_t>(kSystemRowH);
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+bool SettingsListActivity::handleCustomInput() {
+  return morePopup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
 void SettingsListActivity::activateIndex(const int index) {
@@ -135,14 +136,30 @@ void SettingsListActivity::activateIndex(const int index) {
   }
   if (index == 11) {
     activityManager.goToRatingsLog(true);
+    return;
+  }
+  if (index == 12) {
+    static constexpr const char* kMoreOptions[3] = {"General", "Library", "Network"};
+    morePopup.show("Device & Network", kMoreOptions, 3, 0, [this](const int idx) {
+      const SettingsSection target = (idx == 0)   ? SettingsSection::General
+                                     : (idx == 1) ? SettingsSection::Library
+                                                  : SettingsSection::Network;
+      openSection(target);
+    });
+    requestUpdate();
   }
 }
 
 void SettingsListActivity::openSection(const SettingsSection section) {
-  for (int i = 2; i < kSystemMenuCount; ++i) {
-    if (kSysSections[i] == section) {
-      nav.selected = i;
-      break;
+  if (section == SettingsSection::General || section == SettingsSection::Library ||
+      section == SettingsSection::Network) {
+    nav.selected = 12;
+  } else {
+    for (int i = 2; i < kSystemMenuCount; ++i) {
+      if (kSysSections[i] == section) {
+        nav.selected = i;
+        break;
+      }
     }
   }
   auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, section);
@@ -161,7 +178,7 @@ void SettingsListActivity::openSection(const SettingsSection section) {
 void SettingsListActivity::onBackButton() { onGoHome(); }
 
 void SettingsListActivity::drawChrome() {
-  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  const x4c::Palette p = x4c::makePalette(x4c::cachedThemeId());
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   char pctBuf[8] = {};
@@ -171,9 +188,10 @@ void SettingsListActivity::drawChrome() {
 }
 
 void SettingsListActivity::render(RenderLock&&) {
+  if (morePopup.processRender(renderer, mappedInput, isNightInk())) return;
   const int screenW = renderer.getScreenWidth();
   const int screenH = renderer.getScreenHeight();
-  const x4c::Palette p = x4c::makePalette(x4c::loadActiveThemeId());
+  const x4c::Palette p = x4c::makePalette(x4c::cachedThemeId());
   display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   drawChrome();

@@ -9,6 +9,7 @@
 #include <esp_ota_ops.h>
 
 #include "MappedInputManager.h"
+#include "activities/X4cTheme.h"
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
@@ -17,8 +18,8 @@
 
 void SdFirmwareUpdateActivity::onEnter() {
   Activity::onEnter();
-  // Build-identity marker — confirms which firmware build owns the SD update flow.
-  LOG_INF("FW", "SdFirmwareUpdateActivity build=%s %s recovery=%d", __DATE__, __TIME__, recoveryMode ? 1 : 0);
+  // Build-identity marker — confirms which firmware version owns the SD update flow.
+  LOG_INF("FW", "SdFirmwareUpdateActivity version=%s recovery=%d", x4c::kVersionStr, recoveryMode ? 1 : 0);
   state = State::PICKING;
   launchPicker();
 }

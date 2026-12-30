@@ -83,8 +83,9 @@ void BootActivity::onEnter() {
                             EpdFontFamily::BOLD);
   const int ruleW = std::min(300, w - 80);
   renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
+  const std::string bootSub = std::string(x4c::kVersionStr) + " // FIRMWARE BOOT";
   renderer.drawCenteredText(UI_10_FONT_ID, subY,
-                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v1.0 // FIRMWARE BOOT", p.ink,
+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : bootSub.c_str(), p.ink,
                             EpdFontFamily::REGULAR);
 
   const uint16_t battPct = powerManager.getBatteryPercentage();

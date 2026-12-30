@@ -139,6 +139,12 @@ def main() -> int:
     assert filtered is not None and len(filtered) == 2
     assert filtered[0] is keep_drv and filtered[1] is keep_bus
 
+    # Mixed NodeList containing explicit None alongside kept and dropped nodes.
+    mixed_with_none = _FakeNodeList([None, keep_drv, drop_drv])
+    filtered_none = prune(mixed_with_none)
+    assert filtered_none is not None and len(filtered_none) == 2
+    assert filtered_none[0] is None and filtered_none[1] is keep_drv
+
     # Single Object node whose second source (index 1, not 0) is dropped.
     multi_src_obj_drop = _FakeObjectNode([keep_bus, drop_drv])
     assert prune(multi_src_obj_drop) is None

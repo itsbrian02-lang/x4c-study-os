@@ -1244,6 +1244,53 @@ def verify_repo_integrity(manifest_path: Path, repo_root: Path = Path(".")) -> i
     return 0
 
 
+def _verify_fonts_dir(sd_root: Path, assets_root: Path) -> int:
+    """Verify fonts/Fonts case-insensitively against assets_root/fonts/manifest.json."""
+    errors = 0
+    f_manifest = assets_root / "fonts" / "manifest.json"
+    if not f_manifest.is_file():
+        return 0
+    meta = json.loads(f_manifest.read_text(encoding="utf-8"))
+    fonts_list = meta.get("fonts", [])
+    fonts_dir = None
+    if sd_root.is_dir():
+        for child in sd_root.iterdir():
+            if child.is_dir() and child.name.lower() == "fonts":
+                fonts_dir = child
+                break
+    font_files_ci = {}
+    if fonts_dir is not None:
+        for child in fonts_dir.iterdir():
+            if child.is_file():
+                font_files_ci[child.name.lower()] = child
+    is_assets_tree = sd_root.resolve() == assets_root.resolve()
+    f_ok = 0
+    f_external = 0
+    for entry in fonts_list:
+        fp = font_files_ci.get(entry["name"].lower())
+        if fp is not None and fp.is_file():
+            if fp.stat().st_size != entry["bytes"]:
+                print(f"  FONT SIZE MISMATCH: {entry['name']}")
+                errors += 1
+                continue
+            exp_sha = entry.get("sha256")
+            if exp_sha and hashlib.sha256(fp.read_bytes()).hexdigest() != exp_sha:
+                print(f"  FONT SHA MISMATCH: {entry['name']}")
+                errors += 1
+                continue
+            f_ok += 1
+        elif is_assets_tree:
+            f_external += 1
+        else:
+            print(f"  FONT WARN: {entry['name']}")
+            errors += 1
+    if is_assets_tree and f_external > 0:
+        print(f"SD FONTS: {f_ok}/{len(fonts_list)} local verified ({f_external} external payload(s) skipped for assets dir)")
+    else:
+        print(f"SD FONTS: {f_ok}/{len(fonts_list)} verified")
+    return errors
+
+
 def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) -> int:
     """Hash SD card assets against dist/sd_assets/ (incl. omni_covers/*.bmp) and verify release_manifest.json."""
     errors = verify_repo_integrity(Path("release_manifest.json"), Path("."))
@@ -1343,46 +1390,7 @@ def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) 
     else:
         print("SD OMNI COVERS: 0 present")
 
-    f_manifest = assets_root / "fonts" / "manifest.json"
-    if f_manifest.is_file():
-        meta = json.loads(f_manifest.read_text(encoding="utf-8"))
-        fonts_list = meta.get("fonts", [])
-        fonts_dir = None
-        if sd_root.is_dir():
-            for child in sd_root.iterdir():
-                if child.is_dir() and child.name.lower() == "fonts":
-                    fonts_dir = child
-                    break
-        font_files_ci = {}
-        if fonts_dir is not None:
-            for child in fonts_dir.iterdir():
-                if child.is_file():
-                    font_files_ci[child.name.lower()] = child
-        is_assets_tree = sd_root.resolve() == assets_root.resolve()
-        f_ok = 0
-        f_external = 0
-        for entry in fonts_list:
-            fp = font_files_ci.get(entry["name"].lower())
-            if fp is not None and fp.is_file():
-                if fp.stat().st_size != entry["bytes"]:
-                    print(f"  FONT SIZE MISMATCH: {entry['name']}")
-                    errors += 1
-                    continue
-                exp_sha = entry.get("sha256")
-                if exp_sha and hashlib.sha256(fp.read_bytes()).hexdigest() != exp_sha:
-                    print(f"  FONT SHA MISMATCH: {entry['name']}")
-                    errors += 1
-                    continue
-                f_ok += 1
-            elif is_assets_tree:
-                f_external += 1
-            else:
-                print(f"  FONT WARN: {entry['name']}")
-                errors += 1
-        if is_assets_tree and f_external > 0:
-            print(f"SD FONTS: {f_ok}/{len(fonts_list)} local verified ({f_external} external payload(s) skipped for assets dir)")
-        else:
-            print(f"SD FONTS: {f_ok}/{len(fonts_list)} verified")
+    errors += _verify_fonts_dir(sd_root, assets_root)
     return 1 if errors > 0 else 0
 
 
@@ -1515,6 +1523,25 @@ def run_self_test() -> int:
         missing_sd = Path(td) / "unmounted_sd"
         assert verify_sd_drive(missing_sd, Path("dist/sd_assets"), require_sd=True) == 1
         assert verify_sd_drive(missing_sd, Path("dist/sd_assets"), require_sd=False) == 0
+
+        # dist/sd_assets skips external .xtf payloads cleanly; case-insensitive Fonts/ verifies SHA-256
+        assets_dir = Path("dist/sd_assets")
+        if assets_dir.is_dir():
+            assert _verify_fonts_dir(assets_dir, assets_dir) == 0
+        syn_assets = Path(td) / "syn_assets"
+        syn_sd = Path(td) / "syn_sd"
+        (syn_assets / "fonts").mkdir(parents=True, exist_ok=True)
+        (syn_sd / "Fonts").mkdir(parents=True, exist_ok=True)
+        sample_xtf = b"XTF_TEST_BYTES"
+        (syn_sd / "Fonts" / "26-test.xtf").write_bytes(sample_xtf)
+        (syn_assets / "fonts" / "manifest.json").write_text(
+            json.dumps({"fonts": [{"name": "26-Test.xtf", "bytes": len(sample_xtf),
+                                   "sha256": hashlib.sha256(sample_xtf).hexdigest()}]}),
+            encoding="utf-8",
+        )
+        assert _verify_fonts_dir(syn_sd, syn_assets) == 0
+        (syn_sd / "Fonts" / "26-test.xtf").write_bytes(b"XTF_CORRUPTED!")
+        assert _verify_fonts_dir(syn_sd, syn_assets) == 1
 
         # Mock HTTP mid-sync HTTP 500 + corrupt .rev rejection
         new_rev = make_valid_inkr_v2(101, 4)

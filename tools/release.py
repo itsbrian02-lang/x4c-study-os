@@ -71,14 +71,24 @@ def main() -> int:
     }
 
     sleep_slots = sum(1 for k in dark_bins if re.match(r"^slot\d+\.bin$", k))
+    if sleep_slots != 12:
+        raise RuntimeError(f"Expected 12 sleep slots in {dark_dir}, found {sleep_slots}")
+    if len(ref_bins) != 4:
+        raise RuntimeError(f"Expected 4 refsheets in {ref_dir}, found {len(ref_bins)}")
+    if home_leaf["dark"]["bytes"] != 7952 or home_leaf["light"]["bytes"] != 7952:
+        raise RuntimeError(f"Unexpected home_leaf.bin size: {home_leaf}")
     preview_paths = sorted(
         list(Path("tools/sim/out").glob("*.bmp")) + list(Path("tools/sim/out").glob("*.png")),
         key=lambda p: p.name,
     )
     previews = {p.name: file_receipt(p) for p in preview_paths}
     decks = {p.name: file_receipt(p) for p in sorted(Path("decks").glob("*.deck"))}
+    if len(decks) != 8:
+        raise RuntimeError(f"Expected 8 decks, found {len(decks)}")
     manual_epub = Path("dist/sd_assets/inkcards/docs/user_manual.epub")
     docs = {"inkcards/docs/user_manual.epub": file_receipt(manual_epub)} if manual_epub.is_file() else {}
+    if not docs:
+        raise RuntimeError(f"Missing required manual EPUB: {manual_epub}")
 
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     rollback = existing.get("rollbackFirmware", {})
@@ -101,6 +111,8 @@ def main() -> int:
         "decks": decks,
     }
     sync_x4.atomic_write_text(args.manifest, json.dumps(manifest, indent=2) + "\n")
+    if sync_x4.verify_repo_integrity(args.manifest, Path(".")) != 0:
+        raise RuntimeError(f"Manifest self-verification failed for {args.manifest}")
     print(f"Wrote {args.manifest} (version={manifest['version']}, sleepSlots={sleep_slots}, refsheets={len(ref_bins)})")
     return 0
 
