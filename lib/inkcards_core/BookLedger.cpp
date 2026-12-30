@@ -39,6 +39,48 @@ uint8_t BookLedgerRecord::completedSubBookCount() const {
   return cnt;
 }
 
+void splitLegacyOmnibusSeconds(uint32_t parentSeconds, uint8_t subCount, uint16_t doneMask, uint8_t progressPct,
+                               uint32_t out[16]) {
+  for (uint8_t i = 0u; i < 16u; ++i) out[i] = 0u;
+  if (subCount < 2u) return;
+  const uint8_t count = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+  const uint8_t pct = progressPct > 100u ? 100u : progressPct;
+  uint32_t weight[16] = {};
+  uint8_t done = 0u;
+  for (uint8_t i = 0u; i < count; ++i) {
+    if ((doneMask & static_cast<uint16_t>(1u << i)) != 0u) {
+      weight[i] = 1000u;
+      ++done;
+    }
+  }
+  // Progress in thousandths of one volume beyond the completed ones: pct*count*10 - done*1000.
+  const int32_t progMilli = static_cast<int32_t>(pct) * static_cast<int32_t>(count) * 10 -
+                            static_cast<int32_t>(done) * 1000;
+  uint8_t active = 0xFFu;
+  if (pct < 99u && done < count && progMilli > 0) {
+    for (uint8_t i = 0u; i < count; ++i) {
+      if (weight[i] == 0u) {
+        active = i;  // first unfinished volume is the one being read
+        break;
+      }
+    }
+    if (active != 0xFFu) weight[active] = static_cast<uint32_t>(progMilli > 1000 ? 1000 : progMilli);
+  }
+  uint64_t total = 0u;
+  for (uint8_t i = 0u; i < count; ++i) total += weight[i];
+  if (total == 0u) return;
+  uint32_t assigned = 0u;
+  uint8_t lastWeighted = 0u;
+  for (uint8_t i = 0u; i < count; ++i) {
+    if (weight[i] == 0u) continue;
+    out[i] = static_cast<uint32_t>((static_cast<uint64_t>(parentSeconds) * weight[i]) / total);
+    assigned += out[i];
+    lastWeighted = i;
+  }
+  // Rounding remainder goes to the last weighted volume so the parts always add up to the parent.
+  out[lastWeighted] += parentSeconds - assigned;
+}
+
 void BookLedgerRecord::setTitle(const char* src) {
   if (src == title) return;
   if (src == nullptr) {
@@ -163,6 +205,31 @@ uint8_t BookLedger::rating(uint32_t bookHash) const {
   return r != nullptr ? r->rating : 0u;
 }
 
+void BookLedger::addOmnibusPartTime(uint32_t partHash, const char* title, uint32_t pages, uint32_t seconds) {
+  if (partHash == 0u) return;
+  BookLedgerRecord& r = upsertMutable(partHash, title);
+  constexpr uint32_t kMaxU32 = 0xFFFFFFFFu;
+  r.flags = static_cast<uint8_t>(r.flags | kBookFlagOmniPart);
+  r.totalSeconds = (seconds > kMaxU32 - r.totalSeconds) ? kMaxU32 : (r.totalSeconds + seconds);
+  r.pagesRead = (pages > kMaxU32 - r.pagesRead) ? kMaxU32 : (r.pagesRead + pages);
+}
+
+bool BookLedger::setOmnibusPartRating(uint32_t partHash, const char* title, uint8_t stars) {
+  if (partHash == 0u) return false;
+  BookLedgerRecord& r = upsertMutable(partHash, title);
+  r.flags = static_cast<uint8_t>(r.flags | kBookFlagOmniPart);
+  r.rating = stars > 5u ? 5u : stars;
+  return true;
+}
+
+size_t BookLedger::recordCount() const {
+  size_t n = 0u;
+  for (const auto& r : records_) {
+    if (!r.isOmniPart()) ++n;
+  }
+  return n;
+}
+
 uint8_t BookLedger::completeOmnibusSubBook(uint32_t bookHash, const char* title, uint32_t day,
                                            uint8_t subIndex, uint8_t subCount) {
   if (bookHash == 0u || subCount < 2u) return 0u;
@@ -220,7 +287,7 @@ bool BookLedger::isFinished(uint32_t bookHash) const {
 size_t BookLedger::finishedCount() const {
   size_t cnt = 0u;
   for (const auto& r : records_) {
-    if (r.isFinished()) ++cnt;
+    if (r.isFinished() && !r.isOmniPart()) ++cnt;
   }
   return cnt;
 }
@@ -228,6 +295,7 @@ size_t BookLedger::finishedCount() const {
 size_t BookLedger::totalFinishedCredits() const {
   size_t total = 0u;
   for (const auto& r : records_) {
+    if (r.isOmniPart()) continue;
     if (r.omnibusSubCount >= 2u) {
       total += static_cast<size_t>(r.completedSubBookCount());
     } else if (r.isFinished()) {
@@ -238,10 +306,15 @@ size_t BookLedger::totalFinishedCredits() const {
 }
 
 std::vector<BookLedgerRecord> BookLedger::topBooks(size_t maxCount) const {
-  const size_t keep = std::min(maxCount, records_.size());
+  std::vector<BookLedgerRecord> real;
+  real.reserve(records_.size());
+  for (const auto& r : records_) {
+    if (!r.isOmniPart()) real.push_back(r);
+  }
+  const size_t keep = std::min(maxCount, real.size());
   std::vector<BookLedgerRecord> out(keep);
   if (keep == 0u) return out;
-  std::partial_sort_copy(records_.begin(), records_.end(), out.begin(), out.end(),
+  std::partial_sort_copy(real.begin(), real.end(), out.begin(), out.end(),
                          [](const BookLedgerRecord& a, const BookLedgerRecord& b) {
                            if (a.isFinished() != b.isFinished()) return a.isFinished();
                            if (a.lastReadDay != b.lastReadDay) return a.lastReadDay > b.lastReadDay;

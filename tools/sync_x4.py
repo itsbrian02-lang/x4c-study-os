@@ -579,6 +579,7 @@ def parse_book_ledger_bytes(data: bytes) -> list[dict]:
             "pagesRead": pages_read,
             "lastReadDay": last_day,
             "finished": bool(flags & 1),
+            "omniPart": bool(flags & 4),
             "progressPercent": pct,
             "rating": rating,
             "omnibusSubCount": omni_cnt,
@@ -605,7 +606,7 @@ def parse_books_stats(rev_path: Path) -> dict | None:
         "file": rev_path.name,
         "version": version,
         "crcOk": True,
-        "recordCount": len(books),
+        "recordCount": sum(1 for b in books if not b.get("omniPart")),
         "books": books,
     }
 
@@ -1082,7 +1083,12 @@ def sync_ratings_to_calibre(
     or 41-byte truncated title prefix (BKLD v2 stores up to 41 UTF-8 bytes + NUL).
     """
     run = runner or subprocess.run
-    rated = [r for r in records if int(r.get("rating", 0)) in (1, 2, 3, 4, 5) and (r.get("title") or r.get("bookHash"))]
+    rated = [
+        r for r in records
+        if not r.get("omniPart")
+        and int(r.get("rating", 0)) in (1, 2, 3, 4, 5)
+        and (r.get("title") or r.get("bookHash"))
+    ]
     if not rated:
         return {"updated": 0, "pending": 0, "status": "no_ratings"}
 

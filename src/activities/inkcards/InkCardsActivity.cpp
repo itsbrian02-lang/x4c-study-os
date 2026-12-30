@@ -1305,8 +1305,10 @@ void InkCardsActivity::render(RenderLock&&) {
         uint32_t totalBookPages = 0u;
         uint32_t totalBookSecs = 0u;
         for (const auto& br : bookLedger.records()) {
-          totalBookPages += br.pagesRead;
-          totalBookSecs += br.totalSeconds;
+          if (!br.isOmniPart()) {
+            totalBookPages += br.pagesRead;
+            totalBookSecs += br.totalSeconds;
+          }
           if (br.rating >= 1u && br.rating <= 5u) {
             ++ratedCount;
             ratingSum += br.rating;

@@ -450,16 +450,18 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
     const bool ok = x4c::streamPlateBin(r, varPath, x, y, kPlateW, kPlateH, p.ink, isNight);
     if (ok) {
       const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
-      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, tInk);
+      const x4c::BookPlateTitleBed bed = x4c::homeBookTitleBed(coverHash);
+      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + bed.cx, y + bed.cy, bed.w, bed.h, bed.slope, true, tInk);
       if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
-        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, tInk);
+        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + bed.cx, y + 152, bed.slope, tInk);
       }
       return;
     }
     if ((coverHash % x4c::kBookEditionCount) != 0u && x4c::streamPlateBin(r, basePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
-      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, false);
+      const x4c::BookPlateTitleBed bed0 = x4c::homeBookTitleBed(0u);
+      x4c::drawTitleOnBookPlate(r, fallbackTitle, x + bed0.cx, y + bed0.cy, bed0.w, bed0.h, bed0.slope, true, false);
       if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
-        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, false);
+        x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + bed0.cx, y + 152, bed0.slope, false);
       }
       return;
     }
@@ -1258,28 +1260,36 @@ void HomeActivity::render(RenderLock&&) {
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
 
-    // Daily goal ring sits UP beside title & author on portrait (opens full right lane for progress bar).
+    // Daily goal ring sits in the lower-right open space above the progress bar so the title spans full width.
     constexpr int kRingOuterR = 40;
-    const int ringCx = infoRight - kRingOuterR;  // 420
-    const int ringCy = eyY + 70;
-    const int textW = isPortrait ? ((ringCx - kRingOuterR - 12) - infoX) : infoW;
+    const int ringCx = infoRight - kRingOuterR;             // 420
+    const int ringCy = barY - 8 - kRingOuterR;              // 202 (spans y=162..242)
+    const int ringTop = ringCy - kRingOuterR;               // 162
+    const int leftOfRingW = std::max(80, (ringCx - kRingOuterR - 10) - infoX);
+    const int textW = isPortrait ? infoW : infoW;
+
+    const bool hasOmni = (homeLastBookOmniTotal >= 2u);
+    const int omniY = barY - smallLh - 6;
+    const int teleY = hasOmni ? (omniY - smallLh - 3) : (barY - smallLh - 8);
+    const int teleW = isPortrait ? leftOfRingW : infoW;
 
     const std::string& heroTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle : bk.title;
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, heroTitle.c_str(), textW, 2);
-    int ty = eyY + smallLh + (isPortrait ? 12 : 6);
+    int ty = eyY + smallLh + (isPortrait ? 10 : 6);
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
     }
-    if (!bk.author.empty() && ty + 2 + smallLh <= barY - (homeLastBookOmniTotal >= 2u ? (2 * smallLh + 6) : (smallLh + 4))) {
-      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, textW);
-      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
+    if (!bk.author.empty() && ty + 3 + smallLh <= teleY - 4) {
+      const int authW = (isPortrait && (ty + 3 + smallLh > ringTop - 4)) ? leftOfRingW : infoW;
+      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, authW);
+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 3, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
     if (isPortrait) {
       drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 5, homeTodayMinutes, goalMin, p);
     }
 
-    // Lower right telemetry tucked directly above segmented progress bar.
+    // Lower left telemetry tucked beside the lowered goal ring, directly above the progress bar.
     const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
                                          ? homeLastBookMinutes
                                          : 0u;
@@ -1288,17 +1298,14 @@ void HomeActivity::render(RenderLock&&) {
                                     : inkcards::ReadingStats::formatDuration(matchedBookMins);
     const std::string pctLbl = std::to_string(heroProg) + "%";
     const int pctLblW = renderer.getTextWidth(SMALL_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
-    const bool hasOmni = (homeLastBookOmniTotal >= 2u);
-    const int omniY = barY - smallLh - 4;
-    const int teleY = hasOmni ? (omniY - smallLh - 1) : (barY - smallLh - 5);
-    const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, pctLbl + " · " + bookDur, infoW);
+    const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, pctLbl + " · " + bookDur, teleW);
     renderer.drawText(SMALL_FONT_ID, infoX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
     if (hasOmni) {
       const std::string omniLbl = truncateToWidth(
           renderer, SMALL_FONT_ID,
           "Book " + std::to_string(heroOmniPart > 0u ? heroOmniPart : homeLastBookOmniDone) + "/" +
               std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
-          infoW);
+          teleW);
       renderer.drawText(SMALL_FONT_ID, infoX, omniY, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
 

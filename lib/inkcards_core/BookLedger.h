@@ -39,6 +39,9 @@ constexpr size_t kBookLedgerRecordSize = 64u;
 constexpr size_t kBookLedgerTitleCap = 42u;
 constexpr uint8_t kBookFlagFinished = 1u << 0;
 constexpr uint8_t kBookFlagCountedFinished = 1u << 1;
+// Synthetic per-volume record of an omnibus (rating + reading time of ONE volume). Lives in the existing
+// flags byte [16]; excluded from library-wide aggregates so parent totals are never double-counted.
+constexpr uint8_t kBookFlagOmniPart = 1u << 2;
 constexpr uint8_t kMaxOmnibusSubBooks = 16u;
 
 inline uint16_t fullOmnibusMask(uint8_t subCount) {
@@ -59,6 +62,12 @@ inline uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount,
   return static_cast<uint8_t>(next);
 }
 
+// Splits an omnibus's legacy whole-book reading seconds across its volumes: every completed volume weighs
+// 1000, the in-progress volume weighs its progress in thousandths (0..1000). Output has 16 slots (volume i at
+// out[i]); slots past subCount are 0. Sum of out[] equals parentSeconds whenever any volume has weight.
+void splitLegacyOmnibusSeconds(uint32_t parentSeconds, uint8_t subCount, uint16_t doneMask, uint8_t progressPct,
+                               uint32_t out[16]);
+
 struct BookLedgerRecord {
   uint32_t bookHash = 0u;
   uint32_t totalSeconds = 0u;
@@ -72,6 +81,7 @@ struct BookLedgerRecord {
   char title[kBookLedgerTitleCap] = {};
 
   bool isFinished() const { return (flags & kBookFlagFinished) != 0u; }
+  bool isOmniPart() const { return (flags & kBookFlagOmniPart) != 0u; }
   uint32_t totalMinutes() const { return totalSeconds / 60u; }
   uint8_t completedSubBookCount() const;
   void setTitle(const char* src);
@@ -93,7 +103,8 @@ class BookLedger {
 
   const BookLedgerRecord* find(uint32_t bookHash) const;
   const std::vector<BookLedgerRecord>& records() const { return records_; }
-  size_t recordCount() const { return records_.size(); }
+  // Real books only (per-volume omnibus records are excluded).
+  size_t recordCount() const;
 
   bool recordSession(uint32_t bookHash, const char* title, uint32_t pagesRead, uint32_t secondsRead,
                      uint32_t day, uint8_t progressPercent, bool finished);
@@ -103,6 +114,9 @@ class BookLedger {
   bool markUnread(uint32_t bookHash);
   bool setRating(uint32_t bookHash, const char* title, uint8_t stars, uint32_t day);
   uint8_t rating(uint32_t bookHash) const;
+  // Per-volume omnibus records (flag kBookFlagOmniPart). Never touch lastReadDay / finished state.
+  void addOmnibusPartTime(uint32_t partHash, const char* title, uint32_t pages, uint32_t seconds);
+  bool setOmnibusPartRating(uint32_t partHash, const char* title, uint8_t stars);
 
   uint8_t completeOmnibusSubBook(uint32_t bookHash, const char* title, uint32_t day,
                                  uint8_t subIndex, uint8_t subCount);

@@ -195,6 +195,10 @@ void GamesActivity::loadRatingsLog() {
     if (br.omnibusSubCount < 2u) continue;
     const uint8_t doneCount = br.completedSubBookCount();
     if (doneCount > 0u) {
+      // Per-volume reading time: exact once tracked; otherwise a proportional estimate of the legacy total.
+      uint32_t legacySplit[16] = {};
+      inkcards::splitLegacyOmnibusSeconds(br.totalSeconds, br.omnibusSubCount, br.omnibusDoneMask,
+                                          br.progressPercent, legacySplit);
       for (uint8_t partIdx = 0u; partIdx < br.omnibusSubCount; ++partIdx) {
         if ((br.omnibusDoneMask & static_cast<uint16_t>(1u << static_cast<unsigned>(partIdx))) == 0u) continue;
         const uint8_t part = static_cast<uint8_t>(partIdx + 1u);
@@ -213,7 +217,9 @@ void GamesActivity::loadRatingsLog() {
         le.bookHash = subHash;
         le.parentHash = br.bookHash;
         le.title = std::move(subTitle);
-        le.minutes = br.totalMinutes() / static_cast<uint32_t>(doneCount);
+        const bool tracked = (subRec != nullptr && subRec->totalSeconds > 0u);
+        le.minutes = tracked ? subRec->totalMinutes() : (legacySplit[partIdx] / 60u);
+        le.minutesEstimated = !tracked;
         le.rating = r;
         le.progress = 100u;
         le.finished = true;
@@ -240,6 +246,7 @@ void GamesActivity::loadRatingsLog() {
   // Pass 2: regular finished/rated books (skip synthetic sub-book rating records already expanded above).
   for (const auto& br : ledger.records()) {
     if (br.omnibusSubCount >= 2u) continue;
+    if (br.isOmniPart()) continue;
     if (std::find(expandedSubHashes.begin(), expandedSubHashes.end(), br.bookHash) != expandedSubHashes.end()) {
       continue;
     }
@@ -312,8 +319,8 @@ void GamesActivity::applySelectedRating(uint8_t stars) {
   inkcards::BookLedger ledger;
   (void)x4c::loadBookLedger(ledger);
   if (target.omniPart >= 1u) {
-    // day = 0 prevents zero-minute sub-book rating entries from crowding topBooks().
-    (void)ledger.setRating(target.bookHash, target.title.c_str(), stars, 0u);
+    // day = 0 and the part flag keep per-volume records out of topBooks() and library-wide totals.
+    (void)ledger.setOmnibusPartRating(target.bookHash, target.title.c_str(), stars);
     if (target.omniPart == 1u && target.parentHash != 0u) {
       const auto* pRec = ledger.find(target.parentHash);
       if (pRec != nullptr && pRec->rating != 0u) {
@@ -1120,7 +1127,12 @@ void GamesActivity::render(RenderLock&&) {
         } else if (le.finished) {
           badge += "DONE ";
         }
-        badge += (le.minutes == 0u ? std::string("<1m") : inkcards::ReadingStats::formatDuration(le.minutes));
+        if (le.minutes == 0u) {
+          badge += "<1m";
+        } else {
+          if (le.minutesEstimated) badge += "~";
+          badge += inkcards::ReadingStats::formatDuration(le.minutes);
+        }
         x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, le.title.c_str(), badge.c_str(),
                           i == ratingsSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
         y += rowH;

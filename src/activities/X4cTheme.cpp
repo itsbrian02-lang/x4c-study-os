@@ -1353,10 +1353,10 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
     int gapY;
     int boldX;
   };
-  static constexpr FitCfg kCfgs2[4] = {{2, 2, 4, 0}, {1, 2, 4, 1}, {1, 1, 3, 1}, {1, 1, 3, 0}};
+  static constexpr FitCfg kCfgs2[5] = {{2, 2, 4, 0}, {1, 2, 4, 1}, {1, 1, 3, 1}, {1, 1, 3, 0}, {1, 1, 2, 0}};
   static constexpr FitCfg kCfgs1[3] = {{1, 2, 4, 1}, {1, 1, 3, 0}, {1, 1, 2, 0}};
   const FitCfg* cfgs = allowScale2 ? kCfgs2 : kCfgs1;
-  const int cfgCount = allowScale2 ? 4 : 3;
+  const int cfgCount = allowScale2 ? 5 : 3;
 
   char lines[4][32] = {};
   int lineCount = 0;
@@ -1539,6 +1539,23 @@ const char* spinePlatePath(bool isNight, uint32_t bookHash) {
 bool bookPlateUsesBlackTitle(uint32_t bookHash) {
   const uint32_t v = bookHash % kBookEditionCount;
   return v == 1u || v == 5u;
+}
+
+BookPlateTitleBed homeBookTitleBed(uint32_t coverHash) {
+  switch (coverHash % kBookEditionCount) {
+    case 1u:
+      return BookPlateTitleBed{85, 103, 60, 40, -0.167f};
+    case 2u:
+      return BookPlateTitleBed{92, 95, 56, 32, -0.161f};
+    case 3u:
+      return BookPlateTitleBed{85, 103, 58, 38, -0.138f};
+    case 4u:
+      return BookPlateTitleBed{86, 105, 53, 34, -0.151f};
+    case 5u:
+      return BookPlateTitleBed{84, 100, 60, 38, -0.167f};
+    default:
+      return BookPlateTitleBed{84, 97, 66, 44, -0.195f};
+  }
 }
 
 bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int targetH, bool ink,

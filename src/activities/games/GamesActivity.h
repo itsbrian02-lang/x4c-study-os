@@ -70,6 +70,7 @@ class GamesActivity final : public Activity {
     std::string title;
     std::string path;
     uint32_t minutes = 0u;
+    bool minutesEstimated = false;  // legacy per-volume estimate (shown with a leading ~)
     uint8_t rating = 0u;
     uint8_t progress = 0u;
     bool finished = false;

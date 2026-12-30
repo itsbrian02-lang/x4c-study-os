@@ -382,7 +382,42 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
   const uint8_t omniSubCount = (bookHash != 0u) ? loadOmnibusSubCount(bookHash) : 0u;
   uint8_t newlySubFinished = 0u;
   if (omniSubCount >= 2u) {
+    const auto* prevRec = ledger.find(bookHash);
+    const uint8_t prevDone = (prevRec != nullptr) ? prevRec->completedSubBookCount() : 0u;
+    const uint16_t prevMask = (prevRec != nullptr) ? prevRec->omnibusDoneMask : 0u;
+    const uint32_t prevSeconds = (prevRec != nullptr) ? prevRec->totalSeconds : 0u;
+    const uint8_t prevPct = (prevRec != nullptr) ? prevRec->progressPercent : 0u;
     newlySubFinished = ledger.syncOmnibusProgress(bookHash, title, effDay, pct, omniSubCount);
+    const auto* nowRec = ledger.find(bookHash);
+    const uint8_t doneNow = (nowRec != nullptr) ? nowRec->completedSubBookCount() : prevDone;
+    // Credit the session to ONE volume: the first volume finished during it, else the volume being read.
+    const uint8_t part = (newlySubFinished > 0u)
+                             ? static_cast<uint8_t>(std::min<unsigned>(prevDone + 1u, omniSubCount))
+                             : inkcards::computeActiveOmnibusPart(doneNow, omniSubCount, pct);
+    // One-time migration: before per-volume tracking only the whole-book total existed. Freeze a
+    // proportional estimate into the volume records so later sessions add exact time on top of it.
+    bool anyPartTracked = false;
+    for (uint8_t i = 1u; i <= omniSubCount && !anyPartTracked; ++i) {
+      anyPartTracked = ledger.find(x4c::computeOmnibusPartHash(bookHash, i)) != nullptr &&
+                       ledger.find(x4c::computeOmnibusPartHash(bookHash, i))->totalSeconds > 0u;
+    }
+    if (!anyPartTracked && prevSeconds > 0u) {
+      uint32_t legacy[16] = {};
+      inkcards::splitLegacyOmnibusSeconds(prevSeconds, omniSubCount, prevMask, prevPct, legacy);
+      for (uint8_t i = 0u; i < omniSubCount; ++i) {
+        if (legacy[i] == 0u) continue;
+        std::string legacyTitle;
+        (void)x4c::loadOmnibusMeta(bookHash, static_cast<uint8_t>(i + 1u), legacyTitle);
+        ledger.addOmnibusPartTime(x4c::computeOmnibusPartHash(bookHash, static_cast<uint8_t>(i + 1u)),
+                                  legacyTitle.empty() ? title : legacyTitle.c_str(), 0u, legacy[i]);
+      }
+    }
+    if (part >= 1u) {
+      std::string partTitle;
+      (void)x4c::loadOmnibusMeta(bookHash, part, partTitle);
+      ledger.addOmnibusPartTime(x4c::computeOmnibusPartHash(bookHash, part),
+                                partTitle.empty() ? title : partTitle.c_str(), pages, seconds);
+    }
     (void)ledger.recordSession(bookHash, title, pages, seconds, effDay, pct, false);
   }
   const bool newlyFinished =
