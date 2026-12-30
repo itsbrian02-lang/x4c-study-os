@@ -1,0 +1,103 @@
+#include "StudyEngine.h"
+
+#include <algorithm>
+
+namespace inkcards {
+
+ClozeResult parseCloze(const std::string& input) {
+  ClozeResult res;
+  res.maskedPrompt = input;
+  const size_t openPos = input.find("{{c");
+  if (openPos == std::string::npos) return res;
+  const size_t sep1 = input.find("::", openPos);
+  if (sep1 == std::string::npos) return res;
+  const size_t closePos = input.find("}}", sep1 + 2u);
+  if (closePos == std::string::npos) return res;
+
+  const std::string inner = input.substr(sep1 + 2u, closePos - (sep1 + 2u));
+  if (inner.empty()) return res;
+
+  const size_t hintSep = inner.find("::");
+  if (hintSep != std::string::npos) {
+    res.answerText = inner.substr(0u, hintSep);
+    res.clozeHint = inner.substr(hintSep + 2u);
+  } else {
+    res.answerText = inner;
+  }
+  const std::string placeholder = res.clozeHint.empty() ? "[...]" : ("[" + res.clozeHint + "]");
+  res.maskedPrompt = input.substr(0u, openPos) + placeholder + input.substr(closePos + 2u);
+  res.hasCloze = !res.answerText.empty();
+  return res;
+}
+
+uint8_t computeReadinessScore(const ReadinessInputs& in) {
+  if (in.totalCards == 0u) return 0u;
+  const uint32_t reviews = in.totalReps + in.totalLapses;
+  const uint32_t maturity = std::min<uint32_t>(50u, (in.masteredCards * 50u) / in.totalCards);
+  const uint32_t accuracy = reviews > 0u ? std::min<uint32_t>(35u, (in.totalReps * 35u) / reviews) : 0u;
+  const uint32_t streakPts = std::min<uint32_t>(15u, in.streakDays * 2u + (reviews > 0u ? 1u : 0u));
+  return static_cast<uint8_t>(std::min<uint32_t>(100u, maturity + accuracy + streakPts));
+}
+
+void filterWeakCardIndices(const std::vector<uint32_t>& cardIds, const ReviewStore& store,
+                           std::vector<uint32_t>& outIndices) {
+  outIndices.clear();
+  for (size_t i = 0; i < cardIds.size(); ++i) {
+    const CardSchedule* sched = store.find(cardIds[i]);
+    if (sched == nullptr) continue;
+    if (sched->lapses > 0u || sched->lastGrade <= GRADE_HARD) {
+      outIndices.push_back(static_cast<uint32_t>(i));
+    }
+  }
+}
+
+void ExamSession::start(uint32_t qCount, uint32_t limitSec, uint32_t startSec) {
+  totalQuestions_ = qCount;
+  answered_ = 0u;
+  correct_ = 0u;
+  limitSec_ = limitSec;
+  startSec_ = startSec;
+  endSec_ = startSec;
+  finished_ = false;
+  missed_.clear();
+}
+
+void ExamSession::recordAnswer(uint32_t cardIndex, bool isCorrect) {
+  if (finished_) return;
+  ++answered_;
+  if (isCorrect) {
+    ++correct_;
+  } else {
+    missed_.push_back(cardIndex);
+  }
+}
+
+void ExamSession::finish(uint32_t endSec) {
+  finished_ = true;
+  endSec_ = endSec >= startSec_ ? endSec : startSec_;
+}
+
+uint32_t ExamSession::elapsedSeconds(uint32_t nowSec) const {
+  const uint32_t ref = finished_ ? endSec_ : nowSec;
+  return ref >= startSec_ ? (ref - startSec_) : 0u;
+}
+
+uint32_t ExamSession::remainingSeconds(uint32_t nowSec) const {
+  const uint32_t el = elapsedSeconds(nowSec);
+  return el < limitSec_ ? (limitSec_ - el) : 0u;
+}
+
+bool ExamSession::isExpired(uint32_t nowSec) const { return limitSec_ > 0u && elapsedSeconds(nowSec) >= limitSec_; }
+
+uint32_t ExamSession::avgSecPerQuestion(uint32_t nowSec) const {
+  if (answered_ == 0u) return 0u;
+  return elapsedSeconds(nowSec) / answered_;
+}
+
+uint8_t ExamSession::scorePercent() const {
+  const uint32_t denom = totalQuestions_ > 0u ? totalQuestions_ : answered_;
+  if (denom == 0u) return 0u;
+  return static_cast<uint8_t>(std::min<uint32_t>(100u, (correct_ * 100u) / denom));
+}
+
+}  // namespace inkcards

@@ -1,0 +1,366 @@
+#include "BookLedger.h"
+
+#include <algorithm>
+
+#include "Fnv.h"
+#include "InkCardsSerialization.h"
+
+namespace inkcards {
+
+namespace {
+
+uint32_t readU32Le(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+uint16_t readU16Le(const uint8_t* p) {
+  return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8));
+}
+
+void writeU32Le(uint8_t* p, uint32_t v) {
+  p[0] = static_cast<uint8_t>(v & 0xFFu);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+  p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+  p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+}
+
+void writeU16Le(uint8_t* p, uint16_t v) {
+  p[0] = static_cast<uint8_t>(v & 0xFFu);
+  p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+}
+
+std::string normalizeKey(const std::string& raw) {
+  size_t a = 0u;
+  size_t b = raw.size();
+  while (a < b && (raw[a] == ' ' || raw[a] == '\t' || raw[a] == '\r' || raw[a] == '\n')) ++a;
+  while (b > a && (raw[b - 1u] == ' ' || raw[b - 1u] == '\t' || raw[b - 1u] == '\r' || raw[b - 1u] == '\n')) --b;
+  std::string out;
+  out.reserve(b - a);
+  for (size_t i = a; i < b; ++i) {
+    char c = raw[i];
+    if (c == '\\') c = '/';
+    const unsigned char uc = static_cast<unsigned char>(c);
+    if (uc >= 'A' && uc <= 'Z') c = static_cast<char>(uc - 'A' + 'a');
+    out.push_back(c);
+  }
+  return out;
+}
+
+}  // namespace
+
+uint8_t BookLedgerRecord::completedSubBookCount() const {
+  uint8_t cnt = 0u;
+  const uint8_t limit = omnibusSubCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : omnibusSubCount;
+  for (uint8_t i = 0u; i < limit; ++i) {
+    if ((omnibusDoneMask & static_cast<uint16_t>(1u << i)) != 0u) ++cnt;
+  }
+  return cnt;
+}
+
+void BookLedgerRecord::setTitle(const char* src) {
+  std::memset(title, 0, sizeof(title));
+  if (src == nullptr) return;
+  size_t i = 0u;
+  while (i + 1u < kBookLedgerTitleCap && src[i] != '\0') {
+    title[i] = src[i];
+    ++i;
+  }
+  title[i] = '\0';
+}
+
+void BookLedger::reset() { records_.clear(); }
+
+uint32_t BookLedger::computeBookHash(const std::string& path, const std::string& title) {
+  const std::string key = !path.empty() ? normalizeKey(path) : normalizeKey(title);
+  if (key.empty()) return 0u;
+  const uint32_t h = fnv1a32(key);
+  return h == 0u ? 1u : h;
+}
+
+size_t BookLedger::lowerBound(uint32_t bookHash) const {
+  size_t lo = 0u;
+  size_t hi = records_.size();
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2u;
+    if (records_[mid].bookHash < bookHash) {
+      lo = mid + 1u;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+BookLedgerRecord& BookLedger::upsertMutable(uint32_t bookHash, const char* title) {
+  const size_t i = lowerBound(bookHash);
+  if (i >= records_.size() || records_[i].bookHash != bookHash) {
+    BookLedgerRecord rec;
+    rec.bookHash = bookHash;
+    rec.setTitle(title);
+    records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(i), rec);
+  }
+  BookLedgerRecord& r = records_[i];
+  if (title != nullptr && title[0] != '\0') {
+    r.setTitle(title);
+  }
+  return r;
+}
+
+const BookLedgerRecord* BookLedger::find(uint32_t bookHash) const {
+  if (bookHash == 0u) return nullptr;
+  const size_t i = lowerBound(bookHash);
+  if (i < records_.size() && records_[i].bookHash == bookHash) return &records_[i];
+  return nullptr;
+}
+
+bool BookLedger::recordSession(uint32_t bookHash, const char* title, uint32_t pagesRead, uint32_t secondsRead,
+                               uint32_t day, uint8_t progressPercent, bool finished) {
+  if (bookHash == 0u) return false;
+  BookLedgerRecord& r = upsertMutable(bookHash, title);
+  const uint32_t maxU32 = 0xFFFFFFFFu;
+  r.totalSeconds = (secondsRead > maxU32 - r.totalSeconds) ? maxU32 : (r.totalSeconds + secondsRead);
+  r.pagesRead = (pagesRead > maxU32 - r.pagesRead) ? maxU32 : (r.pagesRead + pagesRead);
+  if (day > r.lastReadDay) r.lastReadDay = day;
+  const uint8_t clampedPct = progressPercent > 100u ? 100u : progressPercent;
+  if (clampedPct > r.progressPercent) r.progressPercent = clampedPct;
+  if (finished) {
+    r.flags = static_cast<uint8_t>(r.flags | kBookFlagFinished);
+    if ((r.flags & kBookFlagCountedFinished) == 0u) {
+      r.flags = static_cast<uint8_t>(r.flags | kBookFlagCountedFinished);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool BookLedger::markFinished(uint32_t bookHash, const char* title, uint32_t day) {
+  if (bookHash == 0u) return false;
+  BookLedgerRecord& r = upsertMutable(bookHash, title);
+  if (day > r.lastReadDay) r.lastReadDay = day;
+  r.progressPercent = 100u;
+  r.flags = static_cast<uint8_t>(r.flags | kBookFlagFinished);
+  if ((r.flags & kBookFlagCountedFinished) == 0u) {
+    r.flags = static_cast<uint8_t>(r.flags | kBookFlagCountedFinished);
+    return true;
+  }
+  return false;
+}
+
+bool BookLedger::markUnread(uint32_t bookHash) {
+  if (bookHash == 0u) return false;
+  const size_t i = lowerBound(bookHash);
+  if (i >= records_.size() || records_[i].bookHash != bookHash) return false;
+  BookLedgerRecord& r = records_[i];
+  const bool wasFinished = r.isFinished();
+  const bool hadMask = r.omnibusSubCount >= 2u && r.omnibusDoneMask != 0u;
+  if (!wasFinished && !hadMask) return false;
+  r.flags = static_cast<uint8_t>(r.flags & static_cast<uint8_t>(~(kBookFlagFinished | kBookFlagCountedFinished)));
+  if (r.omnibusSubCount >= 2u) {
+    r.omnibusDoneMask = 0u;
+  }
+  return true;
+}
+
+bool BookLedger::setRating(uint32_t bookHash, const char* title, uint8_t stars, uint32_t day) {
+  if (bookHash == 0u) return false;
+  BookLedgerRecord& r = upsertMutable(bookHash, title);
+  const uint8_t clamped = stars > 5u ? 5u : stars;
+  r.rating = clamped;
+  if (day > r.lastReadDay) r.lastReadDay = day;
+  return true;
+}
+
+uint8_t BookLedger::rating(uint32_t bookHash) const {
+  const BookLedgerRecord* r = find(bookHash);
+  return r != nullptr ? r->rating : 0u;
+}
+
+uint8_t BookLedger::completeOmnibusSubBook(uint32_t bookHash, const char* title, uint32_t day,
+                                           uint8_t subIndex, uint8_t subCount) {
+  if (bookHash == 0u || subCount < 2u) return 0u;
+  const uint8_t clampedCount = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+  if (subIndex >= clampedCount) return 0u;
+  BookLedgerRecord& r = upsertMutable(bookHash, title);
+  if (day > r.lastReadDay) r.lastReadDay = day;
+  if (clampedCount > r.omnibusSubCount) r.omnibusSubCount = clampedCount;
+  const uint16_t bit = static_cast<uint16_t>(1u << subIndex);
+  if ((r.omnibusDoneMask & bit) != 0u) return 0u;
+  r.omnibusDoneMask = static_cast<uint16_t>(r.omnibusDoneMask | bit);
+  const uint16_t allMask =
+      (clampedCount >= 16u) ? static_cast<uint16_t>(0xFFFFu) : static_cast<uint16_t>((1u << clampedCount) - 1u);
+  if ((r.omnibusDoneMask & allMask) == allMask) {
+    r.flags = static_cast<uint8_t>(r.flags | kBookFlagFinished | kBookFlagCountedFinished);
+    r.progressPercent = 100u;
+  }
+  return 1u;
+}
+
+uint8_t BookLedger::syncOmnibusProgress(uint32_t bookHash, const char* title, uint32_t day,
+                                        uint8_t progressPct, uint8_t subCount) {
+  if (bookHash == 0u || subCount < 2u) return 0u;
+  const uint8_t clampedCount = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+  const uint8_t clampedPct = progressPct > 100u ? 100u : progressPct;
+  const uint8_t doneCount = static_cast<uint8_t>((static_cast<uint32_t>(clampedPct) * clampedCount) / 100u);
+  uint8_t newlyCompleted = 0u;
+  for (uint8_t i = 0u; i < doneCount; ++i) {
+    newlyCompleted = static_cast<uint8_t>(
+        newlyCompleted + completeOmnibusSubBook(bookHash, title, day, i, clampedCount));
+  }
+  return newlyCompleted;
+}
+
+bool BookLedger::isFinished(uint32_t bookHash) const {
+  const BookLedgerRecord* r = find(bookHash);
+  return r != nullptr && r->isFinished();
+}
+
+size_t BookLedger::finishedCount() const {
+  size_t cnt = 0u;
+  for (const auto& r : records_) {
+    if (r.isFinished()) ++cnt;
+  }
+  return cnt;
+}
+
+size_t BookLedger::totalFinishedCredits() const {
+  size_t total = 0u;
+  for (const auto& r : records_) {
+    if (r.omnibusSubCount >= 2u) {
+      total += static_cast<size_t>(r.completedSubBookCount());
+    } else if (r.isFinished()) {
+      ++total;
+    }
+  }
+  return total;
+}
+
+std::vector<BookLedgerRecord> BookLedger::topBooks(size_t maxCount) const {
+  std::vector<BookLedgerRecord> out = records_;
+  std::sort(out.begin(), out.end(), [](const BookLedgerRecord& a, const BookLedgerRecord& b) {
+    if (a.isFinished() != b.isFinished()) return a.isFinished();
+    if (a.lastReadDay != b.lastReadDay) return a.lastReadDay > b.lastReadDay;
+    if (a.totalSeconds != b.totalSeconds) return a.totalSeconds > b.totalSeconds;
+    return a.bookHash < b.bookHash;
+  });
+  if (out.size() > maxCount) out.resize(maxCount);
+  return out;
+}
+
+bool BookLedger::verifyCrc(ByteReader& r) {
+  const uint32_t sz = r.size();
+  if (sz < kBookLedgerHeaderSize + 4u || !r.seek(0u)) return false;
+  uint8_t hdr[kBookLedgerHeaderSize] = {};
+  if (r.read(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
+  for (size_t i = 0u; i < 4u; ++i) {
+    if (hdr[i] != kBookLedgerMagic[i]) return false;
+  }
+  if (hdr[4] != kBookLedgerVersionV1 && hdr[4] != kBookLedgerVersion) return false;
+  const uint16_t count = readU16Le(&hdr[6]);
+  if (sz != expectedSerializedSize(count)) return false;
+
+  const uint32_t payloadLen = sz - 4u;
+  if (!r.seek(0u)) return false;
+  uint8_t chunk[64] = {};
+  uint32_t rem = payloadLen;
+  uint32_t crc = 0xFFFFFFFFu;
+  while (rem > 0u) {
+    const size_t want = rem < sizeof(chunk) ? static_cast<size_t>(rem) : sizeof(chunk);
+    const size_t got = r.read(chunk, want);
+    if (got == 0u) return false;
+    crc = crc32Update(crc, chunk, got);
+    rem -= static_cast<uint32_t>(got);
+  }
+  uint8_t crcBuf[4] = {};
+  if (r.read(crcBuf, 4u) != 4u) return false;
+  return crc32Finalize(crc) == readU32Le(crcBuf);
+}
+
+bool BookLedger::load(ByteReader& r) {
+  reset();
+  if (!verifyCrc(r)) return false;
+  if (!r.seek(0u)) return false;
+  uint8_t hdr[kBookLedgerHeaderSize] = {};
+  if (r.read(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
+  const uint8_t ver = hdr[4];
+  const uint16_t count = readU16Le(&hdr[6]);
+  std::vector<BookLedgerRecord> parsed;
+  parsed.reserve(count);
+  uint32_t prevHash = 0u;
+  uint8_t raw[kBookLedgerRecordSize] = {};
+  for (uint16_t i = 0u; i < count; ++i) {
+    if (r.read(raw, sizeof(raw)) != sizeof(raw)) return false;
+    BookLedgerRecord rec;
+    rec.bookHash = readU32Le(&raw[0]);
+    rec.totalSeconds = readU32Le(&raw[4]);
+    rec.pagesRead = readU32Le(&raw[8]);
+    rec.lastReadDay = readU32Le(&raw[12]);
+    rec.flags = raw[16];
+    rec.progressPercent = raw[17] > 100u ? 100u : raw[17];
+    if (ver == kBookLedgerVersionV1) {
+      rec.rating = 0u;
+      rec.omnibusSubCount = 0u;
+      rec.omnibusDoneMask = 0u;
+      std::memcpy(rec.title, &raw[20], kBookLedgerTitleCap);
+      rec.title[kBookLedgerTitleCap - 1u] = '\0';
+    } else {
+      rec.rating = raw[18] > 5u ? 5u : raw[18];
+      rec.omnibusSubCount = raw[19] > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : raw[19];
+      rec.omnibusDoneMask = readU16Le(&raw[20]);
+      std::memcpy(rec.title, &raw[22], kBookLedgerTitleCap);
+      rec.title[kBookLedgerTitleCap - 1u] = '\0';
+    }
+    if (i > 0u && rec.bookHash <= prevHash) return false;
+    prevHash = rec.bookHash;
+    parsed.push_back(rec);
+  }
+  records_ = std::move(parsed);
+  return true;
+}
+
+bool BookLedger::loadWithBackup(ByteReader& primary, ByteReader* backup, BookLedger& out, bool& usedBackup) {
+  usedBackup = false;
+  if (out.load(primary)) return true;
+  if (backup != nullptr && out.load(*backup)) {
+    usedBackup = true;
+    return true;
+  }
+  out.reset();
+  return false;
+}
+
+bool BookLedger::save(ByteWriter& w) const {
+  if (records_.size() > 0xFFFFu) return false;
+  const uint16_t count = static_cast<uint16_t>(records_.size());
+  uint8_t hdr[kBookLedgerHeaderSize] = {};
+  for (size_t i = 0u; i < 4u; ++i) hdr[i] = kBookLedgerMagic[i];
+  hdr[4] = kBookLedgerVersion;
+  hdr[5] = 0u;
+  writeU16Le(&hdr[6], count);
+  writeU32Le(&hdr[8], 0u);
+  uint32_t crc = crc32Update(0xFFFFFFFFu, hdr, sizeof(hdr));
+  if (w.write(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
+
+  uint8_t raw[kBookLedgerRecordSize] = {};
+  for (const auto& rec : records_) {
+    std::memset(raw, 0, sizeof(raw));
+    writeU32Le(&raw[0], rec.bookHash);
+    writeU32Le(&raw[4], rec.totalSeconds);
+    writeU32Le(&raw[8], rec.pagesRead);
+    writeU32Le(&raw[12], rec.lastReadDay);
+    raw[16] = rec.flags;
+    raw[17] = rec.progressPercent > 100u ? 100u : rec.progressPercent;
+    raw[18] = rec.rating > 5u ? 5u : rec.rating;
+    raw[19] = rec.omnibusSubCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : rec.omnibusSubCount;
+    writeU16Le(&raw[20], rec.omnibusDoneMask);
+    std::memcpy(&raw[22], rec.title, kBookLedgerTitleCap);
+    raw[22u + kBookLedgerTitleCap - 1u] = '\0';
+    crc = crc32Update(crc, raw, sizeof(raw));
+    if (w.write(raw, sizeof(raw)) != sizeof(raw)) return false;
+  }
+  uint8_t crcBuf[4] = {};
+  writeU32Le(crcBuf, crc32Finalize(crc));
+  return w.write(crcBuf, 4u) == 4u;
+}
+
+}  // namespace inkcards

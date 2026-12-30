@@ -1,0 +1,118 @@
+// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
+// Supports reading legacy v1 (128 B) & v2 (256 B) and writing v3 (320 B) seamlessly.
+// v3 binary layout (little-endian, fixed size = 320 bytes):
+//   [0..3]     magic "RDST"
+//   [4]        version = 3
+//   [5]        lastBookPercent (0..100)
+//   [6..7]     booksStarted (u16)
+//   [8..9]     booksFinished (u16)
+//   [10..11]   lastFinishedBookHash low16 (u16, legacy single-book dedupe)
+//   [12..15]   totalPages (u32)
+//   [16..19]   totalMinutes (u32)
+//   [20..23]   lastReadDay (u32)
+//   [24..27]   streakDays low16 | bestStreakDays high16 (u32)
+//   [28..31]   todayPages (u32)
+//   [32..45]   pagesPerDay[7] (7 * u16, [6] = today, [0] = 6 days ago)
+//   [46..109]  lastBookTitle[64] (NUL-terminated UTF-8)
+//   [110..113] lastBookMinutes (u32)
+//   [114..117] lastBookSeconds (u32)
+//   [118..119] dailyGoalMinutes (u16, default 60)
+//   [120..123] todayMinutes (u32)
+//   [124..137] minsPerDay[7] (7 * u16, [6] = today)
+//   [138..197] pagesPerDay30[30] (30 * u16, [29] = today)
+//   [198..221] yearlyPages[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
+//   [222..245] yearlyMinutes[12] (12 * u16, Gregorian month 0..11 = Jan..Dec)
+//   [246..249] monthlyMinutes (u32, cached sum of minsPerDay30)
+//   [250..251] lastFinishedBookHash high16 (u16)
+//   [252..311] minsPerDay30[30] (30 * u16 ring buffer indexed by day % 30)
+//   [312..315] lastKnownEpochDay (u32, persisted valid RTC day for offline reboots)
+//   [316..319] IEEE 802.3 CRC32 over bytes [0..315]
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include "ByteStream.h"
+
+namespace inkcards {
+
+constexpr uint8_t kReadingStatsMagic[4] = {'R', 'D', 'S', 'T'};
+constexpr uint8_t kReadingStatsVersionV1 = 1u;
+constexpr uint8_t kReadingStatsVersionV2 = 2u;
+constexpr uint8_t kReadingStatsVersion = 3u;
+constexpr size_t kReadingStatsTitleCap = 64u;
+constexpr size_t kReadingStatsV1PayloadSize = 124u;
+constexpr size_t kReadingStatsV1TotalSize = 128u;
+constexpr size_t kReadingStatsV2PayloadSize = 252u;
+constexpr size_t kReadingStatsV2TotalSize = 256u;
+constexpr size_t kReadingStatsPayloadSize = 316u;
+constexpr size_t kReadingStatsTotalSize = 320u;
+constexpr uint16_t kDefaultDailyGoalMinutes = 60u;
+
+struct ReadingStats {
+  uint16_t booksStarted = 0u;
+  uint16_t booksFinished = 0u;
+  uint32_t totalPages = 0u;
+  uint32_t totalMinutes = 0u;
+  uint32_t lastReadDay = 0u;
+  uint32_t streakDays = 0u;
+  uint32_t bestStreakDays = 0u;
+  uint32_t todayPages = 0u;
+  uint32_t todayMinutes = 0u;
+  uint16_t dailyGoalMinutes = kDefaultDailyGoalMinutes;
+  uint16_t pagesPerDay[7] = {};
+  uint16_t minsPerDay[7] = {};
+  uint16_t pagesPerDay30[30] = {};
+  uint16_t minsPerDay30[30] = {};  // ring buffer indexed by day % 30
+  uint16_t yearlyPages[12] = {};
+  uint16_t yearlyMinutes[12] = {};
+  uint32_t monthlyMinutes = 0u;
+  uint32_t lastKnownEpochDay = 0u;
+  uint8_t lastBookPercent = 0u;
+  char lastBookTitle[kReadingStatsTitleCap] = {};
+  uint32_t lastBookMinutes = 0u;
+  uint32_t lastBookSeconds = 0u;
+  uint32_t lastFinishedBookHash = 0u;
+
+  void reset();
+  void setLastBookTitle(const char* title);
+  void rolloverToDay(uint32_t todayDay);
+  // Advance logical day by +1 (for offline NEW DAY command), preserving streakDays.
+  uint32_t advanceManualDay();
+  // Resolve effective epoch day: prefer valid RTC (>=10000), fallback to lastKnownEpochDay / lastReadDay offline.
+  uint32_t resolveEffectiveDay(uint32_t rtcDay) const;
+  void recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t minutesRead,
+                     const char* bookTitle, uint8_t progressPercent,
+                     bool bookFinished);
+  void recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
+                            const char* bookTitle, uint8_t progressPercent,
+                            bool bookFinished);
+
+  uint32_t weeklyPages() const;
+  uint32_t weeklyMinutes() const;
+  uint32_t monthlyPages() const;
+  uint32_t rollingMonthlyMinutes() const;
+  uint32_t averagePagesPerHour30d() const;
+  uint32_t minsForDaysAgo(uint32_t daysAgo) const;
+  uint32_t yearlyPagesSum() const;
+  uint32_t yearlyMinutesSum() const;
+  void sanitizeYearlyBuckets();
+  uint8_t goalProgressPercent() const;
+
+  static std::string formatDuration(uint32_t totalMinutes);
+  static size_t expectedSerializedSize() { return kReadingStatsTotalSize; }
+  static bool verifyCrc(ByteReader& r);
+
+  bool load(ByteReader& r);
+  static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup);
+  bool save(ByteWriter& w) const;
+};
+
+// Exact-match boilerplate filter for Morning Edition EPUB TOC headlines.
+// Rejects short headers (<18 chars), Roman-numeral prefixes ("I. ".."X. "),
+// and recurring section labels by exact trimmed lowercase equality only.
+bool isMorningEditionBoilerplate(const std::string& rawTitle);
+
+}  // namespace inkcards

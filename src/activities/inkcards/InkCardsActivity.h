@@ -1,0 +1,165 @@
+#pragma once
+#include <BookLedger.h>
+#include <DeckReader.h>
+#include <ReadingStats.h>
+#include <ReviewState.h>
+#include <Session.h>
+#include <StudyEngine.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "activities/Activity.h"
+
+// InkCards decks inside CrossPoint: SM-2 study, Cloze, Daily Brief, Timed Exam,
+// Analytics Dashboard, and Quiz modes. Quizzes never alter SM-2 intervals.
+class InkCardsActivity final : public Activity {
+  enum class Screen {
+    Decks,
+    Stats,
+    Modes,
+    Tools,
+    Settings,
+    ConfirmReset,
+    Front,
+    Back,
+    Question,
+    Feedback,
+    Results,
+    Exam,
+    ExamSummary,
+    SessionSummary,
+    Message
+  };
+  enum class Mode { Study, Choice, TrueFalse, Exam };
+
+  struct Config {
+    uint16_t dailyNewCap = 20;
+    uint16_t fullRefreshEvery = 12;
+    int flipDirection = 0;  // 0=Front->Back, 1=Back->Front, 2=Random
+    uint32_t clocklessDay = 1;
+  };
+
+  struct DeckEntry {
+    std::string filename;
+    std::string path;
+    std::string title;
+    uint32_t cardCount = 0;
+    uint32_t dueCount = 0;
+    uint32_t lastReviewDay = 0;
+  };
+
+  struct GlobalStats {
+    uint32_t totalDecks = 0;
+    uint32_t totalCards = 0;
+    uint32_t dueToday = 0;
+    uint32_t newCards = 0;
+    uint32_t learning = 0;
+    uint32_t mastered = 0;
+    uint32_t maxStreak = 0;
+    uint32_t totalReps = 0;
+    uint32_t totalLapses = 0;
+    uint32_t hardCount = 0;
+    uint32_t goodCount = 0;
+    uint32_t easyCount = 0;
+    uint8_t readiness = 0;
+    uint32_t last7Days[7] = {};  // [6] = today, [0] = 6 days ago
+  };
+
+  class FileReader final : public inkcards::ByteReader {
+   public:
+    HalFile file;
+    bool seek(uint32_t pos) override { return file && pos <= size() && file.seek(pos); }
+    uint32_t position() const override { return file ? file.position() : 0u; }
+    uint32_t size() const override { return file ? const_cast<HalFile&>(file).size() : 0u; }
+    size_t read(void* dst, size_t n) override {
+      if (!file) return 0u;
+      const int got = file.read(dst, n);
+      return got > 0 ? static_cast<size_t>(got) : 0u;
+    }
+  };
+
+  Screen screen = Screen::Decks;
+  Mode mode = Mode::Study;
+  Config config;
+  GlobalStats globalStats;
+  inkcards::ReadingStats readingStats;
+  inkcards::BookLedger bookLedger;
+  bool statsShowReading = false;
+  uint8_t statsWindowMode = 0u;  // 0=W (7d), 1=M (30d), 2=Y (12mo)
+  uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
+  bool deckShuffle = false;
+  uint8_t refreshCadenceIdx = 0u;
+  void sortDecks();
+  uint8_t uiThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
+  uint8_t lastRenderedThemeId = 0xFFu;
+  std::vector<DeckEntry> decks;
+  int deckSel = 0;
+  std::string deckKey;
+  std::string deckTitle;
+  std::string statusNotice;
+  FileReader source;
+  std::unique_ptr<inkcards::DeckReader> deck;
+  inkcards::ReviewStore store;
+  std::unique_ptr<inkcards::Session> session;
+  inkcards::Session::Snapshot lastSnap;
+  bool hasUndo = false;
+  uint32_t dayOverride = 0;
+  inkcards::DeckCard card;
+  inkcards::ClozeResult cloze;
+  bool cardReversed = false;
+  bool weakFilterMode = false;
+  std::vector<uint32_t> queue, missed;
+  size_t pos = 0;
+  int score = 0;
+  uint32_t sessionReviewed = 0;
+  uint32_t sessionGoodCount = 0;
+  uint32_t lastSessionReviewed = 0;
+  uint32_t lastSessionGoodCount = 0;
+  uint32_t modeDueCount = 0;
+  uint32_t modeNewCount = 0;
+  uint32_t modeFlaggedCount = 0;
+  uint8_t modeReadiness = 0;
+  bool hintShown = false;
+  int flipsSinceFullRefresh = 0;
+  std::string options[4];
+  int correct = 0, chosen = 0;
+  std::string message;
+
+  // Timed Exam state
+  inkcards::ExamSession exam;
+  uint32_t examStartMs = 0u;
+  uint32_t examLastDrawnMin = 9999u;
+
+  uint32_t effectiveDay() const;
+  void loadConfig();
+  bool saveConfig();
+  int releasedSlot() const;
+  void show(Screen s);
+  void fail(const char* text);
+  void scanDecks();
+  void computeGlobalStats();
+  void refreshModeStats();
+  void openDeck();
+  void startStudy(bool flaggedOnly, bool weakOnly = false);
+  void startQuiz(Mode m, std::vector<uint32_t> cards);
+  void startExam();
+  void loadStudyCard();
+  void loadQuestion();
+  void advanceDay();
+  void resetDeckProgress();
+  bool saveState();
+  int drawBlock(int font, int y, const std::string& text, int maxLines, int maxBottomY);
+  void drawProgressBar(int x, int y, int w, int h, uint32_t value, uint32_t total);
+
+ public:
+  static void openReadingStatsNext();
+  InkCardsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+      : Activity("InkCards", renderer, mappedInput) {}
+  void onEnter() override;
+  void onExit() override;
+  void loop() override;
+  void render(RenderLock&&) override;
+};
