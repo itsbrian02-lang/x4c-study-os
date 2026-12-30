@@ -1255,14 +1255,16 @@ bool LibraryListActivity::handleButtons() {
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
     if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
-    } else if (isRecentSort(sortOrder)) {
-      showRecentBookOptions(selectedEntry());
-    } else if (deleteEligible()) {
-      if (count > 0) promptDeleteBook(selectedEntry());
-    } else if (!groupsCollapsed && groupable()) {
-      collapseGroups(selectedEntry());
-    } else {
-      activateIndex(selectedEntry());
+    } else if (count > 0) {
+      if (isReadTab()) {
+        showShelfRowOptions(selectedEntry());
+      } else if (isRecentSort(sortOrder)) {
+        showRecentBookOptions(selectedEntry());
+      } else if (!groupsCollapsed) {
+        showShelfRowOptions(selectedEntry());
+      } else {
+        activateIndex(selectedEntry());
+      }
     }
     return true;
   }

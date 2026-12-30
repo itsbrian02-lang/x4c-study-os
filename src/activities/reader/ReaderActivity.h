@@ -89,6 +89,9 @@ class ReaderActivity : public Activity {
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);
   void flushReaderSession();
+  bool handleQuickHighlightLongPress();
+  bool handleFocusModeLongPress();
+  virtual void onFocusModeToggled() {}
 
  public:
   ~ReaderActivity() override = default;
@@ -98,7 +101,7 @@ class ReaderActivity : public Activity {
 
   void onEnter() override;
   void onExit() override;
-  void prepareForSleep() override;
+  void prepareForSleep(bool preserveFrame = false) override;
   void loop() override;
   void render(RenderLock&& lock) override;
 

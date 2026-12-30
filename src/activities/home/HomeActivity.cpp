@@ -972,7 +972,12 @@ void HomeActivity::loop() {
       }
       if (pick == 4) {
         quickCmdOpen = false;
-        activityManager.goToSleep(false);
+        if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
+            SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM ||
+            SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+          requestUpdateAndWait();
+        }
+        activityManager.requestDeepSleep();
         return;
       }
       return;

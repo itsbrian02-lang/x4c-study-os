@@ -1044,6 +1044,11 @@ void EpubReaderActivity::loop() {
         break;
     }
   }
+  if (!endOfBookMenuOpen && !atEndOfBook && confirmHoldMs == 0 && handleFocusModeLongPress()) {
+    automaticPageTurnActive = false;
+    pendingManualTurn = 0;
+    return;
+  }
 
   if (!endOfBookMenuOpen) {
     switch (mappedInput.homeButtonAction()) {
@@ -1152,6 +1157,12 @@ void EpubReaderActivity::loop() {
       if (queuedTurnTouch) haptic_feedback::touchAction();
       return;
     }
+  }
+
+  if (!endOfBookMenuOpen && !atEndOfBook && handleQuickHighlightLongPress()) {
+    automaticPageTurnActive = false;
+    pendingManualTurn = 0;
+    return;
   }
 
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
@@ -3804,8 +3815,20 @@ void EpubReaderActivity::restoreSavedPosition() {
   requestUpdate();
 }
 
-void EpubReaderActivity::prepareForSleep() {
-  ReaderActivity::prepareForSleep();
+void EpubReaderActivity::onFocusModeToggled() {
+  RenderLock lock;
+  if (section) {
+    rememberCurrentContentOffset();
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+  }
+  section.reset();
+  pagePrerender.valid = false;
+}
+
+void EpubReaderActivity::prepareForSleep(const bool preserveFrame) {
+  ReaderActivity::prepareForSleep(preserveFrame);
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.

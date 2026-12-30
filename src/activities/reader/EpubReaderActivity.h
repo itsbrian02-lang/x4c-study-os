@@ -307,6 +307,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int pageEndPercent() const;
   void renderBook() override;
   void onEndOfBookRendered() override;
+  void onFocusModeToggled() override;
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
@@ -315,7 +316,7 @@ class EpubReaderActivity final : public ReaderActivity {
   ~EpubReaderActivity() override;
 
   void loop() override;
-  void prepareForSleep() override;
+  void prepareForSleep(bool preserveFrame = false) override;
   void render(RenderLock&& lock) override;
 
   bool pageTurn(bool isForward) override;

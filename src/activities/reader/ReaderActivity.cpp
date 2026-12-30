@@ -274,6 +274,7 @@ void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingSta
   const int ch = 224;
   const int cx = (w - cw) / 2;
   const int cy = (h - ch) / 2;
+  display.setInverted(false);
   renderer.clearScreen(p.bgByte);
   x4c::drawCardFrame(renderer, cx, cy, cw, ch, p, true);
   x4c::drawPillTag(renderer, SMALL_FONT_ID, cx + 16, cy + 16, "SESSION COMPLETE", p.ink, p.bg, 7, 2);
@@ -460,6 +461,11 @@ void ReaderActivity::onEnter() {
   s_readStartMs = millis();
   s_readSessionPages = 0u;
   s_readStartBp = -1;
+  s_focusMode = false;
+  s_hlBannerUntilMs = 0u;
+  s_focusBannerUntilMs = 0u;
+  s_lastHlUndoUntilMs = 0u;
+  s_lastHlEntry.clear();
   s_readerThemeId = x4c::loadActiveThemeId();
   // Force a single clean FULL_REFRESH on Night Ink entry or theme polarity change (keeps turn cadence unchanged).
   if (s_readerThemeId == 1u || s_readerLastThemeId != s_readerThemeId) {
@@ -533,11 +539,17 @@ void ReaderActivity::onExit() {
   APP_STATE.readerActivityLoadCount = 0;
   APP_STATE.saveToFile();
 
+  s_focusMode = false;
+  s_focusBannerUntilMs = 0u;
+  s_hlBannerUntilMs = 0u;
+  s_lastHlUndoUntilMs = 0u;
+  s_lastHlEntry.clear();
+
   endOfBookOptions.reset();
   endOfBookOptionsReady.store(false, std::memory_order_release);
 }
 
-void ReaderActivity::prepareForSleep() {
+void ReaderActivity::prepareForSleep(const bool preserveFrame) {
   if (isSystemDocPath(bookPath)) {
     readerSession.reset();
     s_readSessionPages = 0u;
@@ -551,7 +563,7 @@ void ReaderActivity::prepareForSleep() {
   bool rsOk = false;
   (void)flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
                           static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
-  if (rsMins >= 2u && rsOk) {
+  if (!preserveFrame && rsMins >= 2u && rsOk) {
     drawSessionSnapshot(renderer, rsSnap, rsMins);
     delay(1700u);
   }
@@ -718,6 +730,29 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
   return true;
 }
 
+bool ReaderActivity::handleQuickHighlightLongPress() {
+  if (!mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) return false;
+  if (s_lastHlUndoUntilMs != 0u && static_cast<int32_t>(s_lastHlUndoUntilMs - millis()) > 0 &&
+      !s_lastHlEntry.empty()) {
+    (void)undoLastQuickHighlight();
+  } else {
+    const ScreenshotInfo hi = getScreenshotInfo();
+    const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
+    (void)appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
+  }
+  requestUpdate();
+  return true;
+}
+
+bool ReaderActivity::handleFocusModeLongPress() {
+  if (!mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) return false;
+  s_focusMode = !s_focusMode;
+  s_focusBannerUntilMs = millis() + 2000u;
+  onFocusModeToggled();
+  requestUpdate();
+  return true;
+}
+
 void ReaderActivity::loop() {
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
@@ -731,25 +766,9 @@ void ReaderActivity::loop() {
 
   // Long-press Left saves a quick highlight; second hold within 4s undoes the last appended line.
   // Checked BEFORE the page-turn early return so long-press always fires even without a turn event.
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) {
-    if (s_lastHlUndoUntilMs != 0u && static_cast<int32_t>(s_lastHlUndoUntilMs - millis()) > 0 &&
-        !s_lastHlEntry.empty()) {
-      (void)undoLastQuickHighlight();
-    } else {
-      const ScreenshotInfo hi = getScreenshotInfo();
-      const uint32_t sMins = s_readStartMs > 0u ? ((millis() - s_readStartMs) / 60000u) : 0u;
-      (void)appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
-    }
-    requestUpdate();
-    return;
-  }
+  if (handleQuickHighlightLongPress()) return;
   // Long-press Confirm toggles Focus Mode with brief pill confirmation.
-  if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
-    s_focusMode = !s_focusMode;
-    s_focusBannerUntilMs = millis() + 2000u;
-    requestUpdate();
-    return;
-  }
+  if (handleFocusModeLongPress()) return;
 
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput);
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);

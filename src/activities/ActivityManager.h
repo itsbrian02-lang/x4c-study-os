@@ -53,6 +53,7 @@ class ActivityManager {
   std::unique_ptr<Activity> pendingActivity;
   enum class PendingAction { None, Push, Pop, Replace, ReplaceForSleep };
   PendingAction pendingAction = PendingAction::None;
+  bool pendingDeepSleep = false;
 
   // Task to render and display the activity
   TaskHandle_t renderTaskHandle = nullptr;
@@ -139,7 +140,13 @@ class ActivityManager {
   bool handleForcedRefresh();
   bool skipLoopDelay() const;
   ScreenshotInfo getScreenshotInfo() const;
-  void prepareForSleep();
+  void requestDeepSleep() { pendingDeepSleep = true; }
+  bool consumeDeepSleepRequest() {
+    const bool requested = pendingDeepSleep;
+    pendingDeepSleep = false;
+    return requested;
+  }
+  void prepareForSleep(bool preserveFrame = false);
 
   // If immediate is true, the update will be triggered immediately.
   // Otherwise, it will be deferred until the end of the current loop iteration.

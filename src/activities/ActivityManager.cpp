@@ -610,10 +610,10 @@ ScreenshotInfo ActivityManager::getScreenshotInfo() const {
   return {};
 }
 
-void ActivityManager::prepareForSleep() {
+void ActivityManager::prepareForSleep(const bool preserveFrame) {
   RenderLock lock;
-  for (const auto& activity : stackActivities) activity->prepareForSleep();
-  if (currentActivity) currentActivity->prepareForSleep();
+  for (const auto& activity : stackActivities) activity->prepareForSleep(preserveFrame);
+  if (currentActivity) currentActivity->prepareForSleep(preserveFrame);
 }
 
 void ActivityManager::requestUpdate(bool immediate) {

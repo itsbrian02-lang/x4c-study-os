@@ -480,10 +480,10 @@ constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
 // on the next drain (at-least-once). The caller's WiFi shutdown tears the
 // radio down either way. Deferrable events already queued (reader.exit) ride
 // along in the same drain.
-static void deliverSleepPluginEvents(const bool allowNetwork) {
+static void deliverSleepPluginEvents(const bool allowNetwork, const bool preserveSleepFrame) {
   // Activity-owned state must be queued before sleep.enter and before this
   // same-sleep drain. The hook is idempotent with ordinary activity teardown.
-  activityManager.prepareForSleep();
+  activityManager.prepareForSleep(preserveSleepFrame);
 
   // Sleeping straight out of a book is the common flow, but the reader's own
   // reader.exit only fires later, inside goToSleep() — after this drain. Carry
@@ -607,12 +607,16 @@ void enterDeepSleep(bool fromTimeout = false) {
   const bool bluetoothStopped = bleturner::beforeSleep(2000);
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
-  deliverSleepPluginEvents(bluetoothStopped);
-
   const bool isQuickResumeSleep =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
       (fromTimeout &&
        SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT);
+  const bool preserveSleepFrame =
+      isQuickResumeSleep ||
+      SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM ||
+      SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT;
+  deliverSleepPluginEvents(bluetoothStopped, preserveSleepFrame);
+
   // Every sleep mode leaves a complete retained frame on the e-ink panel. Keep
   // it visible until the first useful reader or home paint replaces it.
   APP_STATE.showBootScreen = false;
@@ -1328,6 +1332,12 @@ void loop() {
   // Time blocked in the activity (e.g. a synchronous download) is not idle
   // time, so it is not counted toward auto-sleep.
   lastActivityTime += activityDuration;
+
+  if (activityManager.consumeDeepSleepRequest()) {
+    LOG_DBG("MAIN", "Activity requested deep sleep");
+    enterDeepSleep(false);
+    return;
+  }
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {
