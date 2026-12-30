@@ -1189,12 +1189,38 @@ void GamesActivity::render(RenderLock&&) {
         break;
       }
 
-      // v12.16 45-degree oblique mitered 3D carousel + living woodcut bookshelf
+      // BOOKWORM v14.5: SD-streamed engraved 3D hero book (shelf_book.bin) + carved oak woodcut shelf (shelf_wood.bin)
       const int totalBooks = static_cast<int>(shelfVisible.size());
       const auto& cur = shelfVisible[static_cast<size_t>(shelfSel)];
       const bool curDone = cur.progress >= 99;
+      const char* heroPlatePath =
+          p.night ? "/screensavers/shelf_book.bin" : "/screensavers/light/shelf_book.bin";
+      const char* woodPlatePath =
+          p.night ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
 
       auto drawBookIn3dFrame = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
+        if (isHero) {
+          constexpr int kShelfBookW = 208;
+          constexpr int kShelfBookH = 304;
+          const int px = bx + (bw - kShelfBookW) / 2;
+          const int py = by + std::max(0, (bh - kShelfBookH) / 2);
+          if (x4c::streamPlateBin(renderer, heroPlatePath, px, py, kShelfBookW, kShelfBookH, p.ink, p.night)) {
+            const x4c::PlateQuadPt quad[4] = {
+                {px + 61, py + 57},
+                {px + 190, py + 42},
+                {px + 190, py + 233},
+                {px + 61, py + 258},
+            };
+            bool coverOk = false;
+            if (!bkItem.resolvedCoverPath.empty()) {
+              coverOk = x4c::projectCoverOntoQuad(renderer, bkItem.resolvedCoverPath.c_str(), quad, p);
+            }
+            if (!coverOk) {
+              x4c::drawCoverFallbackOnQuad(renderer, bkItem.title.c_str(), quad, p, SMALL_FONT_ID);
+            }
+            return;
+          }
+        }
         const std::string& bmpPath = bkItem.resolvedCoverPath;
         if (bmpPath.empty()) {
           const std::string bdg = bkItem.progress >= 99
@@ -1366,80 +1392,78 @@ void GamesActivity::render(RenderLock&&) {
       };
 
       const int heroW = 228;
-      const int heroH = 332;
+      const int heroH = 312;
       const int heroX = (screenW - heroW) / 2;
-      const int heroY = 56;
+      const int heroY = 50;
       if (totalBooks > 1) {
         const auto savedClip = renderer.getClipRect();
         const int peekW = std::max(40, heroX - 14);
         const auto& prevBk = shelfVisible[static_cast<size_t>((shelfSel + totalBooks - 1) % totalBooks)];
-        renderer.setClipRect(0, 74, peekW, 304);
-        drawBookIn3dFrame(prevBk, heroX - 230, 86, 212, 278, false);
+        renderer.setClipRect(0, 68, peekW, 296);
+        drawBookIn3dFrame(prevBk, heroX - 230, 80, 212, 272, false);
         renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
         const auto& nextBk = shelfVisible[static_cast<size_t>((shelfSel + 1) % totalBooks)];
-        renderer.setClipRect(screenW - peekW, 74, peekW, 304);
-        drawBookIn3dFrame(nextBk, heroX + heroW + 18, 86, 212, 278, false);
+        renderer.setClipRect(screenW - peekW, 68, peekW, 296);
+        drawBookIn3dFrame(nextBk, heroX + heroW + 18, 80, 212, 272, false);
         renderer.setClipRect(savedClip[0], savedClip[1], savedClip[2], savedClip[3]);
       }
       drawBookIn3dFrame(cur, heroX, heroY, heroW, heroH, true);
 
+      // Active book title, quiet metadata, and crisp segmented tick progress bar matching BOOKWORM Home.
+      const std::string shownHeroTitle =
+          renderer.truncatedText(UI_12_FONT_ID, cur.title.c_str(), innerW - 24, EpdFontFamily::BOLD);
+      renderer.drawCenteredText(UI_12_FONT_ID, 366, shownHeroTitle.c_str(), p.ink, EpdFontFamily::BOLD);
       std::string teleLine;
       if (curDone) {
         teleLine = "FINISHED";
-        if (cur.minutes > 0u) teleLine += "  |  " + inkcards::ReadingStats::formatDuration(cur.minutes);
+        if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
       } else if (cur.progress == 0) {
-        teleLine = "NEW  |  Unopened";
+        teleLine = "NEW · Unopened";
       } else {
         teleLine = std::to_string(cur.progress) + "%";
-        if (cur.minutes > 0u) teleLine += "  |  " + inkcards::ReadingStats::formatDuration(cur.minutes);
+        if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
       }
-      renderer.drawCenteredText(UI_12_FONT_ID, 428, teleLine.c_str(), p.ink, EpdFontFamily::BOLD);
-      std::string subMeta;
       if (cur.omniTotal >= 2u) {
-        subMeta = std::to_string(cur.omniDone) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
+        teleLine += " · " + std::to_string(cur.omniDone) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
       } else if (!cur.author.empty()) {
-        subMeta = cur.author;
+        teleLine += " · " + cur.author;
       }
-      if (!subMeta.empty()) {
-        renderer.drawCenteredText(SMALL_FONT_ID, 464, subMeta.c_str(), p.ink, EpdFontFamily::REGULAR);
-      }
+      const std::string shownMeta =
+          renderer.truncatedText(SMALL_FONT_ID, teleLine.c_str(), innerW - 16, EpdFontFamily::REGULAR);
+      renderer.drawCenteredText(SMALL_FONT_ID, 400, shownMeta.c_str(), p.ink, EpdFontFamily::REGULAR);
 
-      const int pbW = std::min(296, innerW - 32);
+      const int pbW = std::min(308, innerW - 36);
       const int pbX = (screenW - pbW) / 2;
-      constexpr int kPbY = 492;
-      constexpr int kPbH = 8;
+      constexpr int kPbY = 428;
+      constexpr int kPbH = 12;
       renderer.drawRect(pbX, kPbY, pbW, kPbH, 1, p.ink);
-      int fillEndX = pbX;
-      if (cur.progress > 0) {
-        const int fw = std::max(4, ((pbW - 2) * std::min(100, cur.progress)) / 100);
-        renderer.fillRect(pbX + 1, kPbY + 1, fw, kPbH - 2, p.ink);
-        fillEndX = pbX + 1 + fw;
+      const int pInW = pbW - 6;
+      const int pSegs = std::max(1, (pInW + 2) / 6);
+      const int pFilled = (cur.progress > 0) ? std::max(1, (pSegs * std::min(100, cur.progress) + 50) / 100) : 0;
+      for (int s = 0; s < pSegs; ++s) {
+        const int sx = pbX + 3 + s * 6;
+        if (sx + 4 > pbX + pbW - 2) break;
+        if (s < pFilled) {
+          renderer.fillRect(sx, kPbY + 3, 4, kPbH - 6, p.ink);
+        } else {
+          for (int dy = 0; dy < kPbH - 6; dy += 2) {
+            for (int dx = 0; dx < 4; dx += 2) {
+              renderer.drawPixel(sx + dx + ((dy / 2) & 1), kPbY + 3 + dy, p.ink);
+            }
+          }
+        }
       }
-      const std::string floatPct = std::to_string(cur.progress) + "%";
-      constexpr int kBadgeW = 46;
-      constexpr int kBadgeH = 20;
-      const int badgeX = std::max(pbX, std::min(pbX + pbW - kBadgeW, fillEndX - kBadgeW / 2));
-      const int badgeY = kPbY + kPbH + 5;
-      renderer.fillRect(badgeX, badgeY, kBadgeW, kBadgeH, p.ink);
-      renderer.drawPixel(badgeX, badgeY, p.bg);
-      renderer.drawPixel(badgeX + kBadgeW - 1, badgeY, p.bg);
-      renderer.drawPixel(badgeX, badgeY + kBadgeH - 1, p.bg);
-      renderer.drawPixel(badgeX + kBadgeW - 1, badgeY + kBadgeH - 1, p.bg);
-      const int fpw = renderer.getTextWidth(SMALL_FONT_ID, floatPct.c_str(), EpdFontFamily::BOLD);
-      const int fplh = renderer.getLineHeight(SMALL_FONT_ID);
-      renderer.drawText(SMALL_FONT_ID, badgeX + (kBadgeW - fpw) / 2, badgeY + (kBadgeH - fplh) / 2,
-                        floatPct.c_str(), p.bg, EpdFontFamily::BOLD);
 
-      // Living 3D Woodcut Shelf Plank & Tactile Spines
+      // Authentic SD-streamed carved oak wooden bookshelf plank & scrolled corbels (480x80 @ y=668..748)
+      // with procedural fallback if shelf_wood.bin is missing from SD.
       const int plankW = std::min(428, screenW - 52);
       const int plankL = (screenW - plankW) / 2;
-      const int plankR = plankL + plankW;
-      constexpr int kPlankHorizonY = 696;
-      constexpr int kPlankSeatY = 704;
-      constexpr int kPlankFrontTopY = 708;
-      constexpr int kPlankFaceH = 14;
+      constexpr int kWoodPlateY = 668;
+      constexpr int kPlankSeatY = 682;
+      constexpr int kPlankFrontTopY = 686;
+      constexpr int kPlankFaceH = 22;
       constexpr int kPlankBottomY = kPlankFrontTopY + kPlankFaceH;
-      constexpr int kActiveLift = 12;
+      constexpr int kActiveLift = 14;
       constexpr int kSpineGap = 2;
       constexpr int kMaxSpines = 7;
 
@@ -1456,63 +1480,13 @@ void GamesActivity::render(RenderLock&&) {
       }
       const int shelfStartX = (screenW - totalShelfW) / 2;
 
-      for (int row = 0; row < (kPlankFrontTopY - kPlankHorizonY); ++row) {
-        const int inset = ((kPlankFrontTopY - kPlankHorizonY - 1 - row) * 10) / 11;
-        renderer.fillRect(plankL + inset, kPlankHorizonY + row, plankW - 2 * inset, 1, p.bg);
+      const bool drewWoodPlate =
+          x4c::streamPlateBin(renderer, woodPlatePath, 0, kWoodPlateY, 480, 80, p.ink, p.night);
+      if (!drewWoodPlate) {
+        renderer.fillRect(plankL, kPlankFrontTopY, plankW, kPlankFaceH, p.bg);
+        renderer.drawRect(plankL, kPlankFrontTopY, plankW, kPlankFaceH, 2, p.ink);
+        renderer.fillRect(plankL + 4, kPlankBottomY, plankW - 2, 2, p.ink);
       }
-      renderer.fillRect(plankL + 10, kPlankHorizonY, plankW - 20, 1, p.ink);
-      renderer.drawLine(plankL + 10, kPlankHorizonY, plankL, kPlankFrontTopY, 1, p.ink);
-      renderer.drawLine(plankR - 10, kPlankHorizonY, plankR, kPlankFrontTopY, 1, p.ink);
-      renderer.fillRect(plankL + 18, kPlankHorizonY + 3, 34, 1, p.ink);
-      renderer.fillRect(plankL + 82, kPlankHorizonY + 6, 40, 1, p.ink);
-      renderer.fillRect(plankL + 186, kPlankHorizonY + 4, 30, 1, p.ink);
-      renderer.fillRect(plankL + 272, kPlankHorizonY + 7, 42, 1, p.ink);
-      renderer.fillRect(plankR - 66, kPlankHorizonY + 3, 38, 1, p.ink);
-
-      renderer.fillRect(plankL, kPlankFrontTopY, plankW, kPlankFaceH, p.bg);
-      renderer.fillRect(plankL + 6, 711, std::max(20, plankW / 4 - 11), 1, p.ink);
-      renderer.fillRect(plankL + plankW / 3 - 20, 711, std::max(20, plankW / 3 - 12), 1, p.ink);
-      renderer.fillRect(plankL + (plankW * 2) / 3 - 10, 711, std::max(20, plankW / 3 - 4), 1, p.ink);
-      renderer.fillRect(plankL + 16, 714, std::max(20, plankW / 3), 1, p.ink);
-      renderer.fillRect(plankL + plankW / 2 - 30, 714, std::max(20, plankW / 4), 1, p.ink);
-      renderer.fillRect(plankR - std::max(40, plankW / 4) - 8, 714, std::max(40, plankW / 4), 1, p.ink);
-      renderer.fillRect(plankL + 8, 717, std::max(20, plankW / 3 - 16), 1, p.ink);
-      renderer.fillRect(plankL + plankW / 3 + 16, 717, std::max(20, plankW / 3), 1, p.ink);
-      renderer.fillRect(plankR - std::max(40, plankW / 5) - 10, 717, std::max(40, plankW / 5), 1, p.ink);
-      renderer.fillRect(plankL + 34, 719, 92, 1, p.ink);
-      renderer.fillRect(plankL + plankW / 2 + 4, 719, 106, 1, p.ink);
-      renderer.fillRect(plankR - 78, 719, 64, 1, p.ink);
-      renderer.drawRect(plankL + 106, 712, 10, 4, 1, p.ink);
-      renderer.fillRect(plankL + 108, 713, 6, 2, p.bg);
-      renderer.drawPixel(plankL + 111, 714, p.ink);
-      renderer.drawRect(plankR - 130, 713, 12, 5, 1, p.ink);
-      renderer.fillRect(plankR - 128, 714, 8, 3, p.bg);
-      renderer.drawPixel(plankR - 124, 715, p.ink);
-      renderer.drawRect(plankL, kPlankFrontTopY, plankW, kPlankFaceH, 2, p.ink);
-      renderer.fillRect(plankL + 4, kPlankBottomY, plankW - 2, 2, p.ink);
-
-      const int corbL = plankL + 22;
-      const int corbR = plankR - 22;
-      for (int by = 0; by < 20; ++by) {
-        const int strutW = std::max(5, 22 - (by * 17) / 19);
-        renderer.fillRect(corbL + strutW, kPlankBottomY + by, 3, 1, p.ink);
-        renderer.fillRect(corbL, kPlankBottomY + by, strutW, 1, p.ink);
-        if (by >= 3 && by < 16 && strutW > 8) {
-          renderer.fillRect(corbL + 3, kPlankBottomY + by, strutW - 6, 1, p.bg);
-          renderer.fillRect(corbL + 4, kPlankBottomY + by, std::max(1, strutW - 9), 1, p.ink);
-        }
-        const int rLeft = corbR - strutW;
-        renderer.fillRect(corbR, kPlankBottomY + by, 3, 1, p.ink);
-        renderer.fillRect(rLeft, kPlankBottomY + by, strutW, 1, p.ink);
-        if (by >= 3 && by < 16 && strutW > 8) {
-          renderer.fillRect(rLeft + 3, kPlankBottomY + by, strutW - 6, 1, p.bg);
-          renderer.fillRect(rLeft + 5, kPlankBottomY + by, std::max(1, strutW - 9), 1, p.ink);
-        }
-      }
-      renderer.fillRect(corbL, kPlankBottomY, 22, 2, p.ink);
-      renderer.fillRect(corbR - 22, kPlankBottomY, 22, 2, p.ink);
-      renderer.drawLine(corbL + 3, kPlankBottomY + 17, corbL + 19, kPlankBottomY + 3, 1, p.bg);
-      renderer.drawLine(corbR - 3, kPlankBottomY + 17, corbR - 19, kPlankBottomY + 3, 1, p.bg);
 
       if (totalBooks > 1) {
         const bool hasLeft = (winStart > 0);

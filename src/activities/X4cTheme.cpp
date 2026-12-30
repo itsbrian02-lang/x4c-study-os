@@ -1,7 +1,9 @@
 #include "X4cTheme.h"
 
+#include <Bitmap.h>
 #include <BookLedger.h>
 #include <HalStorage.h>
+#include <Memory.h>
 #include <MonogramUtil.h>
 #include <Utf8Util.h>
 
@@ -9,8 +11,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <string>
+
+#include "util/X4cStorage.h"
 
 namespace x4c {
 
@@ -813,6 +818,244 @@ bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* o
     return false;
   }
   return true;
+}
+
+bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,
+                    bool ink, bool drawBit) {
+  if (!path || width <= 0 || height <= 0 || (width & 7) != 0 || width > 480) return false;
+  const uint32_t rowBytes = static_cast<uint32_t>(width / 8);
+  const uint32_t expectedBytes = rowBytes * static_cast<uint32_t>(height);
+  HalFile f;
+  if (!Storage.openFileForRead("X4C", path, f) || !f) {
+    x4c::safeClose(f);
+    return false;
+  }
+  if (f.size() != expectedBytes) {
+    x4c::safeClose(f);
+    return false;
+  }
+  uint8_t rowBuf[60] = {};  // max 480px / 8
+  for (int row = 0; row < height; ++row) {
+    if (f.read(rowBuf, rowBytes) != static_cast<int>(rowBytes)) {
+      x4c::safeClose(f);
+      return false;
+    }
+    const int dy = destY + row;
+    int runStart = -1;
+    for (int col = 0; col < width; ++col) {
+      const bool bitOn = ((rowBuf[col >> 3] >> (7 - (col & 7))) & 1u) != 0u;
+      if (bitOn == drawBit) {
+        if (runStart < 0) runStart = col;
+      } else if (runStart >= 0) {
+        r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      r.fillRect(destX + runStart, dy, width - runStart, 1, ink);
+    }
+  }
+  x4c::safeClose(f);
+  return true;
+}
+
+void fillPlateQuad(const GfxRenderer& r, const PlateQuadPt pts[4], bool ink) {
+  int yMin = pts[0].y;
+  int yMax = pts[0].y;
+  for (int i = 1; i < 4; ++i) {
+    if (pts[i].y < yMin) yMin = pts[i].y;
+    if (pts[i].y > yMax) yMax = pts[i].y;
+  }
+  for (int py = yMin; py <= yMax; ++py) {
+    bool hasHit = false;
+    float xMin = 0.0f;
+    float xMax = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+      const PlateQuadPt& a = pts[i];
+      const PlateQuadPt& b = pts[(i + 1) & 3];
+      if (a.y == b.y) continue;
+      if ((a.y <= py && py < b.y) || (b.y <= py && py < a.y)) {
+        const float ix = static_cast<float>(a.x) +
+                         (static_cast<float>(py - a.y) * static_cast<float>(b.x - a.x)) /
+                             static_cast<float>(b.y - a.y);
+        if (!hasHit) {
+          xMin = ix;
+          xMax = ix;
+          hasHit = true;
+        } else {
+          if (ix < xMin) xMin = ix;
+          if (ix > xMax) xMax = ix;
+        }
+      }
+    }
+    if (hasHit) {
+      const int xa = static_cast<int>(std::lroundf(xMin));
+      const int xb = static_cast<int>(std::lroundf(xMax));
+      if (xb >= xa) r.fillRect(xa, py, xb - xa + 1, 1, ink);
+    }
+  }
+}
+
+bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const PlateQuadPt quad[4], const Palette& p) {
+  if (!bmpPath || bmpPath[0] == '\0') return false;
+  HalFile cf;
+  if (!Storage.openFileForRead("X4C", bmpPath, cf) || !cf) {
+    x4c::safeClose(cf);
+    return false;
+  }
+  bool ok = false;
+  Bitmap bmp(cf);
+  if (bmp.parseHeaders() == BmpReaderError::Ok && bmp.getWidth() > 0 && bmp.getHeight() > 0 && bmp.getRowBytes() > 0) {
+    const int bw = bmp.getWidth();
+    const int bh = bmp.getHeight();
+    const size_t dataBytes = static_cast<size_t>((bw + 3) / 4);
+    auto rowBuf = makeUniqueNoThrow<uint8_t[]>(static_cast<size_t>(bmp.getRowBytes()));
+    auto rowData = makeUniqueNoThrow<uint8_t[]>(dataBytes);
+    if (rowBuf && rowData) {
+      const int xl = quad[0].x;
+      const int xr = quad[1].x;
+      const int spanX = std::max(1, xr - xl);
+      const float ytL = static_cast<float>(quad[0].y);
+      const float ytR = static_cast<float>(quad[1].y);
+      const float ybL = static_cast<float>(quad[3].y);
+      const float ybR = static_cast<float>(quad[2].y);
+
+      const float targetAspect = static_cast<float>(spanX) / std::max(1.0f, static_cast<float>(quad[3].y - quad[0].y));
+      const float srcAspect = static_cast<float>(bw) / static_cast<float>(bh);
+      float cropX0 = 0.0f;
+      float cropY0 = 0.0f;
+      float cropW = static_cast<float>(bw);
+      float cropH = static_cast<float>(bh);
+      if (!bmp.is1Bit()) {
+        if (srcAspect > targetAspect) {
+          cropW = static_cast<float>(bh) * targetAspect;
+          cropX0 = (static_cast<float>(bw) - cropW) * 0.5f;
+        } else if (srcAspect < targetAspect) {
+          cropH = static_cast<float>(bw) / targetAspect;
+          cropY0 = (static_cast<float>(bh) - cropH) * 0.5f;
+        }
+      }
+
+      // Physical white paper under cover artwork so real covers stay positive in Night Ink.
+      fillPlateQuad(r, quad, false);
+      static constexpr uint8_t kBayer[2][2] = {{0u, 2u}, {3u, 1u}};
+      const bool topDown = bmp.isTopDown();
+      const int cropYMin = static_cast<int>(cropY0);
+      const int cropYMax = std::min(bh - 1, static_cast<int>(std::ceil(cropY0 + cropH)) - 1);
+
+      ok = true;
+      for (int bmpRow = 0; bmpRow < bh; ++bmpRow) {
+        std::memset(rowData.get(), 0, dataBytes);
+        if (bmp.readNextRow(rowData.get(), rowBuf.get()) != BmpReaderError::Ok) {
+          ok = false;
+          break;
+        }
+        const int sy = topDown ? bmpRow : (bh - 1 - bmpRow);
+        if (sy < cropYMin || sy > cropYMax) continue;
+
+        const float v0 = std::max(0.0f, (static_cast<float>(sy) - cropY0) / cropH);
+        const float v1 = std::min(1.0f, (static_cast<float>(sy + 1) - cropY0) / cropH);
+        if (v1 <= v0) continue;
+
+        for (int dx = xl; dx <= xr; ++dx) {
+          const float u = static_cast<float>(dx - xl) / static_cast<float>(spanX);
+          const float yt = ytL + (ytR - ytL) * u;
+          const float yb = ybL + (ybR - ybL) * u;
+          const float spanY = std::max(1.0f, yb - yt);
+          const int dy0 = static_cast<int>(std::ceil(yt + spanY * v0));
+          const int dy1 = static_cast<int>(std::ceil(yt + spanY * v1));
+          if (dy1 <= dy0) continue;
+
+          int sx = static_cast<int>(cropX0 + u * cropW);
+          if (sx < 0) sx = 0;
+          if (sx >= bw) sx = bw - 1;
+          const uint8_t lvl =
+              static_cast<uint8_t>((rowData[static_cast<size_t>(sx >> 2)] >> (6 - ((sx & 3) * 2))) & 3u);
+          for (int dy = dy0; dy < dy1; ++dy) {
+            bool isBlack = false;
+            if (lvl == 0u) {
+              isBlack = true;
+            } else if (lvl == 1u) {
+              isBlack = (kBayer[dy & 1][dx & 1] < 3u);
+            } else if (lvl == 2u) {
+              isBlack = (kBayer[dy & 1][dx & 1] == 0u);
+            }
+            r.drawPixel(dx, dy, isBlack);
+          }
+        }
+      }
+
+      if (ok) {
+        r.drawLine(quad[0].x, quad[0].y, quad[3].x, quad[3].y, 1, true);
+        const bool frameInk = p.night ? p.ink : true;
+        for (int i = 0; i < 4; ++i) {
+          r.drawLine(quad[i].x, quad[i].y, quad[(i + 1) & 3].x, quad[(i + 1) & 3].y, 1, frameInk);
+        }
+      }
+    }
+  }
+  x4c::safeClose(cf);
+  return ok;
+}
+
+void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const PlateQuadPt quad[4], const Palette& p,
+                             int fontSmall) {
+  const bool coverFill = p.night ? p.bg : p.ink;
+  const bool tooling = p.night ? p.ink : p.bg;
+  fillPlateQuad(r, quad, coverFill);
+
+  auto qpt = [&](float u, float v) -> PlateQuadPt {
+    const float tx = static_cast<float>(quad[0].x) + static_cast<float>(quad[1].x - quad[0].x) * u;
+    const float ty = static_cast<float>(quad[0].y) + static_cast<float>(quad[1].y - quad[0].y) * u;
+    const float bxf = static_cast<float>(quad[3].x) + static_cast<float>(quad[2].x - quad[3].x) * u;
+    const float byf = static_cast<float>(quad[3].y) + static_cast<float>(quad[2].y - quad[3].y) * u;
+    return PlateQuadPt{static_cast<int>(std::lroundf(tx + (bxf - tx) * v)),
+                       static_cast<int>(std::lroundf(ty + (byf - ty) * v))};
+  };
+
+  static constexpr float kInsets[2][2] = {{0.055f, 0.04f}, {0.105f, 0.075f}};
+  for (int i = 0; i < 2; ++i) {
+    const float iu = kInsets[i][0];
+    const float iv = kInsets[i][1];
+    const PlateQuadPt c0 = qpt(iu, iv);
+    const PlateQuadPt c1 = qpt(1.0f - iu, iv);
+    const PlateQuadPt c2 = qpt(1.0f - iu, 1.0f - iv);
+    const PlateQuadPt c3 = qpt(iu, 1.0f - iv);
+    r.drawLine(c0.x, c0.y, c1.x, c1.y, 1, tooling);
+    r.drawLine(c1.x, c1.y, c2.x, c2.y, 1, tooling);
+    r.drawLine(c2.x, c2.y, c3.x, c3.y, 1, tooling);
+    r.drawLine(c3.x, c3.y, c0.x, c0.y, 1, tooling);
+  }
+  for (int iv = 12; iv <= 88; iv += 6) {
+    const float v = static_cast<float>(iv) / 100.0f;
+    const float uShift = (((iv / 6) & 1) != 0) ? 0.03f : 0.0f;
+    for (int iu = 15; iu <= 85; iu += 7) {
+      const PlateQuadPt pt = qpt(static_cast<float>(iu) / 100.0f + uShift, v);
+      r.drawPixel(pt.x, pt.y, tooling);
+    }
+  }
+
+  const PlateQuadPt mc = qpt(0.5f, 0.48f);
+  const int pw = std::max(28, static_cast<int>(static_cast<float>(quad[1].x - quad[0].x) * 0.78f));
+  const int textAvail = std::max(12, pw - 8);
+  const int sLh = r.getLineHeight(fontSmall);
+  const char* safeTitle = (title && title[0] != '\0') ? title : "Untitled";
+  const auto lines = r.wrappedText(fontSmall, safeTitle, textAvail, 3);
+  const int lineCount = std::max(1, static_cast<int>(lines.size()));
+  const int ph = std::max(54, lineCount * sLh + 22);
+  const int px0 = mc.x - pw / 2;
+  const int py0 = mc.y - ph / 2;
+  r.fillRect(px0, py0, pw, ph, coverFill);
+  r.drawRect(px0, py0, pw, ph, 1, tooling);
+  r.fillRect(mc.x - 14, py0 + 6, 28, 1, tooling);
+  r.fillRect(mc.x - 14, py0 + ph - 7, 28, 1, tooling);
+  int ty = py0 + (ph - static_cast<int>(lines.size()) * sLh) / 2;
+  for (const auto& rawLn : lines) {
+    const std::string ln = truncateToWidthUtf8(r, fontSmall, rawLn.c_str(), textAvail, EpdFontFamily::BOLD);
+    const int lw = r.getTextWidth(fontSmall, ln.c_str(), EpdFontFamily::BOLD);
+    r.drawText(fontSmall, px0 + std::max(3, (pw - lw) / 2), ty, ln.c_str(), tooling, EpdFontFamily::BOLD);
+    ty += sLh;
+  }
 }
 
 }  // namespace x4c

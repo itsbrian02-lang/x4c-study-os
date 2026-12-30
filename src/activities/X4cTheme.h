@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v14.4";
-constexpr char kVersionUpper[] = "V14.4";
+constexpr char kVersionStr[] = "v14.5";
+constexpr char kVersionUpper[] = "V14.5";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -81,5 +81,21 @@ void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* i
 
 uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct);
 bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* outBuf, size_t outSize);
+
+struct PlateQuadPt {
+  int x;
+  int y;
+};
+
+// Streams a byte-aligned MSB-first 1bpp SD plate (<= 480px wide, 60 B stack buffer, zero heap, safeClose only).
+// Returns false cleanly if missing or wrong size so callers can render a procedural fallback.
+bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,
+                    bool ink, bool drawBit);
+void fillPlateQuad(const GfxRenderer& r, const PlateQuadPt pts[4], bool ink);
+// Projects a real EPUB cover Bitmap onto the exact 4 corner points (tl, tr, br, bl) of a 3D plate's front board.
+bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const PlateQuadPt quad[4], const Palette& p);
+// Draws a crisp gilt-bordered clothbound title medallion inside an engraved 3D plate's front board.
+void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const PlateQuadPt quad[4], const Palette& p,
+                             int fontSmall);
 
 }  // namespace x4c
