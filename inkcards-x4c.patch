@@ -9994,7 +9994,7 @@ index 0000000..44b2477
 +        const uint32_t roll30Mins = readingStats.rollingMonthlyMinutes();
 +        const uint32_t roll30Pages = readingStats.monthlyPages();
 +        // Sun-Sat calendar-week alignment from 30-day rolling history (1970-01-01 = Thursday (4)).
-+        uint16_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
++        uint32_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
 +        uint32_t wkMins = 0u;
 +        uint32_t wkPages = 0u;
 +        int todayDow = -1;
@@ -10003,9 +10003,9 @@ index 0000000..44b2477
 +          for (int wSlot = 0; wSlot <= todayDow; ++wSlot) {
 +            const int daysAgo = todayDow - wSlot;
 +            const int histIdx = 29 - daysAgo;
-+            const uint16_t wm = readingStats.minsForDaysAgo(static_cast<uint32_t>(daysAgo));
++            const uint32_t wm = readingStats.minsForDaysAgo(static_cast<uint32_t>(daysAgo));
 +            weekMins[wSlot] = wm;
-+            wkMins += static_cast<uint32_t>(wm);
++            wkMins += wm;
 +            if (histIdx >= 0 && histIdx < 30) {
 +              wkPages += static_cast<uint32_t>(readingStats.pagesPerDay30[static_cast<size_t>(histIdx)]);
 +            }

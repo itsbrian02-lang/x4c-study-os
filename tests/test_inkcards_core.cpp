@@ -1087,15 +1087,15 @@ void testWeekStatsSunSatAlignment() {
   rs.recordSessionSeconds(tuesday, 8u, 27u * 60u, "Tue Book", 40u, false);         // Tue (today)
   assert(rs.lastReadDay == tuesday);
 
-  uint16_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
+  uint32_t weekMins[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
   uint32_t weekTotal = 0u;
   const int dow = static_cast<int>((rs.lastReadDay + 4u) % 7u);
   assert(dow == 2);
   for (int slot = 0; slot <= dow; ++slot) {
     const uint32_t daysAgo = static_cast<uint32_t>(dow - slot);
-    const uint16_t wm = rs.minsForDaysAgo(daysAgo);
+    const uint32_t wm = rs.minsForDaysAgo(daysAgo);
     weekMins[slot] = wm;
-    weekTotal += static_cast<uint32_t>(wm);
+    weekTotal += wm;
   }
   assert(weekMins[0] == 120u);
   assert(weekMins[1] == 150u);
