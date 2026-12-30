@@ -58,9 +58,13 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 ### 5-Tab Index View
 
-- **Header**: `BOOKS // RECENT (N)`, `BOOKS // TITLE (N)`, `BOOKS // AUTHOR (N)`, `BOOKS // GENRE (N)`, or `BOOKS // READ (N)` with crisp vector search icon.
-- **Bottom buttons**: `Back` | `Open` (`Tab` when the tab bar is focused) | `Shelf` (1-tap switch back to 3D Shelf) | `Search` (filters across all 5 tabs including `READ`).
-- **Side keys**: `Page Back` / `Page Forward` move through book rows and up to the 5 vector-icon tab strip. Press `Confirm` on the tab strip to step tabs; hold `Confirm` to toggle sort direction.
+- **Header**: `BOOKS // RECENT (N)`, `BOOKS // TITLE (N)`, `BOOKS // AUTHOR (N)`, `BOOKS // GENRE (N)`, or `BOOKS // READ (N)` with crisp vector search icon. Inside a drilled-in section, the header shows `BOOKS // <TAB>: <SECTION> (N)`.
+- **Auto-Condensed Sections**: `RECENT` shows opened (unfinished) books only. `TITLE` (letters), `AUTHOR`, and `GENRE` auto-condense into section rows with book counts; press `Confirm` to open a section and view its books.
+- **Bottom buttons**:
+  - On book/section rows: `Back` | `Open` | `Shelf` (1-tap switch back to 3D Shelf) | `Search` (filters across all 5 tabs including `READ`).
+  - Inside a drilled-in section: `Sections` (`Back`) | `Open` | `Prev` (`Left`) | `Next` (`Right`) to step between sections without backing out.
+  - On the 5-tab strip: `Back` (or `Sections`) | `Sort` (reverses direction) | `< Tab` (`Left`) | `Tab >` (`Right`).
+- **Side keys**: `Page Back` / `Page Forward` move through rows and up to the 5 vector-icon tab strip.
 - **Row Options** (hold `Confirm` on a book row): `Mark as Read` / `Move to Library`, `Rate Book (1–5*)`, `Delete`, `Rebuild Index`.
 
 ## Reading Mode Controls

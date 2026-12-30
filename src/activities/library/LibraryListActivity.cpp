@@ -407,6 +407,11 @@ void LibraryListActivity::onEnter() {
   loadBookLedger();
   resolvePinned();
   rebuildShelfLists();
+  {
+    auto& nav = activeNav();
+    nav.selected = (listCount() > 0) ? 1 : 0;
+    nav.top = 0;
+  }
 
   // Entered while Confirm was still held (typical when launched from the home
   // menu): ignore its release, or we would open whatever sits at row 0.
@@ -456,10 +461,10 @@ int LibraryListActivity::pinnedCount() const {
   return pinnedTotal;
 }
 
-// With the setting on, the unfiltered Recent tab is the store alone, in either
-// direction. Search still covers the whole index.
+// On X4C the unfiltered Recent tab lists opened (unfinished) books only, even if
+// an older settings.bin on SD still holds 0. Search still covers the whole index.
 bool LibraryListActivity::openedOnly() const {
-  return SETTINGS.libraryRecentOpenedOnly != 0 && activeTabIndex == RECENT_TAB && query.empty();
+  return activeTabIndex == RECENT_TAB && query.empty();
 }
 
 // Store book behind a visible pin; ascending reads the filtered pins backwards.
@@ -518,30 +523,30 @@ void LibraryListActivity::refreshOverlap() {
 }
 
 void LibraryListActivity::openSelectedBook() {
+  const int bookEntry = visibleToBookEntry(selectedEntry());
   std::string path;
   if (isReadTab()) {
-    const int entry = selectedEntry();
-    if (!index.isOpen() || entry < 0 || static_cast<size_t>(entry) >= readEntries.size()) return;
+    if (!index.isOpen() || bookEntry < 0 || static_cast<size_t>(bookEntry) >= readEntries.size()) return;
     library::ClixRecord record{};
-    if (!index.readRecord(readEntries[static_cast<size_t>(entry)].ordinal, record) ||
+    if (!index.readRecord(readEntries[static_cast<size_t>(bookEntry)].ordinal, record) ||
         !index.readPath(record, path)) {
       return;
     }
     openBookByPath(path);
     return;
   }
-  if (selectedEntry() < pinnedCount()) {
-    const RecentBook* book = storeBook(selectedEntry());
+  if (bookEntry < pinnedCount()) {
+    const RecentBook* book = storeBook(bookEntry);
     if (!book) return;
     path = book->path;
   } else {
     if (!index.isOpen()) return;
-    const uint16_t ordinal = ordinalForEntry(selectedEntry());
+    const uint16_t ordinal = ordinalForEntry(bookEntry);
     if (ordinal == 0xFFFF) return;
 
     library::ClixRecord record{};
     if (!index.readRecord(ordinal, record) || !index.readPath(record, path)) {
-      LOG_ERR("LIB", "cannot resolve path for row %d", selectedEntry());
+      LOG_ERR("LIB", "cannot resolve path for row %d", bookEntry);
       return;
     }
   }
@@ -558,9 +563,9 @@ void LibraryListActivity::openBookByPath(const std::string& path) {
   onSelectBook(path);
 }
 
-void LibraryListActivity::activateIndex(const int index) {
+void LibraryListActivity::activateIndex(const int rowIdx) {
   if (groupsCollapsed) {
-    expandGroup(index);
+    enterGroup(rowIdx);
   } else {
     openSelectedBook();
   }
@@ -588,17 +593,19 @@ void LibraryListActivity::onRowLongPress(const int index) {
 
 void LibraryListActivity::showShelfRowOptions(const int entry) {
   if (entry < 0 || entry >= listCount() || !index.isOpen()) return;
-  const uint16_t ordinal = ordinalForEntry(entry);
+  const int bookEntry = visibleToBookEntry(entry);
+  const uint16_t ordinal = ordinalForEntry(bookEntry);
   if (ordinal == 0xFFFF) return;
   library::ClixRecord record{};
   std::string path;
   std::string title;
   std::string author;
-  if (!index.readRecord(ordinal, record) || !index.readPath(record, path) || !rowTextFor(entry, title, author)) {
+  if (!index.readRecord(ordinal, record) || !index.readPath(record, path) || !rowTextFor(bookEntry, title, author)) {
     return;
   }
   const bool inRead = isReadTab();
-  const bool canCollapse = !inRead && !groupsCollapsed && groupable();
+  // Inside a drilled-in section, Back already returns to Sections, so offer Delete directly.
+  const bool canCollapse = !inRead && !groupsCollapsed && activeGroupIndex < 0 && groupable();
   auto promptRateBook = [this, path, title]() {
     const uint32_t bh = inkcards::BookLedger::computeBookHash(path, title);
     const uint8_t cur = bookLedger.rating(bh);
@@ -738,11 +745,12 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 #if FREEINK_CAP_TOUCH
 void LibraryListActivity::swipeDelete(const int entry) {
   activeNav().selected = entry + 1;
-  if (isRecentSort(sortOrder) && entry < pinnedCount()) {
-    const RecentBook* book = storeBook(entry);
+  const int bookEntry = visibleToBookEntry(entry);
+  if (isRecentSort(sortOrder) && bookEntry < pinnedCount()) {
+    const RecentBook* book = storeBook(bookEntry);
     if (book) promptDeleteBookByPath(book->path, book->title);
   } else {
-    promptDeleteBook(entry);
+    promptDeleteBook(bookEntry);
   }
 }
 #endif
@@ -762,14 +770,34 @@ void LibraryListActivity::promptRebuildIndex() {
 }
 
 void LibraryListActivity::resetAfterRebuild() {
+  const bool wasInSection = (activeGroupIndex >= 0 && !activeGroupLabel.empty());
+  const std::string prevLabel = activeGroupLabel;
+  const int prevGroupIdx = activeGroupIndex;
   // Sort positions, group starts, and pinned rows all point into the old order.
   rebuildGenreOrder();
   resolvePinned();
   rebuildShelfLists();
   auto& nav = activeNav();
+  if (wasInSection && groupsCollapsed && groupCount > 0u) {
+    for (int g = 0; g < static_cast<int>(groupCount); ++g) {
+      if (groupHeadingFor(g) == prevLabel) {
+        activeGroupIndex = g;
+        activeGroupLabel = prevLabel;
+        groupsCollapsed = false;
+        break;
+      }
+    }
+    if (groupsCollapsed) {
+      nav.selected = std::min(std::max(1, prevGroupIdx + 1), static_cast<int>(groupCount));
+      nav.top = 0;
+      nav.followOnBuild = true;
+      return;
+    }
+  }
   const int count = listCount();
   if (count == 0) {
     nav.selected = 0;
+    nav.top = 0;
   } else if (nav.selected > count) {
     nav.selected = count;
   }
@@ -953,7 +981,13 @@ int LibraryListActivity::bookRowCount() const {
   return static_cast<int>(index.bookCount()) + (pinned > 0 ? pinned - overlapCount : 0);
 }
 
-int LibraryListActivity::listCount() const { return groupsCollapsed ? static_cast<int>(groupCount) : bookRowCount(); }
+int LibraryListActivity::listCount() const {
+  if (groupsCollapsed) return static_cast<int>(groupCount);
+  if (activeGroupIndex >= 0 && activeGroupIndex < static_cast<int>(groupCount)) {
+    return groupBookCount(activeGroupIndex);
+  }
+  return bookRowCount();
+}
 
 // Entry position on screen to row position in the sort order. Identity while
 // unfiltered and unpinned, so the shelf costs nothing when nothing is typed.
@@ -1038,9 +1072,95 @@ int LibraryListActivity::groupForBook(const int bookEntry) const {
   return group;
 }
 
+int LibraryListActivity::groupStart(const int groupEntry) const {
+  if (groupEntry < 0 || groupEntry >= static_cast<int>(groupCount) || !groupStarts) return 0;
+  return static_cast<int>(groupStarts[static_cast<size_t>(groupEntry)]);
+}
+
+int LibraryListActivity::groupEnd(const int groupEntry) const {
+  const int total = bookRowCount();
+  if (groupEntry < 0 || groupEntry >= static_cast<int>(groupCount) || !groupStarts) return total;
+  if (groupEntry + 1 < static_cast<int>(groupCount)) {
+    return static_cast<int>(groupStarts[static_cast<size_t>(groupEntry + 1)]);
+  }
+  return total;
+}
+
+int LibraryListActivity::groupBookCount(const int groupEntry) const {
+  return std::max(0, groupEnd(groupEntry) - groupStart(groupEntry));
+}
+
+int LibraryListActivity::visibleToBookEntry(const int entry) const {
+  if (activeGroupIndex >= 0 && activeGroupIndex < static_cast<int>(groupCount)) {
+    return groupStart(activeGroupIndex) + entry;
+  }
+  return entry;
+}
+
+std::string LibraryListActivity::groupHeadingFor(const int groupEntry) {
+  const int bookEntry = groupStart(groupEntry);
+  std::string out;
+  if (isGenreTab()) {
+    out = genreForEntry(bookEntry);
+  } else if (isAuthorSort(sortOrder)) {
+    std::string title;
+    std::string author;
+    rowTextFor(bookEntry, title, author);
+    formatAuthorHeading(author, out);
+  } else {
+    formatInitialHeading(titleInitialFor(bookEntry), out);
+  }
+  return out;
+}
+
+void LibraryListActivity::autoCondenseSections() {
+  activeGroupIndex = -1;
+  activeGroupLabel.clear();
+  if (query.empty() && groupable() && buildGroupStarts()) {
+    groupsCollapsed = true;
+  } else {
+    groupsCollapsed = false;
+    groupCount = 0;
+  }
+}
+
+void LibraryListActivity::enterGroup(const int groupEntry) {
+  if (groupEntry < 0 || groupEntry >= static_cast<int>(groupCount)) return;
+  activeGroupIndex = groupEntry;
+  activeGroupLabel = groupHeadingFor(groupEntry);
+  groupsCollapsed = false;
+  auto& nav = activeNav();
+  nav.selected = (listCount() > 0) ? 1 : 0;
+  nav.top = 0;
+  nav.followOnBuild = true;
+  requestUpdate();
+}
+
+void LibraryListActivity::exitGroupToSections() {
+  if (activeGroupIndex < 0) return;
+  const int targetRow = activeGroupIndex + 1;
+  activeGroupIndex = -1;
+  activeGroupLabel.clear();
+  groupsCollapsed = (groupCount > 0u);
+  auto& nav = activeNav();
+  nav.selected = (groupCount > 0u) ? std::min(targetRow, static_cast<int>(groupCount)) : 0;
+  nav.top = 0;
+  nav.followOnBuild = true;
+  requestUpdate();
+}
+
+void LibraryListActivity::stepGroup(const int direction) {
+  if (activeGroupIndex < 0 || groupCount <= 1u) return;
+  const int gc = static_cast<int>(groupCount);
+  const int next = (activeGroupIndex + (direction > 0 ? 1 : gc - 1)) % gc;
+  enterGroup(next);
+}
+
 bool LibraryListActivity::collapseGroups(const int bookEntry) {
   if (!groupable() || !buildGroupStarts()) return false;
   expandedNav = activeNav();
+  activeGroupIndex = -1;
+  activeGroupLabel.clear();
   groupsCollapsed = true;
   auto& nav = activeNav();
   nav.reset(groupForBook(bookEntry) + 1);
@@ -1049,19 +1169,13 @@ bool LibraryListActivity::collapseGroups(const int bookEntry) {
 }
 
 void LibraryListActivity::expandGroup(const int groupEntry) {
-  if (!groupsCollapsed || groupEntry < 0 || groupEntry >= groupCount) return;
-  const int bookEntry = groupStarts[groupEntry];
-  groupsCollapsed = false;
-  activeNav() = expandedNav;
-  auto& nav = activeNav();
-  nav.selected = bookEntry + 1;
-  nav.top = bookEntry;
-  nav.followOnBuild = true;
-  requestUpdate();
+  enterGroup(groupEntry);
 }
 
 void LibraryListActivity::restoreExpandedList() {
   if (!groupsCollapsed) return;
+  activeGroupIndex = -1;
+  activeGroupLabel.clear();
   groupsCollapsed = false;
   activeNav() = expandedNav;
   requestUpdate();
@@ -1073,6 +1187,8 @@ void LibraryListActivity::restoreExpandedList() {
 // explicit message rather than letting vector growth abort the firmware.
 void LibraryListActivity::applyFilter() {
   groupsCollapsed = false;
+  activeGroupIndex = -1;
+  activeGroupLabel.clear();
   groupCount = 0;
   filtered.reset();
   filteredCount = 0;
@@ -1111,76 +1227,79 @@ void LibraryListActivity::applyFilter() {
     filteredCount = matchCount;
     return;
   }
+  if (openedOnly()) return;
+
   const bool excludeFinished = !readEntries.empty();
-  if (query.empty() && !excludeFinished) return;
+  if (!query.empty() || excludeFinished) {
+    const std::string needle = query.empty() ? std::string() : library::fold(query);
+    const int total = static_cast<int>(index.bookCount());
+    if (total > 0) {
+      auto matches = makeUniqueNoThrow<uint16_t[]>(static_cast<size_t>(total));
+      if (!matches) {
+        LOG_ERR("LIB", "cannot allocate %u-byte search result buffer", static_cast<unsigned>(total * sizeof(uint16_t)));
+        filterFailed = true;
+        return;
+      }
 
-  const std::string needle = query.empty() ? std::string() : library::fold(query);
-  const int total = static_cast<int>(index.bookCount());
-  if (total <= 0) return;
+      const int pinned = query.empty() ? pinnedCount() : 0;
+      auto isPinnedOverlap = [&](int row) {
+        if (pinned <= 0) return false;
+        for (int p = 0; p < overlapCount; ++p) {
+          if (overlapRows[p] == row) return true;
+        }
+        return false;
+      };
 
-  auto matches = makeUniqueNoThrow<uint16_t[]>(static_cast<size_t>(total));
-  if (!matches) {
-    LOG_ERR("LIB", "cannot allocate %u-byte search result buffer", static_cast<unsigned>(total * sizeof(uint16_t)));
-    filterFailed = true;
-    return;
+      uint16_t matchCount = 0;
+      std::string author;
+      for (int row = 0; row < total; row++) {
+        const uint16_t ordinal = isGenreTab() && static_cast<size_t>(row) < genreOrder.size()
+                                     ? genreOrder[static_cast<size_t>(row)]
+                                     : index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
+        if (ordinal == 0xFFFF) continue;
+        // Auto-exclude finished books from main Library views (Title, Author, Genre, Recent).
+        if (ordinal < finishedFlags.size() && finishedFlags[ordinal] != 0u) continue;
+        if (query.empty()) {
+          if (isPinnedOverlap(row)) continue;
+          matches[matchCount++] = static_cast<uint16_t>(row);
+          continue;
+        }
+        library::ClixRecord record{};
+        if (!index.readRecord(ordinal, record)) continue;
+        if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
+          matches[matchCount++] = static_cast<uint16_t>(row);
+          continue;
+        }
+        author.clear();
+        if (index.readAuthor(record, author) && library::matchesQuery(library::fold(author), needle)) {
+          matches[matchCount++] = static_cast<uint16_t>(row);
+          continue;
+        }
+        const std::string g = genreForOrdinal(ordinal);
+        if (library::matchesQuery(library::fold(g), needle)) {
+          matches[matchCount++] = static_cast<uint16_t>(row);
+        }
+      }
+      filtered = std::move(matches);
+      filteredCount = matchCount;
+    }
   }
-
-  const int pinned = query.empty() ? pinnedCount() : 0;
-  auto isPinnedOverlap = [&](int row) {
-    if (pinned <= 0) return false;
-    for (int p = 0; p < overlapCount; ++p) {
-      if (overlapRows[p] == row) return true;
-    }
-    return false;
-  };
-
-  uint16_t matchCount = 0;
-  std::string author;
-  for (int row = 0; row < total; row++) {
-    const uint16_t ordinal = isGenreTab() && static_cast<size_t>(row) < genreOrder.size()
-                                 ? genreOrder[static_cast<size_t>(row)]
-                                 : index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
-    if (ordinal == 0xFFFF) continue;
-    // Auto-exclude finished books from main Library views (Title, Author, Genre, Recent).
-    if (ordinal < finishedFlags.size() && finishedFlags[ordinal] != 0u) continue;
-    if (query.empty()) {
-      if (isPinnedOverlap(row)) continue;
-      matches[matchCount++] = static_cast<uint16_t>(row);
-      continue;
-    }
-    library::ClixRecord record{};
-    if (!index.readRecord(ordinal, record)) continue;
-    if (library::matchesQuery(std::string_view(record.fold, record.foldLen), needle)) {
-      matches[matchCount++] = static_cast<uint16_t>(row);
-      continue;
-    }
-    author.clear();
-    if (index.readAuthor(record, author) && library::matchesQuery(library::fold(author), needle)) {
-      matches[matchCount++] = static_cast<uint16_t>(row);
-      continue;
-    }
-    const std::string g = genreForOrdinal(ordinal);
-    if (library::matchesQuery(library::fold(g), needle)) {
-      matches[matchCount++] = static_cast<uint16_t>(row);
-    }
-  }
-  filtered = std::move(matches);
-  filteredCount = matchCount;
+  autoCondenseSections();
 }
 
 // Staged back-out shared by Back and the header back arrow:
-// clear active search, expand collapsed groups, otherwise exit straight to Home
-// (never ping-ponging to the 3D Shelf sub-view).
+// clear active search, return to section index from inside a section, otherwise
+// exit straight to Home (never ping-ponging to the 3D Shelf sub-view).
 void LibraryListActivity::handleBackAction() {
   auto& nav = activeNav();
   if (!query.empty()) {
     query.clear();
     applyFilter();
-    nav.selected = 0;
+    nav.selected = (listCount() > 0) ? 1 : 0;
     nav.top = 0;
     requestUpdate();
-  } else if (groupsCollapsed) {
-    restoreExpandedList();
+  } else if (activeGroupIndex >= 0) {
+    exitGroupToSections();
   } else {
     activityManager.goHome(HomeMenuItem::FILE_BROWSER);
   }
@@ -1276,20 +1395,39 @@ bool LibraryListActivity::handleButtons() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     if (tabsFocused()) {
-      stepTab(1);
+      if (!degraded && !isReadTab()) {
+        toggleSortDirection();
+      } else if (count > 0) {
+        moveRingTo(1);
+      }
       return true;
     }
     if (count > 0) activateIndex(selectedEntry());
     return true;
   }
 
-  // Unified 01 BOOKS 1-tap switching & search (matches Back | Open | Shelf | Search footer).
+  // Ergonomic buttons-only mapping:
+  // - Tab bar focused: Left/Right step tabs directly.
+  // - Inside a drilled-in section: Left/Right step Prev/Next section.
+  // - Top-level rows: Left = 3D Shelf, Right = Search.
   if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-    activityManager.goToReadShelf();
+    if (tabsFocused()) {
+      if (!degraded) stepTab(-1);
+    } else if (activeGroupIndex >= 0) {
+      stepGroup(-1);
+    } else {
+      activityManager.goToReadShelf();
+    }
     return true;
   }
-  if (mappedInput.wasReleased(MappedInputManager::Button::Right) && !degraded) {
-    openSearch();
+  if (mappedInput.wasReleased(MappedInputManager::Button::Right)) {
+    if (tabsFocused()) {
+      if (!degraded) stepTab(1);
+    } else if (activeGroupIndex >= 0) {
+      stepGroup(1);
+    } else if (!degraded) {
+      openSearch();
+    }
     return true;
   }
 
@@ -1363,45 +1501,42 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     std::string& author = winAuthors[static_cast<size_t>(rows)];
     fui::ListItem item;
     if (groupsCollapsed) {
-      const int bookEntry = groupStarts[entry];
-      if (genreGrouped) {
-        title = genreForEntry(bookEntry);
-      } else if (authorGrouped) {
-        rowTextFor(bookEntry, title, author);
-        formatAuthorHeading(author, title);
-      } else {
-        formatInitialHeading(titleInitialFor(bookEntry), title);
-      }
+      title = groupHeadingFor(entry);
+      author = std::to_string(groupBookCount(entry)) + " >";
+      item.value = author.c_str();
     } else {
-      if (!rowTextFor(entry, title, author, &rowFile)) continue;
-      uint32_t initial = 0;
-      bool startsGroup = false;
-      std::string rowGenre;
-      if (genreGrouped) {
-        rowGenre = genreForEntry(entry);
-        startsGroup = rows == 0 || rowGenre != lastGenreHeading;
-        lastGenreHeading = rowGenre;
-      } else if (authorGrouped) {
-        startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
-      } else if (grouped) {
-        initial = titleInitialFor(entry);
-        startsGroup = rows == 0 || initial != previousInitial;
-        previousInitial = initial;
-      }
-      if (startsGroup) {
-        std::string& heading = winHeaders[static_cast<size_t>(headers++)];
-        if (genreGrouped)
-          heading = rowGenre;
-        else if (authorGrouped)
-          formatAuthorHeading(author, heading);
-        else
-          formatInitialHeading(initial, heading);
-        item.sectionHeading = heading.c_str();
+      const int bookEntry = visibleToBookEntry(entry);
+      if (!rowTextFor(bookEntry, title, author, &rowFile)) continue;
+      if (activeGroupIndex < 0) {
+        uint32_t initial = 0;
+        bool startsGroup = false;
+        std::string rowGenre;
+        if (genreGrouped) {
+          rowGenre = genreForEntry(bookEntry);
+          startsGroup = rows == 0 || rowGenre != lastGenreHeading;
+          lastGenreHeading = rowGenre;
+        } else if (authorGrouped) {
+          startsGroup = rows == 0 || author != winAuthors[static_cast<size_t>(rows - 1)];
+        } else if (grouped) {
+          initial = titleInitialFor(bookEntry);
+          startsGroup = rows == 0 || initial != previousInitial;
+          previousInitial = initial;
+        }
+        if (startsGroup) {
+          std::string& heading = winHeaders[static_cast<size_t>(headers++)];
+          if (genreGrouped)
+            heading = rowGenre;
+          else if (authorGrouped)
+            formatAuthorHeading(author, heading);
+          else
+            formatInitialHeading(initial, heading);
+          item.sectionHeading = heading.c_str();
+        }
       }
       if (readTab) {
-        const size_t ri = (!query.empty() && filtered && entry >= 0 && entry < static_cast<int>(filteredCount))
-                              ? static_cast<size_t>(filtered[entry])
-                              : static_cast<size_t>(std::max(0, entry));
+        const size_t ri = (!query.empty() && filtered && bookEntry >= 0 && bookEntry < static_cast<int>(filteredCount))
+                              ? static_cast<size_t>(filtered[static_cast<size_t>(bookEntry)])
+                              : static_cast<size_t>(std::max(0, bookEntry));
         const uint32_t mins = (ri < readEntries.size()) ? readEntries[ri].totalMinutes : 0u;
         const std::string dur = mins > 0u ? inkcards::ReadingStats::formatDuration(mins) : std::string("READ");
         if (!author.empty()) {
@@ -1414,13 +1549,13 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
       } else if (genreGrouped) {
         if (!author.empty()) item.subtitle = author.c_str();
       } else if (authorGrouped) {
-        const std::string g = genreForEntry(entry);
+        const std::string g = genreForEntry(bookEntry);
         if (!g.empty() && g != UNCATEGORIZED_GENRE) {
           author = g;
           item.subtitle = author.c_str();
         }
       } else {
-        const std::string g = genreForEntry(entry);
+        const std::string g = genreForEntry(bookEntry);
         if (!author.empty() && !g.empty() && g != UNCATEGORIZED_GENRE) {
           author.append(" · ");
           author.append(g);
@@ -1490,8 +1625,13 @@ void LibraryListActivity::drawChrome() {
   const char* sec = headerSearchTitle.empty() ? headerSectionName(activeTabIndex) : headerSearchTitle.c_str();
   std::string leftMuted = std::string("// ") + sec;
   if (headerSearchTitle.empty()) {
-    const size_t shownCount = isReadTab() ? readEntries.size() : static_cast<size_t>(activeBookTotal);
-    leftMuted += " (" + std::to_string(shownCount) + ")";
+    if (activeGroupIndex >= 0 && !activeGroupLabel.empty()) {
+      leftMuted += ": " + inkcards::utf8Truncate(activeGroupLabel, 14) + " (" + std::to_string(listCount()) + ")";
+    } else {
+      const size_t shownCount =
+          isReadTab() ? readEntries.size() : (openedOnly() ? static_cast<size_t>(pinnedTotal) : static_cast<size_t>(activeBookTotal));
+      leftMuted += " (" + std::to_string(shownCount) + ")";
+    }
   }
   x4c::drawStatusBar(renderer, renderer.getScreenWidth(), "BOOKS", leftMuted.c_str(), nullptr,
                      showPct ? pctBuf : nullptr, true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
@@ -1548,12 +1688,17 @@ void LibraryListActivity::drawPositionReadout() const {
   char buf[48];
   if (isReadTab()) {
     snprintf(buf, sizeof(buf), "%d/%d read", selectedEntry() + 1, count);
-  } else if (!readEntries.empty() && !groupsCollapsed) {
+  } else if (groupsCollapsed) {
+    snprintf(buf, sizeof(buf), tr(STR_LIBRARY_GROUP_POSITION), selectedEntry() + 1, count);
+  } else if (activeGroupIndex >= 0) {
+    snprintf(buf, sizeof(buf), "%d/%d", selectedEntry() + 1, count);
+  } else if (openedOnly()) {
+    snprintf(buf, sizeof(buf), "%d/%d opened", selectedEntry() + 1, count);
+  } else if (!readEntries.empty()) {
     snprintf(buf, sizeof(buf), "%d/%d · R:%u", selectedEntry() + 1, count,
              static_cast<unsigned>(readEntries.size()));
   } else {
-    const char* positionFormat = groupsCollapsed ? tr(STR_LIBRARY_GROUP_POSITION) : tr(STR_LIBRARY_POSITION);
-    snprintf(buf, sizeof(buf), positionFormat, selectedEntry() + 1, count);
+    snprintf(buf, sizeof(buf), tr(STR_LIBRARY_POSITION), selectedEntry() + 1, count);
   }
   constexpr int kBooksFooterH = 52;
   const int width = renderer.getTextWidth(SMALL_FONT_ID, buf);
@@ -1630,9 +1775,23 @@ void LibraryListActivity::drawFooter() {
   drawHoldHelp();
 
   const x4c::Palette p = x4c::makePalette(0u);  // White canvas; UiListActivity inverts once for Night Ink.
+  const int count = listCount();
   const char* backLabel = "Back";
-  const char* confirmLabel = tabsFocused() ? "Tab" : (groupsCollapsed ? tr(STR_SELECT) : "Open");
-  const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, "Shelf", degraded ? "" : "Search");
+  const char* confirmLabel = "Open";
+  const char* leftLabel = "Shelf";
+  const char* rightLabel = degraded ? "" : "Search";
+  if (tabsFocused()) {
+    backLabel = (activeGroupIndex >= 0) ? "Sections" : "Back";
+    confirmLabel = (!degraded && !isReadTab()) ? "Sort" : (count > 0 ? "Open" : "");
+    leftLabel = degraded ? "" : "< Tab";
+    rightLabel = degraded ? "" : "Tab >";
+  } else if (activeGroupIndex >= 0) {
+    backLabel = "Sections";
+    confirmLabel = "Open";
+    leftLabel = (groupCount > 1u) ? "Prev" : "";
+    rightLabel = (groupCount > 1u) ? "Next" : "";
+  }
+  const auto labels = mappedInput.mapLabels(backLabel, confirmLabel, leftLabel, rightLabel);
   x4c::chrome::drawFooter(renderer, renderer.getScreenWidth(), renderer.getScreenHeight(), 52, labels.btn1,
                           labels.btn2, labels.btn3, labels.btn4, p, SMALL_FONT_ID);
 }
@@ -1995,6 +2154,8 @@ void LibraryListActivity::rebuildShelfLists() {
     headerShelfTitle = std::string("BOOKS // ") + secName + " (" + std::to_string(readEntries.size()) + ")";
   } else if (degraded) {
     headerShelfTitle = std::string("BOOKS // UNSORTED (") + std::to_string(activeBookTotal) + ")";
+  } else if (openedOnly()) {
+    headerShelfTitle = std::string("BOOKS // ") + secName + " (" + std::to_string(pinnedTotal) + ")";
   } else {
     headerShelfTitle = std::string("BOOKS // ") + secName + " (" + std::to_string(activeBookTotal) + ")";
   }
@@ -2004,6 +2165,9 @@ void LibraryListActivity::rebuildShelfLists() {
 void LibraryListActivity::toggleBookFinished(const std::string& path, const std::string& title, const bool markAsRead) {
   const uint32_t bh = inkcards::BookLedger::computeBookHash(path, title);
   if (bh == 0u) return;
+  const bool wasInSection = (activeGroupIndex >= 0 && !activeGroupLabel.empty());
+  const std::string prevLabel = activeGroupLabel;
+  const int prevGroupIdx = activeGroupIndex;
   bool bumpedFinished = false;
   if (markAsRead) {
     bumpedFinished = bookLedger.markFinished(bh, title.c_str(), libTodayEpochDay());
@@ -2014,6 +2178,23 @@ void LibraryListActivity::toggleBookFinished(const std::string& path, const std:
   resolvePinned();
   rebuildShelfLists();
   auto& nav = activeNav();
+  if (wasInSection && groupsCollapsed && groupCount > 0u) {
+    for (int g = 0; g < static_cast<int>(groupCount); ++g) {
+      if (groupHeadingFor(g) == prevLabel) {
+        activeGroupIndex = g;
+        activeGroupLabel = prevLabel;
+        groupsCollapsed = false;
+        break;
+      }
+    }
+    if (groupsCollapsed) {
+      nav.selected = std::min(std::max(1, prevGroupIdx + 1), static_cast<int>(groupCount));
+      nav.top = 0;
+      nav.followOnBuild = true;
+      requestUpdate();
+      return;
+    }
+  }
   const int newCount = listCount();
   if (nav.selected > newCount) nav.selected = newCount;
   if (nav.top > 0 && nav.top >= newCount) nav.top = std::max(0, newCount - 1);

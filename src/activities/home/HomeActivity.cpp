@@ -286,15 +286,17 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
     rx -= 10;
   }
 
-  // Center goal-gated flame + streak (hidden until daily goal is met, never crowds right/left clusters).
+  // Center goal-gated flame + day count (hidden until daily goal is met, never crowds right/left clusters).
   if (goalMet && streakDays > 0u) {
-    const std::string stTxt = std::to_string(streakDays) + "D STREAK";
+    const std::string stTxt = std::to_string(streakDays) + "D";
     const int sw = r.getTextWidth(SMALL_FONT_ID, stTxt.c_str(), EpdFontFamily::BOLD);
-    const int totalCw = 15 + sw;
-    const int cx = std::max(minCenterX, (width - totalCw) / 2);
-    if (cx + totalCw <= rx) {
+    const int totalCw = 14 + sw;
+    int cx = (width - totalCw) / 2;
+    if (cx < minCenterX) cx = minCenterX;
+    if (cx + totalCw > rx) cx = rx - totalCw;
+    if (cx >= minCenterX && cx + totalCw <= rx) {
       drawHomeFlameGlyph(r, cx, std::max(2, (barBottom - 14) / 2), p.ink);
-      r.drawText(SMALL_FONT_ID, cx + 15, smallY, stTxt.c_str(), p.ink, EpdFontFamily::BOLD);
+      r.drawText(SMALL_FONT_ID, cx + 14, smallY, stTxt.c_str(), p.ink, EpdFontFamily::BOLD);
     }
   }
 
@@ -372,10 +374,13 @@ void drawHomeGoalRingV2(const GfxRenderer& r, int cx, int cy, int outerR, int st
   }
 
   if (met) {
-    r.drawLine(cx - 7, cy - 11, cx - 2, cy - 6, 2, p.ink);
-    r.drawLine(cx - 2, cy - 6, cx + 8, cy - 16, 2, p.ink);
+    r.drawLine(cx - 5, cy - 22, cx - 1, cy - 18, 2, p.ink);
+    r.drawLine(cx - 1, cy - 18, cx + 6, cy - 26, 2, p.ink);
     const int tw = r.getTextWidth(SMALL_FONT_ID, "DONE", EpdFontFamily::BOLD);
-    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 1, "DONE", p.ink, EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 15, "DONE", p.ink, EpdFontFamily::BOLD);
+    const std::string sub = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
+    const int sw = r.getTextWidth(SMALL_FONT_ID, sub.c_str(), EpdFontFamily::REGULAR);
+    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 2, sub.c_str(), p.ink, EpdFontFamily::REGULAR);
   } else {
     const std::string txt = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
     const int tw = r.getTextWidth(SMALL_FONT_ID, txt.c_str(), EpdFontFamily::BOLD);

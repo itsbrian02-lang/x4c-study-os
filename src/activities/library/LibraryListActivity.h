@@ -93,6 +93,15 @@ class LibraryListActivity final : public UiTabListActivity {
   bool collapseGroups(int bookEntry);
   void expandGroup(int groupEntry);
   void restoreExpandedList();
+  int groupStart(int groupEntry) const;
+  int groupEnd(int groupEntry) const;
+  int groupBookCount(int groupEntry) const;
+  int visibleToBookEntry(int entry) const;
+  std::string groupHeadingFor(int groupEntry);
+  void autoCondenseSections();
+  void enterGroup(int groupEntry);
+  void exitGroupToSections();
+  void stepGroup(int direction);
   void selectTab(int index, bool toggleIfActive);
   void toggleSortDirection();
   // Sub-screens act on button press, so a button still held when we resume must
@@ -215,6 +224,8 @@ class LibraryListActivity final : public UiTabListActivity {
   uint16_t groupCapacity = 0;
   uint16_t groupCount = 0;
   bool groupsCollapsed = false;
+  int activeGroupIndex = -1;
+  std::string activeGroupLabel;
   freeink::ui::ListNav expandedNav;
 
   // Visible-window row storage, reused across renders (buildRows). Bounded by

@@ -368,9 +368,12 @@ void drawCircularGoalRing(const GfxRenderer& r, int cx, int cy, int outerR, int 
   const int tw = r.getTextWidth(fontId, txt.c_str(), EpdFontFamily::BOLD);
   const int lh = r.getLineHeight(fontId);
   if (met) {
-    r.drawLine(cx - 7, cy - 10, cx - 2, cy - 5, 2, p.ink);
-    r.drawLine(cx - 2, cy - 5, cx + 8, cy - 15, 2, p.ink);
-    r.drawText(fontId, cx - tw / 2, cy + 1, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+    r.drawLine(cx - 5, cy - 22, cx - 1, cy - 18, 2, p.ink);
+    r.drawLine(cx - 1, cy - 18, cx + 6, cy - 26, 2, p.ink);
+    r.drawText(fontId, cx - tw / 2, cy - 15, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+    const std::string sub = std::to_string(currentMin) + "/" + std::to_string(goalMin) + "m";
+    const int sw = r.getTextWidth(fontId, sub.c_str(), EpdFontFamily::REGULAR);
+    r.drawText(fontId, cx - sw / 2, cy + 2, sub.c_str(), p.ink, EpdFontFamily::REGULAR);
   } else {
     r.drawText(fontId, cx - tw / 2, cy - lh / 2, txt.c_str(), p.ink, EpdFontFamily::BOLD);
   }
