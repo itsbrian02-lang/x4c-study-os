@@ -40,6 +40,7 @@ class HomeActivity final : public Activity {
   uint8_t homeLastBookOmniTotal = 0u;
   bool homeMorningEdReady = false;
   std::string homeLastBookTitle;
+  std::string homeLastBookPartTitle;
   uint32_t homeTodayPages = 0u;
   uint32_t homeTotalPages = 0u;
   uint32_t homeTodayMinutes = 0u;

@@ -426,6 +426,16 @@ void GamesActivity::loadReadShelf() {
     } else if (!lastTitle.empty() && titlesMatch(bk.title, lastTitle)) {
       it.minutes = lastMins;
     }
+    if (it.omniTotal < 2u) {
+      std::string unused;
+      const uint8_t sc = x4c::loadOmnibusMeta(it.bookHash, 0u, unused);
+      if (sc >= 2u) it.omniTotal = sc;
+    }
+    if (it.omniTotal >= 2u) {
+      const uint8_t actPart =
+          x4c::computeActiveOmnibusPart(it.omniDone, it.omniTotal, static_cast<uint8_t>(it.progress));
+      (void)x4c::loadOmnibusMeta(it.bookHash, actPart, it.coverTitle);
+    }
     shelfItems.push_back(std::move(it));
   }
 
@@ -1178,18 +1188,19 @@ void GamesActivity::render(RenderLock&&) {
         const int tH = isHero ? 60 : 44;
         const int tagCy = isHero ? (py + 206) : (py + 152);
 
+        const std::string& plateTitle = !bkItem.coverTitle.empty() ? bkItem.coverTitle : bkItem.title;
         if (x4c::streamPlateBin(renderer, varPath, px, py, plateW, plateH, p.ink, p.night)) {
           const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
-          x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), tCx, tCy, tW, tH, -0.195f, true, tInk);
-          if (bkItem.omniTotal >= 2u && actPart > 0u) {
+          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), tCx, tCy, tW, tH, -0.195f, true, tInk);
+          if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
             x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, tInk);
           }
           return;
         }
         if ((coverHash % x4c::kBookEditionCount) != 0u &&
             x4c::streamPlateBin(renderer, basePath, px, py, plateW, plateH, p.ink, p.night)) {
-          x4c::drawTitleOnBookPlate(renderer, bkItem.title.c_str(), tCx, tCy, tW, tH, -0.195f, true, false);
-          if (bkItem.omniTotal >= 2u && actPart > 0u) {
+          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), tCx, tCy, tW, tH, -0.195f, true, false);
+          if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
             x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, false);
           }
           return;
@@ -1198,7 +1209,7 @@ void GamesActivity::render(RenderLock&&) {
                                     ? std::string("DONE")
                                     : (bkItem.progress == 0 ? std::string("NEW")
                                                             : (std::to_string(bkItem.progress) + "%"));
-        x4c::drawHardcoverBook(renderer, bx, by, bw, bh, bkItem.title.c_str(),
+        x4c::drawHardcoverBook(renderer, bx, by, bw, bh, plateTitle.c_str(),
                                bkItem.author.empty() ? nullptr : bkItem.author.c_str(), bdg.c_str(),
                                coverHash, p, UI_10_FONT_ID, SMALL_FONT_ID, !isHero, bkItem.progress);
       };
@@ -1225,8 +1236,9 @@ void GamesActivity::render(RenderLock&&) {
       drawEngravedBook(cur, heroX, heroY, heroW, heroH, true);
 
       // Active book title, quiet metadata, and crisp segmented tick progress bar matching BOOKWORM Home.
+      const std::string& curHeroTitle = !cur.coverTitle.empty() ? cur.coverTitle : cur.title;
       const std::string shownHeroTitle =
-          renderer.truncatedText(UI_12_FONT_ID, cur.title.c_str(), innerW - 24, EpdFontFamily::BOLD);
+          renderer.truncatedText(UI_12_FONT_ID, curHeroTitle.c_str(), innerW - 24, EpdFontFamily::BOLD);
       renderer.drawCenteredText(UI_12_FONT_ID, 366, shownHeroTitle.c_str(), p.ink, EpdFontFamily::BOLD);
       std::string teleLine;
       if (curDone) {
@@ -1379,7 +1391,8 @@ void GamesActivity::render(RenderLock&&) {
         const int titleTopY = spY + 48;
         const int titleBottomY = spBot - 48;
         if (titleBottomY - titleTopY >= 14) {
-          const std::string spTitle = formatSpineTitle(sp.title);
+          const std::string& spineSrcTitle = !sp.coverTitle.empty() ? sp.coverTitle : sp.title;
+          const std::string spTitle = formatSpineTitle(spineSrcTitle);
           x4c::drawVerticalTitleOnSpine(renderer, spTitle.c_str(), spX + (spW / 2), titleTopY, titleBottomY,
                                         textInk);
         }

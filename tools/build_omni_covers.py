@@ -39,6 +39,10 @@ BOILERPLATE_SUB = {
     "cover", "title page", "copyright", "copyright page", "contents", "table of contents",
     "about the author", "other books by this author", "other titles",
     "dedication", "acknowledgments", "acknowledgements", "map", "dramatis personae",
+    "a guide to the guide", "introduction", "foreword", "preface", "prologue",
+    "note to the reader", "author's note", "epigraph", "list of illustrations",
+    "afterword", "appendix", "index", "bibliography", "notes", "source notes",
+    "photo credits",
 }
 
 ROMAN_NUMERALS = (
@@ -106,18 +110,27 @@ def parse_breaks_dir(breaks_dir: Path) -> dict[int, int]:
     return out
 
 
-def clean_toc_label(label: str) -> str:
+def clean_toc_label(label: str, author: str = "") -> str:
     s = label.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     s = s.replace("\u2014", " - ").replace("\u2013", " - ")
     s = re.sub(r"\s+", " ", s).strip()
     # Strip verbose ": Book III of ..." anthology suffixes without stripping real "by" phrases in titles.
     s = re.sub(r":\s*Book\s+[IVX0-9]+\s+of\s+.*$", "", s, flags=re.IGNORECASE).strip()
+    if author:
+        m = re.match(r"^(.*?)\s+by\s+(.+)$", s, flags=re.IGNORECASE)
+        if m:
+            tail_words = re.findall(r"[a-z0-9]+", m.group(2).lower())
+            author_words = set(re.findall(r"[a-z0-9]+", author.lower()))
+            if tail_words and all(w in author_words for w in tail_words):
+                s = m.group(1).strip()
     return s
 
 
 def is_junk_toc_entry(raw: str) -> bool:
     low = clean_toc_label(raw).lower()
     if not low or low in BOILERPLATE_SUB:
+        return True
+    if low.startswith("books by "):
         return True
     if "undeleted scene" in low or "anthology" in low:
         return True
@@ -126,7 +139,7 @@ def is_junk_toc_entry(raw: str) -> bool:
     return False
 
 
-def extract_sub_titles_from_epub(epub_path: Path, expected_count: int) -> list[str]:
+def extract_sub_titles_from_epub(epub_path: Path, expected_count: int, author: str = "") -> list[str]:
     """Extract sub-book titles from EPUB NCX (supports flat & 1-level nested anthologies)."""
     titles: list[str] = []
     try:
@@ -162,12 +175,12 @@ def extract_sub_titles_from_epub(epub_path: Path, expected_count: int) -> list[s
         expanded: list[str] = []
         for np in top:
             lbl = nav_label(np)
-            cl = clean_toc_label(lbl)
+            cl = clean_toc_label(lbl, author)
             if "anthology" in lbl.lower():
                 # Nested sub-books inside an anthology container node!
                 for child in collect_children(np):
                     c_lbl = nav_label(child)
-                    c_cl = clean_toc_label(c_lbl)
+                    c_cl = clean_toc_label(c_lbl, author)
                     if not is_junk_toc_entry(c_lbl):
                         expanded.append(c_cl)
             elif not is_junk_toc_entry(lbl):
@@ -369,6 +382,16 @@ def write_crosspoint_1bit_bmp(gray: Image.Image, out_path: Path) -> None:
     os.replace(tmp_path, out_path)
 
 
+def write_breaks_file(breaks_path: Path, total: int, titles: list[str]) -> None:
+    """Atomically write <total> on line 1 followed by cleaned sub-book titles (one per line)."""
+    lines = [str(total)] + [t.replace("\r", " ").replace("\n", " ").strip() for t in titles]
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+    breaks_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = breaks_path.with_suffix(breaks_path.suffix + ".tmp")
+    tmp_path.write_bytes(payload)
+    os.replace(tmp_path, breaks_path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build 1-bit dynamic omnibus part covers for X4C Study OS.")
     parser.add_argument("--sd-root", type=Path, required=True, help="SD card root path")
@@ -397,9 +420,15 @@ def main() -> int:
         if bh not in detected:
             continue
         total = detected[bh]
-        titles = extract_sub_titles_from_epub(ep, total)
         author, series = extract_author_series(ep)
+        titles = extract_sub_titles_from_epub(ep, total, author=author)
         print(f"\n[{bh:08x}] {series} ({total} parts) — {author}")
+        breaks_path = sd_root / "inkcards" / "omnibus" / f"{bh:08x}.breaks"
+        if args.dry_run:
+            print(f"  DRY  {breaks_path.name}  ({len(titles)} titles)")
+        else:
+            write_breaks_file(breaks_path, total, titles)
+            print(f"  BRK  {breaks_path.name}  ({len(titles)} titles)")
         # Dark/light alternation by book hash so adjacent omnibuses feel distinct
         for idx, sub_title in enumerate(titles, 1):
             dark_bg = ((bh + idx) % 2 == 1)

@@ -92,6 +92,7 @@ class GamesActivity final : public Activity {
   struct ShelfItem {
     std::string path;
     std::string title;
+    std::string coverTitle;
     std::string author;
     int progress = 0;
     uint32_t minutes = 0u;

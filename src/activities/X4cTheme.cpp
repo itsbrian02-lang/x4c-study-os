@@ -823,6 +823,79 @@ bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* o
   return true;
 }
 
+uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outTitle) {
+  if (bookHash == 0u) return 0u;
+  char path[64] = {};
+  const int pn = std::snprintf(path, sizeof(path), "/inkcards/omnibus/%08lx.breaks",
+                               static_cast<unsigned long>(bookHash));
+  if (pn <= 0 || static_cast<size_t>(pn) >= sizeof(path) || !Storage.exists(path)) return 0u;
+
+  HalFile f;
+  if (!Storage.openFileForRead("OMNI", path, f) || !f) {
+    x4c::safeClose(f);
+    return 0u;
+  }
+
+  std::string line0;
+  std::string partBuf;
+  int lineIdx = 0;
+  uint8_t subCount = 0u;
+  uint8_t targetPart = 0u;
+  bool done = false;
+  char chunk[128] = {};
+  int got = 0;
+
+  auto finishLine0 = [&]() -> bool {
+    char* end = nullptr;
+    const long val = std::strtol(line0.c_str(), &end, 10);
+    if (end == line0.c_str() || val < 2) return false;
+    subCount = static_cast<uint8_t>(val > static_cast<long>(inkcards::kMaxOmnibusSubBooks)
+                                        ? inkcards::kMaxOmnibusSubBooks
+                                        : val);
+    targetPart = (activePart > subCount) ? subCount : activePart;
+    return true;
+  };
+
+  while (!done && (got = f.read(chunk, sizeof(chunk))) > 0) {
+    for (int i = 0; i < got; ++i) {
+      const char ch = chunk[i];
+      if (ch == '\r') continue;
+      if (ch == '\n') {
+        if (lineIdx == 0) {
+          if (!finishLine0()) {
+            x4c::safeClose(f);
+            return 0u;
+          }
+          if (activePart == 0u) {
+            done = true;
+            break;
+          }
+        } else if (lineIdx == static_cast<int>(targetPart)) {
+          done = true;
+          break;
+        }
+        ++lineIdx;
+        continue;
+      }
+      if (lineIdx == 0) {
+        if (line0.size() < 16u) line0.push_back(ch);
+      } else if (activePart != 0u && lineIdx == static_cast<int>(targetPart)) {
+        if (partBuf.size() < 96u) partBuf.push_back(ch);
+      }
+    }
+  }
+  x4c::safeClose(f);
+
+  if (lineIdx == 0 && subCount == 0u && !finishLine0()) return 0u;
+
+  size_t s = 0u;
+  while (s < partBuf.size() && (partBuf[s] == ' ' || partBuf[s] == '\t')) ++s;
+  size_t e = partBuf.size();
+  while (e > s && (partBuf[e - 1u] == ' ' || partBuf[e - 1u] == '\t')) --e;
+  if (e > s) outTitle = partBuf.substr(s, e - s);
+  return subCount;
+}
+
 bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,
                     bool ink, bool drawBit) {
   if (!path || width <= 0 || height <= 0 || (width & 7) != 0 || width > 480) return false;

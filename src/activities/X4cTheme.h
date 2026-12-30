@@ -81,6 +81,10 @@ void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* i
 
 uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct);
 bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* outBuf, size_t outSize);
+// Reads /inkcards/omnibus/<hash>.breaks (line 1 = subCount, lines 2..N+1 = sub-book titles).
+// Returns subCount (>= 2) when present and valid, else 0. If activePart >= 1 and a non-empty
+// title line exists for that 1-indexed part, writes it to outTitle.
+uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outTitle);
 
 struct PlateQuadPt {
   int x;

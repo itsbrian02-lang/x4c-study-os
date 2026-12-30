@@ -435,7 +435,7 @@ void drawHomeIconV2(const GfxRenderer& r, int iconKind, int x, int y, bool fg, b
 // engraved edition and Home matches the Bookshelf volume identically.
 void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNull, int x, int y, int maxW, int maxH,
                                  const char* fallbackTitle, int heroProg, const x4c::Palette& p,
-                                 uint8_t activeOmniPart = 0u, uint8_t omniTotal = 0u) {
+                                 uint8_t activeOmniPart = 0u, uint8_t omniTotal = 0u, bool showOmniTag = true) {
   const uint32_t fHash = (bkOrNull == nullptr)
                              ? 2166136261u
                              : inkcards::BookLedger::computeBookHash(bkOrNull->path, bkOrNull->title);
@@ -451,14 +451,14 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
     if (ok) {
       const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
       x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, tInk);
-      if (omniTotal >= 2u && activeOmniPart > 0u) {
+      if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
         x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, tInk);
       }
       return;
     }
     if ((coverHash % x4c::kBookEditionCount) != 0u && x4c::streamPlateBin(r, basePath, x, y, kPlateW, kPlateH, p.ink, isNight)) {
       x4c::drawTitleOnBookPlate(r, fallbackTitle, x + 85, y + 97, 70, 44, -0.195f, true, false);
-      if (omniTotal >= 2u && activeOmniPart > 0u) {
+      if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
         x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + 85, y + 152, -0.195f, false);
       }
       return;
@@ -756,6 +756,7 @@ void HomeActivity::onEnter() {
   homeLastBookOmniDone = 0u;
   homeLastBookOmniTotal = 0u;
   homeLastBookTitle.clear();
+  homeLastBookPartTitle.clear();
   homeTodayPages = 0u;
   homeTotalPages = 0u;
   homeTodayMinutes = 0u;
@@ -793,11 +794,11 @@ void HomeActivity::onEnter() {
     }
     homeMorningEdReady = scanMorningEditionReady();
 
-    // Per-book reading time lookup from books_stats.rev (BKLD v2).
+    // Per-book reading time lookup from books_stats.rev (BKLD v2) + omnibus sub-book title.
     if (!recentBooks.empty()) {
+      const uint32_t bh = inkcards::BookLedger::computeBookHash(recentBooks.front().path, recentBooks.front().title);
       inkcards::BookLedger ledger;
       if (x4c::loadBookLedger(ledger)) {
-        const uint32_t bh = inkcards::BookLedger::computeBookHash(recentBooks.front().path, recentBooks.front().title);
         const auto* rec = ledger.find(bh);
         if (rec != nullptr) {
           homeLastBookMinutes = rec->totalMinutes();
@@ -807,6 +808,17 @@ void HomeActivity::onEnter() {
             homeLastBookOmniTotal = rec->omnibusSubCount;
           }
         }
+      }
+      if (homeLastBookOmniTotal < 2u) {
+        std::string unused;
+        const uint8_t sc = x4c::loadOmnibusMeta(bh, 0u, unused);
+        if (sc >= 2u) homeLastBookOmniTotal = sc;
+      }
+      if (homeLastBookOmniTotal >= 2u) {
+        const int prog = (continueReadingProgress >= 0) ? std::min(100, continueReadingProgress) : 0;
+        const uint8_t actPart = x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal,
+                                                                static_cast<uint8_t>(prog));
+        (void)x4c::loadOmnibusMeta(bh, actPart, homeLastBookPartTitle);
       }
     }
   }
@@ -1217,8 +1229,10 @@ void HomeActivity::render(RenderLock&&) {
           ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
           : 0u;
   const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
+  const char* coverTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle.c_str() : fTitle;
   drawHomeBookPlateOrFallback(renderer, recentBooks.empty() ? nullptr : &recentBooks.front(), coverX, coverY,
-                              coverW, coverH, fTitle, heroProg, p, heroOmniPart, homeLastBookOmniTotal);
+                              coverW, coverH, coverTitle, heroProg, p, heroOmniPart, homeLastBookOmniTotal,
+                              homeLastBookPartTitle.empty());
 
   constexpr int kHeroRightX = 186;
   constexpr int kHeroRightEdge = 460;
@@ -1250,7 +1264,8 @@ void HomeActivity::render(RenderLock&&) {
     const int ringCy = eyY + 70;
     const int textW = isPortrait ? ((ringCx - kRingOuterR - 12) - infoX) : infoW;
 
-    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, bk.title.c_str(), textW, 2);
+    const std::string& heroTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle : bk.title;
+    const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, heroTitle.c_str(), textW, 2);
     int ty = eyY + smallLh + (isPortrait ? 12 : 6);
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
@@ -1281,7 +1296,8 @@ void HomeActivity::render(RenderLock&&) {
     if (hasOmni) {
       const std::string omniLbl = truncateToWidth(
           renderer, SMALL_FONT_ID,
-          "Book " + std::to_string(homeLastBookOmniDone) + "/" + std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
+          "Book " + std::to_string(heroOmniPart > 0u ? heroOmniPart : homeLastBookOmniDone) + "/" +
+              std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
           infoW);
       renderer.drawText(SMALL_FONT_ID, infoX, omniY, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
