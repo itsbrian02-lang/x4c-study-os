@@ -1565,10 +1565,10 @@ index 0000000..763e58d
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/BookLedger.h b/lib/inkcards_core/BookLedger.h
 new file mode 100644
-index 0000000..40bcb00
+index 0000000..729d4c8
 --- /dev/null
 +++ b/lib/inkcards_core/BookLedger.h
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,136 @@
 +// Pure C++17 CRC32-guarded per-book reading ledger (zero Arduino/HAL/SD/ESP deps).
 +// Supports reading legacy v1 (BKLD v1) and writing v2 (BKLD v2) seamlessly.
 +// Binary layout ("BKLD" v2, little-endian):
@@ -1613,6 +1613,19 @@ index 0000000..40bcb00
 +constexpr uint8_t kBookFlagFinished = 1u << 0;
 +constexpr uint8_t kBookFlagCountedFinished = 1u << 1;  // sticky: prevents double-counting booksFinished
 +constexpr uint8_t kMaxOmnibusSubBooks = 16u;
++
++// 1-indexed active sub-book part number for dynamic omnibus covers:
++//   subCount < 2 -> 0 (not an omnibus)
++//   progressPct >= 99 or finishedParts >= subCount -> subCount
++//   else clamp(finishedParts + 1, 1, subCount)
++inline uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct) {
++  if (subCount < 2u) return 0u;
++  if (progressPct >= 99u || finishedParts >= subCount) return subCount;
++  const uint16_t next = static_cast<uint16_t>(finishedParts) + 1u;
++  if (next < 1u) return 1u;
++  if (next > static_cast<uint16_t>(subCount)) return subCount;
++  return static_cast<uint8_t>(next);
++}
 +
 +struct BookLedgerRecord {
 +  uint32_t bookHash = 0u;
@@ -2203,10 +2216,10 @@ index 0000000..8866089
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.cpp b/lib/inkcards_core/ReadingStats.cpp
 new file mode 100644
-index 0000000..6f19d6a
+index 0000000..1e6c8af
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.cpp
-@@ -0,0 +1,572 @@
+@@ -0,0 +1,601 @@
 +#include "ReadingStats.h"
 +
 +#include <algorithm>
@@ -2376,7 +2389,7 @@ index 0000000..6f19d6a
 +
 +  const uint32_t rollMins = rollingMonthlyMinutes();
 +  const bool allMinsIn30d = (totalMinutes > 0u && rollMins >= totalMinutes);
-+  if (yearlyMinutesSum() > totalMinutes || allMinsIn30d) {
++  if (allMinsIn30d) {
 +    uint16_t rebuiltMins[12] = {};
 +    for (uint32_t d = 0u; d < 30u; ++d) {
 +      if (anchor < d) break;
@@ -2393,7 +2406,7 @@ index 0000000..6f19d6a
 +
 +  const uint32_t rollPages = monthlyPages();
 +  const bool allPagesIn30d = (totalPages > 0u && rollPages >= totalPages);
-+  if (yearlyPagesSum() > totalPages || allPagesIn30d) {
++  if (allPagesIn30d) {
 +    uint16_t rebuiltPages[12] = {};
 +    for (uint32_t d = 0u; d < 30u; ++d) {
 +      if (anchor < d) break;
@@ -2778,13 +2791,42 @@ index 0000000..6f19d6a
 +  return w.write(buf, kReadingStatsTotalSize) == kReadingStatsTotalSize;
 +}
 +
++bool isMorningEditionBoilerplate(const std::string& rawTitle) {
++  size_t a = 0u;
++  size_t b = rawTitle.size();
++  while (a < b && (rawTitle[a] == ' ' || rawTitle[a] == '\t' || rawTitle[a] == '\r' || rawTitle[a] == '\n')) ++a;
++  while (b > a && (rawTitle[b - 1u] == ' ' || rawTitle[b - 1u] == '\t' || rawTitle[b - 1u] == '\r' || rawTitle[b - 1u] == '\n')) --b;
++  if (b - a == 0u) return true;
++  const std::string trimmed = rawTitle.substr(a, b - a);
++  static const char* const kRomanPrefixes[10] = {
++      "I. ", "II. ", "III. ", "IV. ", "V. ", "VI. ", "VII. ", "VIII. ", "IX. ", "X. ",
++  };
++  for (const char* rp : kRomanPrefixes) {
++    const size_t rLen = std::strlen(rp);
++    if (trimmed.size() >= rLen && trimmed.compare(0u, rLen, rp) == 0) return true;
++  }
++  std::string low = trimmed;
++  for (char& ch : low) {
++    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
++  }
++  static const char* const kBoilerplate[13] = {
++      "cover", "table of contents", "front page", "corroborated wire",
++      "the morning edition", "daily briefing", "weather", "local",
++      "sports", "markets", "editorial", "masthead", "index",
++  };
++  for (const char* bp : kBoilerplate) {
++    if (low == bp) return true;
++  }
++  return trimmed.size() < 18u;
++}
++
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReadingStats.h b/lib/inkcards_core/ReadingStats.h
 new file mode 100644
-index 0000000..5fcc521
+index 0000000..cd9fedd
 --- /dev/null
 +++ b/lib/inkcards_core/ReadingStats.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,118 @@
 +// Pure C++17 CRC32-guarded reading telemetry store (zero Arduino/display/SD deps).
 +// Supports reading legacy v1 (128 B) & v2 (256 B) and writing v3 (320 B) seamlessly.
 +// v3 binary layout (little-endian, fixed size = 320 bytes):
@@ -2896,6 +2938,11 @@ index 0000000..5fcc521
 +  static bool loadWithBackup(ByteReader& primary, ByteReader* backup, ReadingStats& out, bool& usedBackup);
 +  bool save(ByteWriter& w) const;
 +};
++
++// Exact-match boilerplate filter for Morning Edition EPUB TOC headlines.
++// Rejects short headers (<18 chars), Roman-numeral prefixes ("I. ".."X. "),
++// and recurring section labels by exact trimmed lowercase equality only.
++bool isMorningEditionBoilerplate(const std::string& rawTitle);
 +
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReviewState.cpp b/lib/inkcards_core/ReviewState.cpp
@@ -3928,13 +3975,15 @@ index 09dcd9d..a7ff318 100644
  };
 diff --git a/src/activities/X4cTheme.h b/src/activities/X4cTheme.h
 new file mode 100644
-index 0000000..a6d81bd
+index 0000000..15ddd37
 --- /dev/null
 +++ b/src/activities/X4cTheme.h
-@@ -0,0 +1,1318 @@
+@@ -0,0 +1,1343 @@
 +#pragma once
 +
++#include <BookLedger.h>
 +#include <GfxRenderer.h>
++#include <HalStorage.h>
 +
 +#include <algorithm>
 +#include <cmath>
@@ -5249,9 +5298,32 @@ index 0000000..a6d81bd
 +
 +}  // namespace chrome
 +
++inline uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct) {
++  return inkcards::computeActiveOmnibusPart(finishedParts, subCount, progressPct);
++}
++
++inline bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* outBuf, size_t outSize) {
++  if (!outBuf || outSize == 0u) return false;
++  outBuf[0] = '\0';
++  if (!sdBookPath || sdBookPath[0] == '\0' || activePart == 0u || outSize < 48u) return false;
++  const uint32_t bh = inkcards::BookLedger::computeBookHash(sdBookPath, "");
++  if (bh == 0u) return false;
++  const int n = std::snprintf(outBuf, outSize, "/inkcards/omni_covers/%08lx_p%u.bmp",
++                              static_cast<unsigned long>(bh), static_cast<unsigned>(activePart));
++  if (n <= 0 || static_cast<size_t>(n) >= outSize) {
++    outBuf[0] = '\0';
++    return false;
++  }
++  if (!Storage.exists(outBuf)) {
++    outBuf[0] = '\0';
++    return false;
++  }
++  return true;
++}
++
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..0a13ebf 100644
+index 9e59ed5..50fd512 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5379,7 +5451,7 @@ index 9e59ed5..0a13ebf 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.12 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.13 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5659,10 +5731,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..5b85d22
+index 0000000..a313dc0
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2319 @@
+@@ -0,0 +1,2313 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -7024,47 +7096,29 @@ index 0000000..5b85d22
 +        const auto& selEd = morningEditions[static_cast<size_t>(morningSel)];
 +        static constexpr int kMaxHeadlines = 5;
 +        static char cachedEpubPath[128] = {};
++        static uint32_t cachedEpubSize = 0u;
 +        static char cachedHeadlines[kMaxHeadlines][96] = {};
 +        static int cachedHeadlineCount = 0;
-+        if (std::strcmp(cachedEpubPath, selEd.fullPath.c_str()) != 0) {
++        uint32_t curEpubSize = 0u;
++        {
++          HalFile szf;
++          if (Storage.openFileForRead("GAM", selEd.fullPath, szf) && szf) {
++            curEpubSize = static_cast<uint32_t>(szf.size());
++          }
++          safeClose(szf);
++        }
++        if (std::strcmp(cachedEpubPath, selEd.fullPath.c_str()) != 0 || cachedEpubSize != curEpubSize) {
 +          std::strncpy(cachedEpubPath, selEd.fullPath.c_str(), sizeof(cachedEpubPath) - 1u);
 +          cachedEpubPath[sizeof(cachedEpubPath) - 1u] = '\0';
++          cachedEpubSize = curEpubSize;
 +          cachedHeadlineCount = 0;
 +          for (int hi = 0; hi < kMaxHeadlines; ++hi) cachedHeadlines[hi][0] = '\0';
-+          static const char* const kRomanPrefixes[10] = {
-+              "I. ", "II. ", "III. ", "IV. ", "V. ", "VI. ", "VII. ", "VIII. ", "IX. ", "X. ",
-+          };
-+          static const char* const kBoilerplate[13] = {
-+              "cover", "table of contents", "front page", "corroborated wire",
-+              "the morning edition", "daily briefing", "weather", "local",
-+              "sports", "markets", "editorial", "masthead", "index",
-+          };
-+          auto isBoilerplateTitle = [&](const std::string& rawTitle) -> bool {
-+            size_t a = 0u;
-+            size_t b = rawTitle.size();
-+            while (a < b && (rawTitle[a] == ' ' || rawTitle[a] == '\t' || rawTitle[a] == '\r' || rawTitle[a] == '\n')) ++a;
-+            while (b > a && (rawTitle[b - 1u] == ' ' || rawTitle[b - 1u] == '\t' || rawTitle[b - 1u] == '\r' || rawTitle[b - 1u] == '\n')) --b;
-+            if (b - a < 18u) return true;
-+            const std::string trimmed = rawTitle.substr(a, b - a);
-+            for (const char* rp : kRomanPrefixes) {
-+              const size_t rLen = std::strlen(rp);
-+              if (trimmed.size() >= rLen && trimmed.compare(0u, rLen, rp) == 0) return true;
-+            }
-+            std::string low = trimmed;
-+            for (char& ch : low) {
-+              if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-+            }
-+            for (const char* bp : kBoilerplate) {
-+              if (low.find(bp) != std::string::npos) return true;
-+            }
-+            return false;
-+          };
 +          Epub edEpub(selEd.fullPath, "/.crosspoint");
 +          if (edEpub.load(false, true)) {
 +            const int tocN = edEpub.getTocItemsCount();
 +            for (int ti = 0; ti < tocN && cachedHeadlineCount < kMaxHeadlines; ++ti) {
 +              const auto entry = edEpub.getTocItem(ti);
-+              if (entry.title.empty() || isBoilerplateTitle(entry.title)) continue;
++              if (entry.title.empty() || inkcards::isMorningEditionBoilerplate(entry.title)) continue;
 +              size_t a = 0u;
 +              size_t b = entry.title.size();
 +              while (a < b && (entry.title[a] == ' ' || entry.title[a] == '\t' || entry.title[a] == '\r' || entry.title[a] == '\n')) ++a;
@@ -7328,7 +7382,7 @@ index 0000000..5b85d22
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.12",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.13",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
@@ -7449,7 +7503,19 @@ index 0000000..5b85d22
 +      };
 +
 +      auto drawBookIn3dFrame = [&](const ShelfItem& bkItem, int bx, int by, int bw, int bh, bool isHero) {
-+        const std::string bmpPath = findShelfCover(bkItem.coverBmpPath, bh);
++        std::string bmpPath;
++        if (bkItem.omniTotal >= 2u) {
++          const uint8_t actPart = x4c::computeActiveOmnibusPart(
++              bkItem.omniDone, bkItem.omniTotal,
++              static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress))));
++          char omniBuf[64] = {};
++          if (x4c::resolveOmnibusCoverPath(bkItem.path.c_str(), actPart, omniBuf, sizeof(omniBuf))) {
++            bmpPath = omniBuf;
++          }
++        }
++        if (bmpPath.empty()) {
++          bmpPath = findShelfCover(bkItem.coverBmpPath, bh);
++        }
 +        if (bmpPath.empty()) {
 +          const std::string bdg = bkItem.progress >= 99
 +                                      ? std::string("DONE")
@@ -8287,7 +8353,7 @@ index 4b691b6..f8fb4bc 100644
  
  void FileBrowserActivity::drawFooter() {
 diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
-index 2d8d7d5..25369eb 100644
+index 2d8d7d5..a6cccc6 100644
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -5,8 +5,15 @@
@@ -8314,7 +8380,7 @@ index 2d8d7d5..25369eb 100644
  #include <vector>
  
  #include "CrossPointSettings.h"
-@@ -25,18 +33,320 @@
+@@ -25,18 +33,330 @@
  #include "MappedInputManager.h"
  #include "OpdsServerStore.h"
  #include "RecentBooksStore.h"
@@ -8462,10 +8528,20 @@ index 2d8d7d5..25369eb 100644
 +// Draws the real EPUB cover bitmap with aspect-fill center crop inside a tightly hugged 3D hardcover frame
 +// matching SHELF (zero white letterbox voids, dark banded spine, page-edge stack, shadow & ribbon).
 +bool drawRealCoverInSlot(const GfxRenderer& r, const RecentBook& bk, int x, int y, int maxW, int maxH,
-+                         bool drawRibbon, const x4c::Palette& pal, int& outW, int& outH) {
++                         bool drawRibbon, const x4c::Palette& pal, int& outW, int& outH,
++                         uint8_t activeOmniPart = 0u) {
 +  outW = maxW;
 +  outH = maxH;
-+  const std::string path = findExistingCoverPath(bk, maxH);
++  std::string path;
++  if (activeOmniPart > 0u) {
++    char omniBuf[64] = {};
++    if (x4c::resolveOmnibusCoverPath(bk.path.c_str(), activeOmniPart, omniBuf, sizeof(omniBuf))) {
++      path = omniBuf;
++    }
++  }
++  if (path.empty()) {
++    path = findExistingCoverPath(bk, maxH);
++  }
 +  if (path.empty()) return false;
 +  constexpr int kSpineW = 10;
 +  constexpr int kEdgeW = 5;
@@ -8636,7 +8712,7 @@ index 2d8d7d5..25369eb 100644
    return count;
  }
  
-@@ -299,8 +609,110 @@ void HomeActivity::onEnter() {
+@@ -299,8 +619,110 @@ void HomeActivity::onEnter() {
      continueReadingProgress = loadBookProgress(recentBooks.front().path);
    }
  
@@ -8747,7 +8823,7 @@ index 2d8d7d5..25369eb 100644
  
    // Trigger first update
    requestUpdate();
-@@ -353,6 +765,41 @@ void HomeActivity::freeCoverBuffer() {
+@@ -353,6 +775,41 @@ void HomeActivity::freeCoverBuffer() {
  }
  
  void HomeActivity::loop() {
@@ -8789,7 +8865,7 @@ index 2d8d7d5..25369eb 100644
    const int menuCount = getMenuItemCount();
    const auto& metrics = UITheme::getInstance().getMetrics();
  
-@@ -364,7 +811,8 @@ void HomeActivity::loop() {
+@@ -364,7 +821,8 @@ void HomeActivity::loop() {
      const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
      switch (indexToMenuItem(menuIndex, slotItem())) {
        case HomeMenuItem::FILE_BROWSER:
@@ -8799,7 +8875,7 @@ index 2d8d7d5..25369eb 100644
          break;
        case HomeMenuItem::LIBRARY:
          onLibraryOpen();
-@@ -376,16 +824,150 @@ void HomeActivity::loop() {
+@@ -376,16 +834,150 @@ void HomeActivity::loop() {
          onOpdsBrowserOpen();
          break;
        case HomeMenuItem::FILE_TRANSFER:
@@ -8951,7 +9027,7 @@ index 2d8d7d5..25369eb 100644
    // Cover grid home splits navigation by button group (see below); the flat
    // next/previous cycle is for the classic list home only.
    if (!coverGridUi) {
-@@ -555,66 +1137,289 @@ void HomeActivity::render(RenderLock&&) {
+@@ -555,66 +1147,293 @@ void HomeActivity::render(RenderLock&&) {
      firstRenderDone = true;
      return;
    }
@@ -9036,9 +9112,13 @@ index 2d8d7d5..25369eb 100644
 +                           : 0;
 +  int coverW = maxCoverW;
 +  int coverH = maxCoverH;
++  const uint8_t heroOmniPart =
++      homeLastBookOmniTotal >= 2u
++          ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
++          : 0u;
 +  const bool coverDrawn = !recentBooks.empty() &&
 +                          drawRealCoverInSlot(renderer, recentBooks.front(), thumbX, thumbY, maxCoverW, maxCoverH,
-+                                              (heroProg > 0 && heroProg < 100), p, coverW, coverH);
++                                              (heroProg > 0 && heroProg < 100), p, coverW, coverH, heroOmniPart);
 +  if (!coverDrawn) {
 +    const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
 +    const char* fAuth = (recentBooks.empty() || recentBooks.front().author.empty())

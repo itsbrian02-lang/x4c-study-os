@@ -1,6 +1,6 @@
-# Xteink X4 Classic — Owner's Guide (X4C OS v12.12)
+# Xteink X4 Classic — Owner's Guide (X4C OS v12.13)
 
-Welcome to your **Xteink X4 Classic** running **X4C OS v12.12**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
+Welcome to your **Xteink X4 Classic** running **X4C OS v12.13**. Designed for distraction-free reading, spaced-repetition study, and quiet offline focus, your device pairs a crisp E-Ink screen with tactile physical buttons and weeks of battery life.
 
 > **Read On-Device:** This entire guide is built into your X4 Classic under **06 GAMES → Almanac & Diag → User Manual** (it stays hidden from your Library and never alters your Recent Books or reading stats).
 
@@ -10,7 +10,7 @@ Welcome to your **Xteink X4 Classic** running **X4C OS v12.12**. Designed for di
 
 ### Powering On & Boot Screen
 * **Turn On / Wake:** Press and hold the **Power** button until the screen flashes.
-* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.12** title, and your **battery meter** at the bottom center.
+* **Boot Screen:** You will see the woodcut leaf emblem, the **X4C // OS v12.13** title, and your **battery meter** at the bottom center.
 * **Post-Reboot `SET DATE & TIME` Continuity Screen:** After a hard reboot, firmware flash, or full battery drain (when the ESP32-S3 RTC loses continuity), the device prompts once with **`SET DATE & TIME`**, pre-filled from your last known study day (defaulting to `12:00`). Use **Up/Down** (or **Left/Right**) to adjust `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, **Select** to advance/confirm, or **SKIP** to continue offline. Normal deep-sleep wakes skip straight to **Home**. You can also adjust the clock anytime in **Settings → Clock → Set Date & Time**.
 * **Safe Mode (Recovery):** If you ever need to bypass custom themes, hold the **Back** button while powering on.
 
@@ -123,7 +123,7 @@ Use the Left/Right or Up/Down buttons to highlight the top tab bar and switch be
 
 ### Focus Mode, Quick Highlights & Session Summary
 * **Reading Timer Pill (Non-Overlapping Header):** By default, a small pill in the top-right corner shows your current session time (e.g., `12m`). In `v12.0`, a dedicated top header band is reserved so body text never overlaps the timer pill at any font size or margin. Once you have read at least 3 pages and 1 minute, it also estimates your remaining time in the book (e.g., `12m | ~2h 10m`).
-* **Omnibus Sub-Book Counting:** Multi-book omnibus EPUBs can define exact sub-book counts (`2–16`) via `/inkcards/omnibus/<bookHash>.breaks`, crediting each sub-book to `booksFinished` once as you cross its boundary without double-counting.
+* **Omnibus Sub-Book Counting & Dynamic Part Covers:** Multi-book omnibus EPUBs can define exact sub-book counts (`2–16`) via `/inkcards/omnibus/<bookHash>.breaks`, crediting each sub-book to `booksFinished` once as you cross its boundary without double-counting. In `v12.13`, running `python tools/build_omni_covers.py --sd-root D:\` generates crisp 1-bit BMP covers (`/inkcards/omni_covers/<hash>_p<part>.bmp`) for every sub-book; **Home** and **SHELF** automatically shift to the active part cover as you progress.
 * **1–5 Star Book Ratings & Calibre Sync:** Rate any book `1–5★` from the **Library** or **READ** options menu (**Rate Book (1-5*)**). Ratings persist crash-safely in `books_stats.rev` (`BKLD v2`) and sync to Calibre (`0–10` scale) via `python tools/sync_x4.py --sync-ratings`.
 * **The Morning Edition (Daily Paper):** Place `Morning_Edition_YYYY-MM-DD.epub` issues in `/MorningEdition/` (older issues in `/MorningEdition/archive/`). Open the newest-first Archive browser via **Home → 06 READ HUB → The Morning Edition** or **Home → Hold Select → MORNING ED.** Issues are automatically excluded from your Book Library, Recent Books, and reading stats.
 * **Focus Mode:** Hold **Select** while reading to hide the timer pill (`FOCUS ON` / `FOCUS OFF`) for a completely clean page.

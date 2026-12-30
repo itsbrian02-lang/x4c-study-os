@@ -1215,6 +1215,74 @@ void testArticleStrippedMonogramLogic() {
   assert(monogram("The Forgotten Soldier") == "FS");
 }
 
+void testMorningEditionBoilerplateFilter() {
+  // All 6 real news headlines containing section keywords must PASS (return false).
+  assert(!inkcards::isMorningEditionBoilerplate("Local council approves Tucson transit expansion"));
+  assert(!inkcards::isMorningEditionBoilerplate("Global markets tumble after central bank guidance"));
+  assert(!inkcards::isMorningEditionBoilerplate("Severe weather warning issued across valley counties"));
+  assert(!inkcards::isMorningEditionBoilerplate("Sports betting revenue sets quarterly state record"));
+  assert(!inkcards::isMorningEditionBoilerplate("Consumer price index ticks higher in latest report"));
+  assert(!inkcards::isMorningEditionBoilerplate("Editorial board resigns over newsroom policy shift"));
+  // Exact boilerplate section headers & Roman-numeral prefixes must be filtered (return true).
+  assert(inkcards::isMorningEditionBoilerplate("Cover"));
+  assert(inkcards::isMorningEditionBoilerplate("  local  "));
+  assert(inkcards::isMorningEditionBoilerplate("Markets"));
+  assert(inkcards::isMorningEditionBoilerplate("WEATHER"));
+  assert(inkcards::isMorningEditionBoilerplate("Sports"));
+  assert(inkcards::isMorningEditionBoilerplate("Index"));
+  assert(inkcards::isMorningEditionBoilerplate("Editorial"));
+  assert(inkcards::isMorningEditionBoilerplate("Front Page"));
+  assert(inkcards::isMorningEditionBoilerplate("Corroborated Wire"));
+  assert(inkcards::isMorningEditionBoilerplate("Table of Contents"));
+  assert(inkcards::isMorningEditionBoilerplate("The Morning Edition"));
+  assert(inkcards::isMorningEditionBoilerplate("Daily Briefing"));
+  assert(inkcards::isMorningEditionBoilerplate("Masthead"));
+  assert(inkcards::isMorningEditionBoilerplate("I. Front Page Briefing For Readers"));
+  assert(inkcards::isMorningEditionBoilerplate("X. Final Wire Summary Of Today"));
+  assert(inkcards::isMorningEditionBoilerplate("Too short line"));
+}
+
+void testSanitizeYearlyBucketsPreservesHistory() {
+  // When !allIn30d (history extends beyond the 30-day rolling ring), sanitizeYearlyBuckets()
+  // must NOT wipe >30-day yearly buckets even if yearlySum > total.
+  inkcards::ReadingStats rs;
+  const uint32_t dec29 = 20816u;
+  rs.recordSessionSeconds(dec29, 30u, 60u * 60u, "Recent Book", 20u, false);
+  // Simulate >30-day cumulative reading history and earlier-month yearly totals.
+  rs.totalMinutes = 600u;
+  rs.totalPages = 1200u;
+  rs.yearlyMinutes[8] = 300u;   // Sep
+  rs.yearlyMinutes[9] = 280u;   // Oct
+  rs.yearlyMinutes[11] = 120u;  // Dec -> sum = 700 > totalMinutes (600), !allMinsIn30d
+  rs.yearlyPages[8] = 600u;
+  rs.yearlyPages[9] = 550u;
+  rs.yearlyPages[11] = 150u;    // sum = 1300 > totalPages (1200), !allPagesIn30d
+  assert(rs.rollingMonthlyMinutes() < rs.totalMinutes);
+  assert(rs.monthlyPages() < rs.totalPages);
+  rs.sanitizeYearlyBuckets();
+  assert(rs.yearlyMinutes[8] == 300u && rs.yearlyMinutes[9] == 280u && rs.yearlyMinutes[11] == 120u);
+  assert(rs.yearlyPages[8] == 600u && rs.yearlyPages[9] == 550u && rs.yearlyPages[11] == 150u);
+}
+
+void testOmnibusActivePartAndHash() {
+  assert(inkcards::computeActiveOmnibusPart(0u, 0u, 0u) == 0u);
+  assert(inkcards::computeActiveOmnibusPart(0u, 1u, 50u) == 0u);
+  assert(inkcards::computeActiveOmnibusPart(0u, 5u, 0u) == 1u);
+  assert(inkcards::computeActiveOmnibusPart(1u, 5u, 25u) == 2u);
+  assert(inkcards::computeActiveOmnibusPart(4u, 5u, 85u) == 5u);
+  assert(inkcards::computeActiveOmnibusPart(5u, 5u, 100u) == 5u);
+  assert(inkcards::computeActiveOmnibusPart(2u, 5u, 99u) == 5u);
+  // Byte-for-byte FNV-1a 32-bit hash parity with tools/build_omni_covers.py
+  assert(inkcards::BookLedger::computeBookHash(
+             "/Books/Sci-Fi & Fantasy/The Hitchhiker's Guide to the G - Douglas Adams.epub", "") == 0xe63fb936u);
+  assert(inkcards::BookLedger::computeBookHash(
+             "/Books/Sci-Fi & Fantasy/Red Rising Anthology Anthology - Pierce Brown.epub", "") == 0x86411cc1u);
+  assert(inkcards::BookLedger::computeBookHash(
+             "/Books/Sci-Fi & Fantasy/The Gentleman Bastard Series (1-3) - Scott Lynch.epub", "") == 0xf7eb81ddu);
+  assert(inkcards::BookLedger::computeBookHash(
+             "/Books/History/David McCullough Library E-Book - David McCullough.epub", "") == 0x2229b7d9u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1235,6 +1303,9 @@ int main(int argc, char** argv) {
   testWeekStatsSunSatAlignment();
   testYearStatsMonthBucketingAndGhostSanitization();
   testArticleStrippedMonogramLogic();
+  testMorningEditionBoilerplateFilter();
+  testSanitizeYearlyBucketsPreservesHistory();
+  testOmnibusActivePartAndHash();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }
