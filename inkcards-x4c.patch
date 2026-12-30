@@ -5323,7 +5323,7 @@ index 0000000..15ddd37
 +
 +}  // namespace x4c
 diff --git a/src/activities/boot_sleep/BootActivity.cpp b/src/activities/boot_sleep/BootActivity.cpp
-index 9e59ed5..8caa344 100644
+index 9e59ed5..550a976 100644
 --- a/src/activities/boot_sleep/BootActivity.cpp
 +++ b/src/activities/boot_sleep/BootActivity.cpp
 @@ -1,21 +1,132 @@
@@ -5451,7 +5451,7 @@ index 9e59ed5..8caa344 100644
 +  const int ruleW = std::min(300, w - 80);
 +  renderer.fillRect(cx - ruleW / 2, ruleY, ruleW, 2, p.ink);
 +  renderer.drawCenteredText(UI_10_FONT_ID, subY,
-+                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.14 // FIRMWARE BOOT", p.ink,
++                            safeMode ? "RECOVERY ACTIVE // THEMES BYPASSED" : "v12.15 // FIRMWARE BOOT", p.ink,
 +                            EpdFontFamily::REGULAR);
 +
 +  // 3. Hero shrinking-joint battery meter centered near bottom (y ~= 672..724 on 800px panel).
@@ -5731,10 +5731,10 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..49b0fa0
+index 0000000..3adbdff
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
-@@ -0,0 +1,2536 @@
+@@ -0,0 +1,2628 @@
 +#include "GamesActivity.h"
 +
 +#include <Arduino.h>
@@ -7382,7 +7382,7 @@ index 0000000..49b0fa0
 +      const bool showBattPct =
 +          SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
 +      const std::string hbStr = showBattPct ? (std::to_string(hbPct > 100u ? 100u : hbPct) + "%") : "";
-+      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.14",
++      x4c::drawStatusBar(renderer, screenW, "READ", "// HUB", "V12.15",
 +                         hbStr.empty() ? nullptr : hbStr.c_str(), true, hbPct, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      const int rowH = 56;
@@ -7527,12 +7527,13 @@ index 0000000..49b0fa0
 +                                 bkItem.progress);
 +          return;
 +        }
-+        // Aspect-fill crop + tightly hugged 3D hardcover frame (ZERO white letterbox gaps inside template!).
-+        const int spineW = isHero ? 14 : 10;
-+        const int edgeW = isHero ? 6 : 4;
-+        const int shOff = isHero ? 6 : 4;
++        // Aspect-fill crop + Museum-Grade 3D Ribbed Hero Book (or compact side-peek frame).
++        const int spineW = isHero ? 18 : 10;
++        const int topCapH = isHero ? 8 : 0;
++        const int edgeW = isHero ? 10 : 4;
++        const int shOff = 4;
 +        const int maxCovW = std::max(16, bw - spineW - edgeW - 2);
-+        const int maxCovH = std::max(24, bh - 4);
++        const int maxCovH = std::max(24, bh - topCapH - 4);
 +        bool drewBmp = false;
 +        HalFile cf;
 +        if (Storage.openFileForRead("GAM", bmpPath, cf) && cf) {
@@ -7560,7 +7561,7 @@ index 0000000..49b0fa0
 +            const int frameW = dW + spineW + edgeW + 2;
 +            const int frameH = dH + 4;
 +            const int fx = bx + (bw - frameW) / 2;
-+            const int fy = by + (bh - frameH) / 2;
++            const int fy = by + topCapH + std::max(0, (bh - topCapH - frameH) / 2);
 +            const int covX = fx + spineW + 2;
 +            const int covY = fy + 2;
 +            renderer.fillRect(fx, fy, frameW, frameH, p.bg);
@@ -7574,8 +7575,79 @@ index 0000000..49b0fa0
 +            drewBmp = renderer.drawBitmap(bmp, covX, covY, dW, dH, cropX, cropY);
 +            renderer.setClipRect(prevClip[0], prevClip[1], prevClip[2], prevClip[3]);
 +            if (drewBmp) {
-+              x4c::drawHardcoverChrome(renderer, fx, fy, frameW, frameH, spineW, edgeW, shOff,
-+                                       (isHero && bkItem.progress > 0 && bkItem.progress < 100), p);
++              if (!isHero) {
++                x4c::drawHardcoverChrome(renderer, fx, fy, frameW, frameH, spineW, edgeW, shOff, false, p);
++              } else {
++                // 1. 3D perspective top page-edge block (8px tall receding up-and-right above cover)
++                for (int row = 0; row < topCapH; ++row) {
++                  const int xL = fx + ((topCapH - 1 - row) * 3) / (topCapH - 1);
++                  const int xR = fx + frameW - 1 + ((topCapH - 1 - row) * 2) / (topCapH - 1);
++                  renderer.fillRect(xL, fy - topCapH + row, xR - xL + 1, 1, p.bg);
++                  if (row == 0) {
++                    renderer.fillRect(xL, fy - topCapH + row, xR - xL + 1, 1, p.ink);
++                  } else {
++                    renderer.drawPixel(xL, fy - topCapH + row, p.ink);
++                    renderer.drawPixel(xR, fy - topCapH + row, p.ink);
++                  }
++                  if ((row == 3 || row == 5) && xR - xL > 10) {
++                    renderer.fillRect(xL + 4, fy - topCapH + row, xR - xL - 7, 1, p.ink);
++                  }
++                }
++                // 2. 18px cylindrical 3D ribbed spine with 2px bright hinge crease + 5 raised hubs
++                renderer.fillRect(fx, fy, spineW, frameH, p.bg);
++                for (int sy = fy + 2; sy < fy + frameH - 2; ++sy) {
++                  for (int dx = 0; dx < spineW; ++dx) {
++                    if (dx <= 2) {
++                      renderer.drawPixel(fx + dx, sy, p.ink);
++                    } else if (dx <= 6) {
++                      if (((dx + sy) & 1) == 0) renderer.drawPixel(fx + dx, sy, p.ink);
++                    } else if (dx <= 10) {
++                      if ((dx & 1) == 0 && (sy & 1) == 0) renderer.drawPixel(fx + dx, sy, p.ink);
++                    } else if (dx == 15) {
++                      renderer.drawPixel(fx + dx, sy, p.ink);
++                    }
++                  }
++                }
++                for (int rIdx = 0; rIdx < 5; ++rIdx) {
++                  const int ribY = fy + ((frameH * (rIdx + 1)) / 6);
++                  renderer.fillRect(fx + 1, ribY - 1, spineW - 2, 1, p.ink);
++                  renderer.fillRect(fx + 1, ribY, spineW - 2, 1, p.bg);
++                  renderer.fillRect(fx + 1, ribY + 1, spineW - 2, 1, p.ink);
++                }
++                // 3. Thicker 10px right page-edge stack (4 vertical hairlines + 2px outer back-board edge)
++                const int edgeX = fx + frameW - edgeW;
++                renderer.fillRect(edgeX, fy, edgeW, frameH, p.bg);
++                for (int hx = 2; hx <= 8; hx += 2) {
++                  renderer.fillRect(edgeX + hx - 1, fy + 2, 1, frameH - 4, p.ink);
++                }
++                renderer.fillRect(fx + frameW - 2, fy, 2, frameH, p.ink);
++                // Crisp outer hardcover border & inner cover frame rule
++                renderer.drawRect(fx, fy, frameW, frameH, 2, p.ink);
++                renderer.drawRect(covX - 1, covY - 1, dW + 2, dH + 2, 1, p.ink);
++                // 4. 4px grounded bottom drop shadow + subtle right edge shadow
++                renderer.fillRect(fx + 3, fy + frameH, frameW - 1, shOff, p.ink);
++                renderer.fillRect(fx + frameW, fy + 3, 2, frameH + shOff - 3, p.ink);
++                // 5. V-notched hanging ribbon bookmark (14x22px) at bottom-left spine edge (0 < progress < 100)
++                if (bkItem.progress > 0 && bkItem.progress < 100) {
++                  const int ribX = fx + spineW + 2;
++                  const int ribY = fy + frameH - 1;
++                  constexpr int kRibW = 14;
++                  constexpr int kRibH = 22;
++                  constexpr int kNotchH = 7;
++                  for (int ry = 0; ry < kRibH; ++ry) {
++                    if (ry < kRibH - kNotchH) {
++                      renderer.fillRect(ribX, ribY + ry, kRibW, 1, p.ink);
++                    } else {
++                      const int cut = ry - (kRibH - kNotchH) + 1;
++                      const int sideW = std::max(1, (kRibW / 2) - cut);
++                      renderer.fillRect(ribX, ribY + ry, sideW, 1, p.ink);
++                      renderer.fillRect(ribX + kRibW - sideW, ribY + ry, sideW, 1, p.ink);
++                    }
++                  }
++                  renderer.fillRect(ribX + 2, ribY + 1, 1, kRibH - kNotchH - 2, p.bg);
++                  renderer.fillRect(ribX + kRibW - 3, ribY + 1, 1, kRibH - kNotchH - 2, p.bg);
++                }
++              }
 +            }
 +          }
 +        }
@@ -7632,7 +7704,7 @@ index 0000000..49b0fa0
 +        renderer.drawCenteredText(SMALL_FONT_ID, 464, subMeta.c_str(), p.ink, EpdFontFamily::REGULAR);
 +      }
 +
-+      // Crisp 296x8 progress bar at x=92, y=492 + floating "25%" under fill end
++      // Crisp 296x8 progress bar at x=92, y=492 + inverted 46x20 solid p.ink pill badge tracking fill edge
 +      constexpr int kPbX = 92;
 +      constexpr int kPbY = 492;
 +      constexpr int kPbW = 296;
@@ -7645,9 +7717,20 @@ index 0000000..49b0fa0
 +        fillEndX = kPbX + 1 + fw;
 +      }
 +      const std::string floatPct = std::to_string(cur.progress) + "%";
++      constexpr int kBadgeW = 46;
++      constexpr int kBadgeH = 20;
++      const int badgeX = std::max(kPbX, std::min(kPbX + kPbW - kBadgeW, fillEndX - kBadgeW / 2));
++      const int badgeY = kPbY + kPbH + 5;
++      renderer.fillRect(badgeX, badgeY, kBadgeW, kBadgeH, p.ink);
++      // 1px corner trim for crisp rounded-pill look on 1-bit e-ink
++      renderer.drawPixel(badgeX, badgeY, p.bg);
++      renderer.drawPixel(badgeX + kBadgeW - 1, badgeY, p.bg);
++      renderer.drawPixel(badgeX, badgeY + kBadgeH - 1, p.bg);
++      renderer.drawPixel(badgeX + kBadgeW - 1, badgeY + kBadgeH - 1, p.bg);
 +      const int fpw = renderer.getTextWidth(SMALL_FONT_ID, floatPct.c_str(), EpdFontFamily::BOLD);
-+      const int fpx = std::max(kPbX, std::min(kPbX + kPbW - fpw, fillEndX - fpw / 2));
-+      renderer.drawText(SMALL_FONT_ID, fpx, kPbY + kPbH + 4, floatPct.c_str(), p.ink, EpdFontFamily::BOLD);
++      const int fplh = renderer.getLineHeight(SMALL_FONT_ID);
++      renderer.drawText(SMALL_FONT_ID, badgeX + (kBadgeW - fpw) / 2, badgeY + (kBadgeH - fplh) / 2,
++                        floatPct.c_str(), p.bg, EpdFontFamily::BOLD);
 +
 +      // Helper: uppercase article-stripped title for vertical spine label
 +      auto formatSpineTitle = [](const std::string& raw) -> std::string {
@@ -7675,12 +7758,12 @@ index 0000000..49b0fa0
 +        return s;
 +      };
 +
-+      // Museum-Grade 3D Woodcut Shelf Plank & Reactive Pulled-Out Spines (y = 532..742)
-+      constexpr int kPlankHorizonY = 700;
-+      constexpr int kPlankSeatY = 706;
-+      constexpr int kPlankFrontTopY = 710;
++      // Living 3D Woodcut Shelf Plank & Thick Tactile Spines (y = 530..744)
++      constexpr int kPlankHorizonY = 696;
++      constexpr int kPlankSeatY = 704;
++      constexpr int kPlankFrontTopY = 708;
 +      constexpr int kPlankFaceH = 14;
-+      constexpr int kPlankBottomY = kPlankFrontTopY + kPlankFaceH;  // 724
++      constexpr int kPlankBottomY = kPlankFrontTopY + kPlankFaceH;  // 722
 +      constexpr int kActiveLift = 12;
 +      constexpr int kSpineGap = 2;
 +      constexpr int kMaxSpines = 7;
@@ -7698,74 +7781,73 @@ index 0000000..49b0fa0
 +      }
 +      const int shelfStartX = (screenW - totalShelfW) / 2;
 +
-+      // 1. 3D Perspective Shelf Plank (top ledge y=700..710, woodgrain fascia y=710..724)
++      // 1. Chunkier 3D Perspective Shelf Plank (12px top ledge y=696..708, 14px woodgrain fascia y=708..722)
 +      for (int row = 0; row < (kPlankFrontTopY - kPlankHorizonY); ++row) {
-+        const int inset = ((kPlankFrontTopY - kPlankHorizonY - 1 - row) * 8) / 9;
-+        const int lx = 28 + inset;
-+        const int rx = 452 - inset;
++        const int inset = ((kPlankFrontTopY - kPlankHorizonY - 1 - row) * 10) / 11;
++        const int lx = 26 + inset;
++        const int rx = 454 - inset;
 +        renderer.fillRect(lx, kPlankHorizonY + row, rx - lx, 1, p.bg);
 +      }
 +      // Top horizon edge + angled perspective side bevels
 +      renderer.fillRect(36, kPlankHorizonY, 408, 1, p.ink);
-+      renderer.drawLine(36, kPlankHorizonY, 28, kPlankFrontTopY, 1, p.ink);
-+      renderer.drawLine(444, kPlankHorizonY, 452, kPlankFrontTopY, 1, p.ink);
-+      // Subtle horizontal top grain ticks
-+      renderer.fillRect(46, kPlankHorizonY + 3, 28, 1, p.ink);
-+      renderer.fillRect(118, kPlankHorizonY + 5, 36, 1, p.ink);
-+      renderer.fillRect(284, kPlankHorizonY + 4, 32, 1, p.ink);
-+      renderer.fillRect(392, kPlankHorizonY + 3, 26, 1, p.ink);
++      renderer.drawLine(36, kPlankHorizonY, 26, kPlankFrontTopY, 1, p.ink);
++      renderer.drawLine(444, kPlankHorizonY, 454, kPlankFrontTopY, 1, p.ink);
++      // Subtle horizontal top woodgrain ticks across the 12px perspective surface
++      renderer.fillRect(44, kPlankHorizonY + 3, 34, 1, p.ink);
++      renderer.fillRect(108, kPlankHorizonY + 6, 40, 1, p.ink);
++      renderer.fillRect(212, kPlankHorizonY + 4, 30, 1, p.ink);
++      renderer.fillRect(298, kPlankHorizonY + 7, 42, 1, p.ink);
++      renderer.fillRect(388, kPlankHorizonY + 3, 38, 1, p.ink);
 +
-+      // Woodgrain front fascia (x=28..452, y=710..724, 14px tall, 2px outer frame)
-+      renderer.fillRect(28, kPlankFrontTopY, 424, kPlankFaceH, p.bg);
-+      // Staggered broken horizontal grain strokes at y=713, 716, 719, 721
-+      renderer.fillRect(34, 713, 94, 1, p.ink);
-+      renderer.fillRect(148, 713, 128, 1, p.ink);
-+      renderer.fillRect(300, 713, 142, 1, p.ink);
-+      renderer.fillRect(44, 716, 142, 1, p.ink);
-+      renderer.fillRect(210, 716, 108, 1, p.ink);
-+      renderer.fillRect(334, 716, 108, 1, p.ink);
-+      renderer.fillRect(36, 719, 124, 1, p.ink);
-+      renderer.fillRect(184, 719, 146, 1, p.ink);
-+      renderer.fillRect(354, 719, 86, 1, p.ink);
-+      renderer.fillRect(62, 721, 90, 1, p.ink);
-+      renderer.fillRect(244, 721, 104, 1, p.ink);
-+      renderer.fillRect(374, 721, 62, 1, p.ink);
++      // Woodgrain front fascia (x=26..454, y=708..722, 14px tall, 2px outer frame)
++      renderer.fillRect(26, kPlankFrontTopY, 428, kPlankFaceH, p.bg);
++      renderer.fillRect(32, 711, 96, 1, p.ink);
++      renderer.fillRect(148, 711, 130, 1, p.ink);
++      renderer.fillRect(302, 711, 142, 1, p.ink);
++      renderer.fillRect(42, 714, 144, 1, p.ink);
++      renderer.fillRect(210, 714, 110, 1, p.ink);
++      renderer.fillRect(336, 714, 108, 1, p.ink);
++      renderer.fillRect(34, 717, 126, 1, p.ink);
++      renderer.fillRect(184, 717, 148, 1, p.ink);
++      renderer.fillRect(356, 717, 88, 1, p.ink);
++      renderer.fillRect(60, 719, 92, 1, p.ink);
++      renderer.fillRect(244, 719, 106, 1, p.ink);
++      renderer.fillRect(376, 719, 64, 1, p.ink);
 +      // Two subtle curved wood-knot arcs inside fascia
-+      renderer.drawRect(132, 714, 10, 4, 1, p.ink);
-+      renderer.fillRect(134, 715, 6, 2, p.bg);
-+      renderer.drawPixel(137, 716, p.ink);
-+      renderer.drawRect(322, 715, 12, 5, 1, p.ink);
-+      renderer.fillRect(324, 716, 8, 3, p.bg);
-+      renderer.drawPixel(328, 717, p.ink);
-+      renderer.drawRect(28, kPlankFrontTopY, 424, kPlankFaceH, 2, p.ink);
++      renderer.drawRect(132, 712, 10, 4, 1, p.ink);
++      renderer.fillRect(134, 713, 6, 2, p.bg);
++      renderer.drawPixel(137, 714, p.ink);
++      renderer.drawRect(324, 713, 12, 5, 1, p.ink);
++      renderer.fillRect(326, 714, 8, 3, p.bg);
++      renderer.drawPixel(330, 715, p.ink);
++      renderer.drawRect(26, kPlankFrontTopY, 428, kPlankFaceH, 2, p.ink);
 +
-+      // 2px underside cast shadow below y=724
-+      renderer.fillRect(32, kPlankBottomY, 422, 2, p.ink);
++      // 2px underside cast shadow below y=722
++      renderer.fillRect(30, kPlankBottomY, 426, 2, p.ink);
 +
-+      // Sculpted 20x18px 3D corbel brackets at x=50 and x=430 (y=724..742)
-+      for (int by = 0; by < 18; ++by) {
-+        const int strutW = std::max(4, 20 - (by * 16) / 17);
-+        // Left corbel (x=50..70) + subtle wall cast shadow
-+        renderer.fillRect(50 + strutW, kPlankBottomY + by, 2, 1, p.ink);
-+        renderer.fillRect(50, kPlankBottomY + by, strutW, 1, p.ink);
-+        if (by >= 2 && by < 16 && strutW > 6) {
-+          renderer.drawPixel(52, kPlankBottomY + by, p.bg);
-+          renderer.drawPixel(50 + strutW - 3, kPlankBottomY + by, p.bg);
++      // Architectural 22x20px 3D corbel brackets at x=48 and x=432 (y=722..742)
++      for (int by = 0; by < 20; ++by) {
++        const int strutW = std::max(5, 22 - (by * 17) / 19);
++        // Left corbel (x=48..70) + wall cast shadow + dark inner recess + 1px highlight bevel
++        renderer.fillRect(48 + strutW, kPlankBottomY + by, 3, 1, p.ink);
++        renderer.fillRect(48, kPlankBottomY + by, strutW, 1, p.ink);
++        if (by >= 3 && by < 16 && strutW > 8) {
++          renderer.fillRect(51, kPlankBottomY + by, strutW - 6, 1, p.bg);
++          renderer.fillRect(52, kPlankBottomY + by, std::max(1, strutW - 9), 1, p.ink);
 +        }
-+        // Right corbel (x=410..430) + subtle wall cast shadow
-+        const int rLeft = 430 - strutW;
-+        renderer.fillRect(430, kPlankBottomY + by, 2, 1, p.ink);
++        // Right corbel (x=410..432) + wall cast shadow + dark inner recess + 1px highlight bevel
++        const int rLeft = 432 - strutW;
++        renderer.fillRect(432, kPlankBottomY + by, 3, 1, p.ink);
 +        renderer.fillRect(rLeft, kPlankBottomY + by, strutW, 1, p.ink);
-+        if (by >= 2 && by < 16 && strutW > 6) {
-+          renderer.drawPixel(427, kPlankBottomY + by, p.bg);
-+          renderer.drawPixel(rLeft + 2, kPlankBottomY + by, p.bg);
++        if (by >= 3 && by < 16 && strutW > 8) {
++          renderer.fillRect(rLeft + 3, kPlankBottomY + by, strutW - 6, 1, p.bg);
++          renderer.fillRect(rLeft + 5, kPlankBottomY + by, std::max(1, strutW - 9), 1, p.ink);
 +        }
 +      }
-+      // Crisp 2px outer top/edge outlines & inner bevel highlight
-+      renderer.fillRect(50, kPlankBottomY, 20, 2, p.ink);
-+      renderer.fillRect(410, kPlankBottomY, 20, 2, p.ink);
-+      renderer.drawLine(53, kPlankBottomY + 15, 67, kPlankBottomY + 3, 1, p.bg);
-+      renderer.drawLine(427, kPlankBottomY + 15, 413, kPlankBottomY + 3, 1, p.bg);
++      renderer.fillRect(48, kPlankBottomY, 22, 2, p.ink);
++      renderer.fillRect(410, kPlankBottomY, 22, 2, p.ink);
++      renderer.drawLine(51, kPlankBottomY + 17, 67, kPlankBottomY + 3, 1, p.bg);
++      renderer.drawLine(429, kPlankBottomY + 17, 413, kPlankBottomY + 3, 1, p.bg);
 +
 +      // Flanking < / > navigation arrows centered vertically at y=640 (x=22, x=458)
 +      if (totalBooks > 1) {
@@ -7811,28 +7893,31 @@ index 0000000..49b0fa0
 +        curSpX += spW + kSpineGap;
 +      }
 +
-+      // Helper: draw 3D perspective top page-block bevel (5px tall above spY)
++      // Helper: deeper 10px 3D perspective top page-block bevel + curved spine crown
 +      auto drawTopCap = [&](int spX, int spY, int spW) {
-+        for (int row = 0; row < 5; ++row) {
-+          const int xL = spX + ((4 - row) * 4) / 4;
-+          const int xR = spX + spW + ((4 - row) * 2) / 4;
-+          renderer.fillRect(xL, spY - 5 + row, xR - xL + 1, 1, p.bg);
++        constexpr int kCapH = 10;
++        for (int row = 0; row < kCapH; ++row) {
++          const int xL = spX + ((kCapH - 1 - row) * 5) / (kCapH - 1);
++          const int xR = spX + spW + ((kCapH - 1 - row) * 4) / (kCapH - 1);
++          renderer.fillRect(xL, spY - kCapH + row, xR - xL + 1, 1, p.bg);
 +          if (row == 0) {
-+            renderer.fillRect(xL, spY - 5 + row, xR - xL + 1, 1, p.ink);
++            renderer.fillRect(xL, spY - kCapH + row, xR - xL + 1, 1, p.ink);
 +          } else {
-+            renderer.drawPixel(xL, spY - 5 + row, p.ink);
-+            renderer.drawPixel(xR, spY - 5 + row, p.ink);
++            renderer.drawPixel(xL, spY - kCapH + row, p.ink);
++            renderer.drawPixel(xR, spY - kCapH + row, p.ink);
 +          }
-+          // Subtle horizontal page-edge lines inside bevel
-+          if (row == 2 || row == 3) {
-+            if (xR - xL > 6) {
-+              renderer.fillRect(xL + 3, spY - 5 + row, xR - xL - 5, 1, p.ink);
-+            }
++          // 3 crisp horizontal page-edge lines inside recessed page block
++          if ((row == 2 || row == 4 || row == 6) && xR - xL > 8) {
++            renderer.fillRect(xL + 3, spY - kCapH + row, xR - xL - 5, 1, p.ink);
++          }
++          // Curved spine crown lip along front edge
++          if (row == 8 && xR - xL > 4) {
++            renderer.fillRect(spX + 2, spY - kCapH + row, spW - 4, 1, p.ink);
 +          }
 +        }
 +      };
 +
-+      // Helper: draw one complete spine (Pass A = unselected, Pass B = pulled-out active)
++      // Helper: draw one complete 3D spine (Pass A = unselected, Pass B = pulled-out active)
 +      auto drawSpine = [&](const SpineLayout& lay) {
 +        const auto& sp = shelfVisible[static_cast<size_t>(lay.bkIdx)];
 +        const int spX = lay.x;
@@ -7843,7 +7928,7 @@ index 0000000..49b0fa0
 +        const bool isActive = lay.active;
 +        const uint32_t style = sp.bookHash % 4u;
 +
-+        // Cast shadow down right side (4px stippled/solid on pulled-out active, 2px solid on resting)
++        // Cast shadow down right side (4px stippled/solid on pulled-out active, 3px solid on resting)
 +        if (isActive) {
 +          for (int sy = spY + 2; sy <= spBot + 4; ++sy) {
 +            renderer.fillRect(spX + spW, sy, 2, 1, p.ink);
@@ -7854,34 +7939,33 @@ index 0000000..49b0fa0
 +            }
 +          }
 +        } else {
-+          renderer.fillRect(spX + spW, spY, 2, spH, p.ink);
++          renderer.fillRect(spX + spW, spY, 3, spH, p.ink);
 +        }
 +
-+        // 3D perspective top cap page-block bevel
++        // Deeper 10px 3D perspective top cap page-block bevel
 +        drawTopCap(spX, spY, spW);
 +
-+        // Spine body & binding style
++        // Spine body & binding style (+ cylindrical 2-3px vertical edge-stipple shading on unselected)
 +        bool textInk = isActive ? p.bg : p.ink;
 +        if (isActive) {
-+          // Pulled-out high-contrast active spine: solid ink cloth, crisp bg bands/text
 +          renderer.fillRect(spX, spY, spW, spH, p.ink);
 +          renderer.drawRect(spX, spY, spW, spH, 2, p.ink);
-+          renderer.fillRect(spX + 3, spY + 10, spW - 6, 1, p.bg);
-+          renderer.fillRect(spX + 3, spY + 13, spW - 6, 1, p.bg);
-+          renderer.fillRect(spX + 3, spBot - 13, spW - 6, 1, p.bg);
-+          renderer.fillRect(spX + 3, spBot - 10, spW - 6, 1, p.bg);
++          renderer.fillRect(spX + 3, spY + 6, spW - 6, 1, p.bg);
++          renderer.fillRect(spX + 3, spY + 9, spW - 6, 1, p.bg);
++          renderer.fillRect(spX + 3, spBot - 9, spW - 6, 1, p.bg);
++          renderer.fillRect(spX + 3, spBot - 7, spW - 6, 1, p.bg);
 +        } else if (style == 0u) {
-+          // 0: Classic Linen — clean bg, 2px left highlight groove, embossed double bands
++          // 0: Classic Linen — clean bg, cylindrical edges, embossed double bands
 +          renderer.fillRect(spX, spY, spW, spH, p.bg);
 +          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
 +          renderer.fillRect(spX + 3, spY + 2, 1, spH - 4, p.ink);
 +          renderer.fillRect(spX + 4, spY + 2, 1, spH - 4, p.bg);
-+          renderer.fillRect(spX + 2, spY + 10, spW - 4, 1, p.ink);
-+          renderer.fillRect(spX + 2, spY + 11, spW - 4, 1, p.bg);
-+          renderer.fillRect(spX + 2, spY + 12, spW - 4, 1, p.ink);
-+          renderer.fillRect(spX + 2, spBot - 13, spW - 4, 1, p.ink);
-+          renderer.fillRect(spX + 2, spBot - 12, spW - 4, 1, p.bg);
-+          renderer.fillRect(spX + 2, spBot - 11, spW - 4, 1, p.ink);
++          renderer.fillRect(spX + 2, spY + 6, spW - 4, 1, p.ink);
++          renderer.fillRect(spX + 2, spY + 7, spW - 4, 1, p.bg);
++          renderer.fillRect(spX + 2, spY + 8, spW - 4, 1, p.ink);
++          renderer.fillRect(spX + 2, spBot - 9, spW - 4, 1, p.ink);
++          renderer.fillRect(spX + 2, spBot - 8, spW - 4, 1, p.bg);
++          renderer.fillRect(spX + 2, spBot - 7, spW - 4, 1, p.ink);
 +        } else if (style == 1u) {
 +          // 1: Dark Cloth w/ White Cartouche — 50% ribbed stipple + solid bg inset title plate
 +          renderer.fillRect(spX, spY, spW, spH, p.bg);
@@ -7891,50 +7975,61 @@ index 0000000..49b0fa0
 +            }
 +          }
 +          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-+          // Crisp solid bg cartouche plate behind vertical title + monogram + index
 +          const int plateX = spX + 4;
-+          const int plateY = spY + 16;
++          const int plateY = spY + 11;
 +          const int plateW = spW - 8;
-+          const int plateH = std::max(24, (spBot - 14) - plateY);
++          const int plateH = std::max(28, (spBot - 9) - plateY);
 +          renderer.fillRect(plateX, plateY, plateW, plateH, p.bg);
 +          renderer.drawRect(plateX, plateY, plateW, plateH, 1, p.ink);
 +        } else if (style == 2u) {
-+          // 2: Tooled Leather — solid bg, 1px inner frame (3px inset), 3-line raised spine hubs
++          // 2: Tooled Leather — solid bg, 1px inner frame, 3-line raised hubs, monogram badge box
 +          renderer.fillRect(spX, spY, spW, spH, p.bg);
 +          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-+          renderer.drawRect(spX + 3, spY + 3, spW - 6, spH - 6, 1, p.ink);
-+          renderer.fillRect(spX + 3, spY + 8, spW - 6, 1, p.ink);
-+          renderer.fillRect(spX + 3, spY + 11, spW - 6, 1, p.ink);
-+          renderer.fillRect(spX + 3, spY + 14, spW - 6, 1, p.ink);
-+          renderer.fillRect(spX + 3, spBot - 14, spW - 6, 1, p.ink);
-+          renderer.fillRect(spX + 3, spBot - 11, spW - 6, 1, p.ink);
++          renderer.drawRect(spX + 3, spY + 2, spW - 6, spH - 4, 1, p.ink);
++          renderer.fillRect(spX + 3, spY + 5, spW - 6, 1, p.ink);
++          renderer.fillRect(spX + 3, spY + 7, spW - 6, 1, p.ink);
++          renderer.fillRect(spX + 3, spY + 9, spW - 6, 1, p.ink);
++          renderer.fillRect(spX + 3, spBot - 10, spW - 6, 1, p.ink);
 +          renderer.fillRect(spX + 3, spBot - 8, spW - 6, 1, p.ink);
-+          // Outlined monogram badge box at foot (centered around monogram spBot-43..spBot-31)
-+          renderer.drawRect(spX + 6, spBot - 46, spW - 12, 17, 1, p.ink);
++          renderer.fillRect(spX + 3, spBot - 6, spW - 6, 1, p.ink);
++          renderer.drawRect(spX + 6, spBot - 37, spW - 12, 16, 1, p.ink);
 +        } else {
-+          // 3: Banded Edition — light 25% stipple, 10px solid ink caps, clean bg center strip
++          // 3: Banded Edition — light 25% stipple, 7px solid ink caps, clean bg center strip
 +          renderer.fillRect(spX, spY, spW, spH, p.bg);
-+          for (int sy = spY + 11; sy < spBot - 11; sy += 2) {
++          for (int sy = spY + 8; sy < spBot - 8; sy += 2) {
 +            for (int sx = spX + 2; sx < spX + spW - 2; sx += 2) {
 +              renderer.drawPixel(sx, sy, p.ink);
 +            }
 +          }
-+          renderer.fillRect(spX, spY, spW, 10, p.ink);
-+          renderer.fillRect(spX + 2, spY + 10, spW - 4, 1, p.bg);
-+          renderer.fillRect(spX, spBot - 10, spW, 10, p.ink);
-+          renderer.fillRect(spX + 2, spBot - 11, spW - 4, 1, p.bg);
++          renderer.fillRect(spX, spY, spW, 7, p.ink);
++          renderer.fillRect(spX + 2, spY + 7, spW - 4, 1, p.bg);
++          renderer.fillRect(spX, spBot - 7, spW, 7, p.ink);
++          renderer.fillRect(spX + 2, spBot - 8, spW - 4, 1, p.bg);
 +          renderer.drawRect(spX, spY, spW, spH, 1, p.ink);
-+          // Clean center vertical strip so rotated title + monogram stay 100% razor-sharp
 +          const int stripW = std::min(spW - 10, smallLh + 2);
 +          const int stripX = spX + (spW - stripW) / 2;
-+          renderer.fillRect(stripX, spY + 15, stripW, std::max(20, (spBot - 15) - (spY + 15)), p.bg);
++          renderer.fillRect(stripX, spY + 11, stripW, std::max(24, (spBot - 10) - (spY + 11)), p.bg);
 +        }
 +
-+        // Proven drawTextRotated90CW anchor math (GfxRenderer.cpp:629, ubuntu_8_regular.h: advanceY=20, asc=16):
-+        //   frame = {x + asc - top, y - left, 0, -1, 1, 0} -> full em-box spans [x, x + smallLh]
++        // Cylindrical 2-3px vertical edge-stipple shading on unselected spines (curved 3D volume)
++        if (!isActive) {
++          for (int sy = spY + 2; sy < spBot - 2; ++sy) {
++            if ((sy & 1) == 0) {
++              renderer.drawPixel(spX + 1, sy, p.ink);
++              renderer.drawPixel(spX + 2, sy, p.ink);
++              renderer.drawPixel(spX + spW - 2, sy, p.ink);
++              renderer.drawPixel(spX + spW - 3, sy, p.ink);
++            } else {
++              renderer.drawPixel(spX + 1, sy, p.ink);
++              renderer.drawPixel(spX + spW - 2, sy, p.ink);
++            }
++          }
++        }
++
++        // Proven v12.14 drawTextRotated90CW anchor math with +15px recovered titleAvailH:
 +        //   tx = spX + (spW - smallLh) / 2 strictly centers both em-box & uppercase ink inside [spX+4, spX+spW-4].
-+        const int titleTopY = spY + 21;
-+        const int titleBottomY = spBot - 50;
++        const int titleTopY = spY + 15;
++        const int titleBottomY = spBot - 41;
 +        const int titleAvailH = titleBottomY - titleTopY;
 +        if (titleAvailH >= 12) {
 +          const std::string spTitle = formatSpineTitle(sp.title);
@@ -7951,26 +8046,25 @@ index 0000000..49b0fa0
 +          }
 +        }
 +
-+        // Smart article-stripped monogram (cap-top ~spBot-43, baseline ~spBot-31)
++        // Compact bottom monogram + 2-digit shelf index (+6px recovered title room!)
 +        char mono[3] = {'B', 'K', '\0'};
 +        x4c::formatArticleStrippedMonogram(sp.title, mono);
 +        const int mw = renderer.getTextWidth(SMALL_FONT_ID, mono, EpdFontFamily::BOLD);
-+        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, spBot - 47, mono, textInk, EpdFontFamily::BOLD);
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - mw) / 2, spBot - 39, mono, textInk, EpdFontFamily::BOLD);
 +
-+        // 2-digit shelf index (cap-top ~spBot-28, baseline ~spBot-16)
 +        char idxStr[4];
 +        const int shownNum = (lay.bkIdx + 1) % 100;
 +        idxStr[0] = static_cast<char>('0' + (shownNum / 10));
 +        idxStr[1] = static_cast<char>('0' + (shownNum % 10));
 +        idxStr[2] = '\0';
 +        const int iw = renderer.getTextWidth(SMALL_FONT_ID, idxStr, EpdFontFamily::REGULAR);
-+        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, spBot - 32, idxStr, textInk, EpdFontFamily::REGULAR);
++        renderer.drawText(SMALL_FONT_ID, spX + (spW - iw) / 2, spBot - 25, idxStr, textInk, EpdFontFamily::REGULAR);
 +
 +        // Integrated 3px mini progress bar at bottom when progress > 0
 +        if (sp.progress > 0) {
 +          const int barX = spX + 4;
 +          const int barW = std::max(6, spW - 8);
-+          const int barY = spBot - 6;
++          const int barY = spBot - 5;
 +          renderer.drawRect(barX, barY, barW, 3, 1, textInk);
 +          const int pfw = std::max(1, ((barW - 2) * std::min(100, sp.progress)) / 100);
 +          renderer.fillRect(barX + 1, barY + 1, pfw, 1, textInk);
@@ -7979,7 +8073,6 @@ index 0000000..49b0fa0
 +        // Upward 8px pointer triangle centered on plank front face under pulled-out active spine
 +        if (isActive) {
 +          const int triCx = spX + spW / 2;
-+          // Clear tiny bg halo behind triangle so it pops cleanly over woodgrain fascia
 +          for (int row = 0; row < 8; ++row) {
 +            renderer.fillRect(triCx - row - 1, kPlankFrontTopY + 3 + row, row * 2 + 3, 1, p.bg);
 +            renderer.fillRect(triCx - row, kPlankFrontTopY + 3 + row, row * 2 + 1, 1, p.ink);
@@ -7991,7 +8084,6 @@ index 0000000..49b0fa0
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        const auto& lay = layouts[sIdx];
 +        if (lay.active) {
-+          // Recessed shadow footprint beneath lifted empty slot
 +          for (int sy = kPlankSeatY - 3; sy <= kPlankSeatY + 2; ++sy) {
 +            for (int sx = lay.x + 2; sx < lay.x + lay.w; ++sx) {
 +              if (((sx + sy) & 1) == 0 || sy >= kPlankSeatY) {
@@ -8000,7 +8092,7 @@ index 0000000..49b0fa0
 +            }
 +          }
 +        } else {
-+          renderer.fillRect(lay.x + 1, kPlankSeatY, lay.w + 1, 2, p.ink);
++          renderer.fillRect(lay.x + 1, kPlankSeatY, lay.w + 2, 2, p.ink);
 +        }
 +      }
 +
@@ -8008,7 +8100,7 @@ index 0000000..49b0fa0
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        if (!layouts[sIdx].active) drawSpine(layouts[sIdx]);
 +      }
-+      // 4. Pass B: pulled-out active spine drawn LAST so it overlaps with its 4px cast shadow
++      // 4. Pass B: pulled-out active spine drawn LAST so it casts its 4px shadow onto neighbor
 +      for (int sIdx = 0; sIdx < winCount; ++sIdx) {
 +        if (layouts[sIdx].active) drawSpine(layouts[sIdx]);
 +      }
