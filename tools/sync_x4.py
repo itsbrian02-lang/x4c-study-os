@@ -123,7 +123,7 @@ def audit_native_tree(repo_root: Path = Path(".")) -> dict:
             continue
         tree_hasher.update(rel.encode("utf-8"))
         tree_hasher.update(b"\n")
-        tree_hasher.update(raw)
+        tree_hasher.update(raw.replace(b"\r\n", b"\n"))
         text = raw.decode("utf-8", errors="replace")
         for idx, line in enumerate(text.splitlines(), start=1):
             stripped = line.lstrip()
