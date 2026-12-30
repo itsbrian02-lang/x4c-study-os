@@ -413,6 +413,7 @@ void testSm2PropertyInvariants() {
   assert(usess.build(500));
   for (int i = 0; i < 500; ++i) {
     if (!usess.hasCurrent()) assert(usess.build(500 + static_cast<uint32_t>(i)));
+    const auto expectedStore = ust;
     const auto beforeSnap = usess.snapshot();
     const auto beforeStats = usess.stats();
     const uint32_t beforeIdx = usess.currentIndex();
@@ -422,7 +423,7 @@ void testSm2PropertyInvariants() {
     usess.grade(grade, 500 + static_cast<uint32_t>(i));
     usess.restore(beforeSnap);
 
-    assert(storesEqual(beforeSnap.store, ust));
+    assert(storesEqual(expectedStore, ust));
     assert(usess.queueSize() == beforeQ);
     assert(usess.currentIndex() == beforeIdx);
     assert(usess.stats().remaining == beforeStats.remaining);
@@ -1286,6 +1287,52 @@ void testOmnibusActivePartAndHash() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  static_assert(sizeof(inkcards::Session::Snapshot) <= 64u, "Undo must stay bounded");
+  static_assert(inkcards::alternativesNeeded(false) == 3u);
+  static_assert(inkcards::alternativesNeeded(true) == 1u);
+  {
+    TestRng randomSource(1234u);
+    for (uint32_t n : {0u, 1u, 14u, 15u, 16u, 10000u}) {
+      const auto ids = inkcards::sampleCards(n, 15u, [&]() { return randomSource.next(); });
+      assert(ids.size() == (n < 15u ? n : 15u));
+      for (size_t i = 0; i < ids.size(); ++i) {
+        assert(ids[i] < n);
+        for (size_t j = 0; j < i; ++j) assert(ids[i] != ids[j]);
+      }
+    }
+    inkcards::ExamSession timed;
+    timed.start(4u, 120u, 0u);
+    assert(!timed.isExpired(119u) && timed.isExpired(120u) && timed.isExpired(121u));
+    timed.recordAnswer(0u, true);
+    timed.finish(120u);
+    timed.recordAnswer(1u, true);
+    assert(timed.answeredCount() == 1u && timed.scorePercent() == 25u);
+    auto data = makeDeckBytes("Practice", 3, {{"A","a"},{"B","b"},{"C","c"}});
+    inkcards::MemoryReader reader(data);
+    inkcards::DeckReader deck(reader);
+    assert(deck.open());
+    inkcards::ReviewStore history;
+    inkcards::SessionConfig config;
+    config.newCardsPerDay = 1u;
+    inkcards::Session due(deck, history, config);
+    assert(due.build(42u) && due.queueSize() == 1u);
+    due.grade(inkcards::GRADE_GOOD, 42u);
+    assert(due.build(42u) && !due.hasCurrent());
+    const auto expected = history;
+    config.includeAll = true;
+    inkcards::Session practice(deck, history, config);
+    assert(practice.build(42u) && practice.queueSize() == 3u);
+    for (int i = 0; i < 3; ++i) practice.practiceNext();
+    assert(!practice.hasCurrent() && storesEqual(expected, history));
+    assert(practice.build(42u));
+    const auto checkpoint = practice.snapshot();
+    practice.grade(inkcards::GRADE_AGAIN, 43u);
+    history.setFlagged(practice.currentCardId(), true);
+    const auto flaggedId = practice.currentCardId();
+    practice.restore(checkpoint);
+    assert(history.isFlagged(flaggedId) && history.lastReviewDay == 42u);
+    assert(practice.queueSize() == 3u && practice.currentIndex() == 0u);
+  }
   const char* triviaPath = (argc > 1) ? argv[1] : "decks/trivia.deck";
   testTriviaDeck(triviaPath);
   testMalformedDecksAndVarints();

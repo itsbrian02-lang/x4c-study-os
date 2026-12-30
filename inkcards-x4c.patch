@@ -3204,10 +3204,10 @@ index 0000000..140a4b4
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/ReviewState.h b/lib/inkcards_core/ReviewState.h
 new file mode 100644
-index 0000000..bb9cb3d
+index 0000000..17d2573
 --- /dev/null
 +++ b/lib/inkcards_core/ReviewState.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,70 @@
 +// In-memory model of a deck's review state (.rev file), with load/save over the
 +// ByteReader/ByteWriter interfaces (INKR v2 with CRC32 trailer + legacy v1 read).
 +//
@@ -3259,6 +3259,12 @@ index 0000000..bb9cb3d
 +  bool isFlagged(uint32_t cardId) const;
 +  void setFlagged(uint32_t cardId, bool flagged);
 +  uint32_t flaggedCount() const;
++
++  void eraseRecord(uint32_t id) {
++    const size_t i = lowerBound(id);
++    if (i < records_.size() && records_[i].cardId == id)
++      records_.erase(records_.begin() + static_cast<std::ptrdiff_t>(i));
++  }
 +
 +  size_t recordCount() const { return records_.size(); }
 +  const std::vector<ReviewRecord>& records() const { return records_; }
@@ -3432,10 +3438,10 @@ index 0000000..699aa01
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/Session.h b/lib/inkcards_core/Session.h
 new file mode 100644
-index 0000000..e8501ff
+index 0000000..a8b6b07
 --- /dev/null
 +++ b/lib/inkcards_core/Session.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,114 @@
 +// A study session: turns a deck plus its review state into an ordered queue of
 +// cards to review today (or flagged-only cram mode), and applies grades back.
 +#pragma once
@@ -3483,38 +3489,47 @@ index 0000000..e8501ff
 +
 +  uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
 +
++  // Inverse of exactly one grade. Queue mutation is limited to an Again insertion.
 +  struct Snapshot {
-+    size_t pos = 0;
-+    uint32_t reviewedToday = 0;
-+    ReviewStore store;
-+    std::vector<uint32_t> deckIndices;
-+    std::vector<uint32_t> cardIds;
-+    std::vector<uint8_t> isNewFlags;
++    size_t pos = 0, length = 0;
++    uint32_t reviewed = 0, day = 0, streak = 0, id = 0;
++    uint16_t introduced = 0;
++    bool existed = false;
++    CardSchedule previous{};
 +  };
 +  Snapshot snapshot() const {
 +    Snapshot s;
 +    s.pos = pos_;
-+    s.reviewedToday = reviewedToday_;
-+    s.store = store_;
-+    s.deckIndices.reserve(queue_.size());
-+    s.cardIds.reserve(queue_.size());
-+    s.isNewFlags.reserve(queue_.size());
-+    for (const auto& it : queue_) {
-+      s.deckIndices.push_back(it.deckIndex);
-+      s.cardIds.push_back(it.cardId);
-+      s.isNewFlags.push_back(it.isNew ? 1u : 0u);
++    s.length = queue_.size();
++    s.reviewed = reviewedToday_;
++    s.day = store_.lastReviewDay;
++    s.streak = store_.streakDays;
++    s.introduced = store_.newIntroduced;
++    if (hasCurrent()) {
++      s.id = currentCardId();
++      if (const auto* prev = store_.find(s.id)) {
++        s.previous = *prev;
++        s.existed = true;
++      }
 +    }
 +    return s;
 +  }
 +  void restore(const Snapshot& s) {
-+    pos_ = s.pos;
-+    reviewedToday_ = s.reviewedToday;
-+    store_ = s.store;
-+    queue_.clear();
-+    queue_.reserve(s.cardIds.size());
-+    for (size_t i = 0; i < s.cardIds.size(); ++i) {
-+      queue_.push_back(QueueItem{s.deckIndices[i], s.cardIds[i], s.isNewFlags[i] != 0u});
++    if (pos_ != s.pos + 1u || s.pos >= queue_.size() || queue_[s.pos].cardId != s.id) return;
++    if (queue_.size() == s.length + 1u) {
++      const size_t i = s.pos + 3u < s.length ? s.pos + 3u : s.length;
++      queue_.erase(queue_.begin() + static_cast<std::ptrdiff_t>(i));
 +    }
++    pos_ = s.pos;
++    reviewedToday_ = s.reviewed;
++    store_.lastReviewDay = s.day;
++    store_.streakDays = s.streak;
++    store_.newIntroduced = s.introduced;
++    if (s.existed || store_.isFlagged(s.id)) store_.upsert(s.id, s.previous);
++    else store_.eraseRecord(s.id);
++  }
++  void practiceNext() {
++    if (hasCurrent()) ++pos_;
 +  }
 +
 +  SessionStats stats() const;
@@ -3761,10 +3776,10 @@ index 0000000..9342003
 +}  // namespace inkcards
 diff --git a/lib/inkcards_core/StudyEngine.h b/lib/inkcards_core/StudyEngine.h
 new file mode 100644
-index 0000000..94eff5a
+index 0000000..c921eb8
 --- /dev/null
 +++ b/lib/inkcards_core/StudyEngine.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,85 @@
 +// Pure C++17 Smart Study & Exam Readiness engine (zero Arduino/display/SD deps).
 +#pragma once
 +
@@ -3803,6 +3818,23 @@ index 0000000..94eff5a
 +// without modifying any SM-2 schedule record.
 +void filterWeakCardIndices(const std::vector<uint32_t>& cardIds, const ReviewStore& store,
 +                           std::vector<uint32_t>& outIndices);
++
++constexpr size_t alternativesNeeded(bool trueFalse) { return trueFalse ? 1u : 3u; }
++
++// Reservoir sampling bounds memory even when the source deck is very large.
++template <typename Random>
++std::vector<uint32_t> sampleCards(uint32_t total, uint32_t limit, Random randomWord) {
++  std::vector<uint32_t> ids;
++  ids.reserve(total < limit ? total : limit);
++  for (uint32_t i = 0; i < total; ++i) {
++    if (i < limit) ids.push_back(i);
++    else {
++      const uint32_t j = randomWord() % (i + 1u);
++      if (j < limit) ids[j] = i;
++    }
++  }
++  return ids;
++}
 +
 +class ExamSession {
 + public:
@@ -5731,7 +5763,7 @@ index 83a9f4c..9a582ab 100644
    void renderCustomSleepScreen() const;
 diff --git a/src/activities/games/GamesActivity.cpp b/src/activities/games/GamesActivity.cpp
 new file mode 100644
-index 0000000..b2197b2
+index 0000000..a072bb5
 --- /dev/null
 +++ b/src/activities/games/GamesActivity.cpp
 @@ -0,0 +1,2690 @@
@@ -7328,7 +7360,7 @@ index 0000000..b2197b2
 +      break;
 +    }
 +    case Screen::Diagnostics: {
-+      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// DIAG", "X4C V9.5", themeLabel(highScores.themeId), false, 0u, p,
++      x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// DIAG", "X4C V12.16F", themeLabel(highScores.themeId), false, 0u, p,
 +                         UI_10_FONT_ID, SMALL_FONT_ID);
 +      x4c::drawIndexRow(renderer, pad, y, innerW, 46, 1, "Active Theme", themeLabel(highScores.themeId), false, p,
 +                        UI_10_FONT_ID, SMALL_FONT_ID);
@@ -7366,7 +7398,7 @@ index 0000000..b2197b2
 +      const uint16_t rawCad = games::HighScoreData::cadenceTurns(highScores.refreshCadenceIdx);
 +      const std::string cadLbl = rawCad == 0u ? "OFF" : std::to_string(rawCad);
 +      const std::string fwLine = freeStr + "  Fnt:" + std::to_string(diagFontsCount) + "/4  Cad:" + cadLbl +
-+                                 "  d" + std::to_string(bDelta) + "%  v9.5/T" + std::to_string(highScores.themeId);
++                                 "  d" + std::to_string(bDelta) + "%  v12.16F/T" + std::to_string(highScores.themeId);
 +      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, fwLine.c_str(), p.ink);
 +      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 90, selfTestResult.c_str(), p.ink);
 +      set("Back", "Test SD", "Theme", "Scrub");
@@ -9857,10 +9889,10 @@ index a395d1a..ce160e6 100644
    void onFileBrowserOpen();
 diff --git a/src/activities/inkcards/InkCardsActivity.cpp b/src/activities/inkcards/InkCardsActivity.cpp
 new file mode 100644
-index 0000000..f93f5c5
+index 0000000..165804c
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.cpp
-@@ -0,0 +1,1831 @@
+@@ -0,0 +1,1894 @@
 +#include "InkCardsActivity.h"
 +
 +#include <Fnv.h>
@@ -9996,7 +10028,7 @@ index 0000000..f93f5c5
 +  std::vector<std::string> seen;
 +  seen.push_back(lowerAscii(trimAscii(correctAnswer)));
 +  size_t start = 0;
-+  while (start <= hint.size()) {
++  while (start <= hint.size() && out.size() < 3u) {
 +    const size_t end = std::min(hint.find('|', start), hint.size());
 +    const std::string item = trimAscii(hint.substr(start, end - start));
 +    const std::string key = lowerAscii(item);
@@ -10115,10 +10147,11 @@ index 0000000..f93f5c5
 +  return false;
 +}
 +
-+void saveDeckShuffleSetting(bool shuffleOn) {
-+  if (powerManager.getBatteryPercentage() < 10u) return;
++bool saveDeckShuffleSetting(bool shuffleOn) {
++  if (powerManager.getBatteryPercentage() < 10u) return false;
 +  games::HighScoreData hs;
-+  (void)loadInkHighScores(hs);
++  if (!loadInkHighScores(hs) &&
++      (Storage.exists("/games/highscores.sav") || Storage.exists("/games/highscores.sav.bak"))) return false;
 +  hs.deckShuffle = shuffleOn;
 +  Storage.mkdir("/games");
 +  std::vector<uint8_t> out;
@@ -10126,13 +10159,13 @@ index 0000000..f93f5c5
 +  HalFile wf;
 +  if (!Storage.openFileForWrite("INK", "/games/highscores.sav.tmp", wf) || !wf) {
 +    safeClose(wf);
-+    return;
++    return false;
 +  }
 +  const size_t wrote = wf.write(out.data(), out.size());
 +  safeClose(wf);
 +  if (wrote != out.size()) {
 +    Storage.remove("/games/highscores.sav.tmp");
-+    return;
++    return false;
 +  }
 +  HalFile vf;
 +  bool verified = false;
@@ -10146,16 +10179,19 @@ index 0000000..f93f5c5
 +  safeClose(vf);
 +  if (!verified) {
 +    Storage.remove("/games/highscores.sav.tmp");
-+    return;
++    return false;
 +  }
 +  bool rotatedBak = false;
 +  if (Storage.exists("/games/highscores.sav")) {
 +    rotatedBak = Storage.replaceFile("/games/highscores.sav", "/games/highscores.sav.bak");
++    if (!rotatedBak) return false;
 +  }
 +  if (!Storage.replaceFile("/games/highscores.sav.tmp", "/games/highscores.sav")) {
 +    if (rotatedBak) (void)Storage.replaceFile("/games/highscores.sav.bak", "/games/highscores.sav");
 +    Storage.remove("/games/highscores.sav.tmp");
++    return false;
 +  }
++  return true;
 +}
 +}  // namespace
 +
@@ -10702,6 +10738,10 @@ index 0000000..f93f5c5
 +  bool rotatedBak = false;
 +  if (Storage.exists(path.c_str())) {
 +    rotatedBak = Storage.replaceFile(path.c_str(), bak.c_str());
++    if (!rotatedBak) {
++      Storage.remove(temp.c_str());
++      return false;
++    }
 +  }
 +  if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
 +    if (rotatedBak) (void)Storage.replaceFile(bak.c_str(), path.c_str());
@@ -10711,16 +10751,16 @@ index 0000000..f93f5c5
 +  return true;
 +}
 +
-+void InkCardsActivity::startStudy(bool flaggedOnly, bool weakOnly) {
++void InkCardsActivity::startStudy(bool flaggedOnly, bool practice) {
 +  hasUndo = false;
-+  weakFilterMode = weakOnly;
++  practiceMode = practice;
 +  sessionReviewed = 0u;
 +  sessionGoodCount = 0u;
 +  mode = Mode::Study;
 +  inkcards::SessionConfig cfg;
 +  cfg.newCardsPerDay = config.dailyNewCap;
 +  cfg.flaggedOnly = flaggedOnly;
-+  cfg.includeAll = false;
++  cfg.includeAll = practice;
 +  cfg.shuffleSeed = deckShuffle ? (effectiveDay() ^ 0xA5A55A5Au) : 0u;
 +  session = std::make_unique<inkcards::Session>(*deck, store, cfg);
 +  if (!session->build(effectiveDay())) return fail("Could not start session");
@@ -10730,18 +10770,15 @@ index 0000000..f93f5c5
 +
 +void InkCardsActivity::startExam() {
 +  if (!deck || deck->cardCount() == 0u) return fail("Open a deck first");
-+  std::vector<uint32_t> cards;
-+  for (uint32_t i = 0u; i < deck->cardCount(); ++i) cards.push_back(i);
-+  shuffle(cards);
-+  if (cards.size() > 15u) cards.resize(15u);
-+  queue = std::move(cards);
++  queue = inkcards::sampleCards(deck->cardCount(), 15u, esp_random);
++  shuffle(queue);
 +  missed.clear();
 +  pos = 0u;
 +  score = 0;
 +  mode = Mode::Exam;
 +  examStartMs = millis();
-+  examLastDrawnMin = 9999u;
-+  exam.start(static_cast<uint32_t>(queue.size()), static_cast<uint32_t>(queue.size()) * 30u, examStartMs / 1000u);
++  lastTimerTick = 0;
++  exam.start(static_cast<uint32_t>(queue.size()), static_cast<uint32_t>(queue.size()) * 30u, 0u);
 +  loadQuestion();
 +}
 +
@@ -10749,7 +10786,7 @@ index 0000000..f93f5c5
 +  if (!session->hasCurrent()) {
 +    refreshModeStats();
 +    if (sessionReviewed > 0u) return show(Screen::SessionSummary);
-+    return fail("Nothing more due. Use Side Next -> New Day to study ahead.");
++    return fail("Nothing due. Options > Side Next > Study All.");
 +  }
 +  if (!deck->readCard(session->currentIndex(), card)) return fail("Card read error");
 +  cloze = inkcards::parseCloze(card.front);
@@ -10767,9 +10804,8 @@ index 0000000..f93f5c5
 +void InkCardsActivity::startQuiz(Mode m, std::vector<uint32_t> cards) {
 +  mode = m;
 +  if (cards.empty()) {
-+    for (uint32_t i = 0; i < deck->cardCount(); ++i) cards.push_back(i);
++    cards = inkcards::sampleCards(deck->cardCount(), static_cast<uint32_t>(kQuizLength), esp_random);
 +    shuffle(cards);
-+    if (cards.size() > kQuizLength) cards.resize(kQuizLength);
 +  }
 +  queue = std::move(cards);
 +  missed.clear();
@@ -10781,17 +10817,18 @@ index 0000000..f93f5c5
 +void InkCardsActivity::loadQuestion() {
 +  if (pos >= queue.size()) {
 +    if (mode == Mode::Exam) {
-+      exam.finish(millis() / 1000u);
++      exam.finish(examSeconds());
 +      return show(Screen::ExamSummary);
 +    }
 +    return show(Screen::Results);
 +  }
 +  if (!deck->readCard(queue[pos], card)) return fail("Card read error");
 +
++  if (trimAscii(card.back).empty()) return fail("Card has no answer");
 +  std::vector<std::string> wrong = splitHint(card.hint, card.back);
 +  // A single hint without '|' is an ordinary hint, not a wrong answer.
 +  if (card.hint.find('|') == std::string::npos) wrong.clear();
-+  const size_t need = mode == Mode::Choice ? 3 : 1;
++  const size_t need = inkcards::alternativesNeeded(mode == Mode::TrueFalse);
 +  inkcards::DeckCard other;
 +  auto consider = [&](uint32_t i) {
 +    if (wrong.size() >= need || !deck->readCard(i, other)) return;
@@ -10821,8 +10858,12 @@ index 0000000..f93f5c5
 +void InkCardsActivity::advanceDay() {
 +  const uint32_t r = rtcToday();
 +  if (r == 0) {
++    const uint32_t previousDay = config.clocklessDay;
 +    config.clocklessDay = std::max(config.clocklessDay, store.lastReviewDay) + 1;
-+    saveConfig();
++    if (!saveConfig()) {
++      config.clocklessDay = previousDay;
++      return fail("Day not saved. Check battery and SD card.");
++    }
 +    dayOverride = 0;
 +  } else {
 +    const uint32_t base = std::max(effectiveDay(), store.lastReviewDay);
@@ -10834,20 +10875,46 @@ index 0000000..f93f5c5
 +}
 +
 +void InkCardsActivity::resetDeckProgress() {
-+  const std::string rev = statePath(deckKey);
-+  const std::string bak = backupPath(deckKey);
-+  if (Storage.exists(rev.c_str())) Storage.remove(rev.c_str());
-+  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
++  // Install a verified empty primary before retiring the previous history.
++  auto previous = std::move(store);
 +  store.reset();
++  if (!saveState()) {
++    store = std::move(previous);
++    return fail("Reset failed. Progress retained.");
++  }
++  const std::string bak = backupPath(deckKey);
++  if (Storage.exists(bak.c_str())) Storage.remove(bak.c_str());
++  const bool retained = Storage.exists(bak.c_str());
 +  session.reset();
 +  statusNotice.clear();
 +  hasUndo = false;
 +  dayOverride = 0;
 +  refreshModeStats();
-+  fail("Deck progress reset");
++  fail(retained ? "Reset saved. Old backup remains on SD." : "Deck progress reset");
++}
++
++uint32_t InkCardsActivity::examSeconds() const {
++  return static_cast<uint32_t>(millis() - examStartMs) / 1000u;
++}
++
++bool InkCardsActivity::expireExam() {
++  if (!exam.isExpired(examSeconds())) return false;
++  RenderLock lock(*this);
++  exam.finish(exam.limitSeconds());
++  while (pos < queue.size()) missed.push_back(queue[pos++]);
++  show(Screen::ExamSummary);
++  return true;
 +}
 +
 +void InkCardsActivity::loop() {
++  if (screen == Screen::Exam) {
++    if (expireExam()) return;
++    const uint32_t tick = examSeconds() / 5u;
++    if (tick != lastTimerTick) {
++      lastTimerTick = tick;
++      requestUpdate();
++    }
++  }
 +  // Side "page forward": Stats from Decks, Tools from Modes, Next Sleep from Settings, or Star/Unstar in Study.
 +  if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
 +    if (screen == Screen::Decks) {
@@ -10860,22 +10927,30 @@ index 0000000..f93f5c5
 +      else statsShowReading = true;
 +      return requestUpdate();
 +    }
++    if (screen == Screen::Tools) {
++      RenderLock lock(*this);
++      return show(Screen::Practice);
++    }
 +    if (screen == Screen::Settings) {
++      if (!saveDeckShuffleSetting(!deckShuffle)) {
++        config = savedConfig;
++        return fail("Shuffle not saved. Check battery and SD card.");
++      }
 +      deckShuffle = !deckShuffle;
-+      saveDeckShuffleSetting(deckShuffle);
 +      return requestUpdate();
 +    }
 +    if (screen == Screen::Modes && deck && deck->isOpen()) return show(Screen::Tools);
 +    if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent()) {
 +      RenderLock lock(*this);
 +      const uint32_t cid = session->currentCardId();
++      const bool existed = store.find(cid) != nullptr;
 +      const bool prevFlag = store.isFlagged(cid);
 +      store.setFlagged(cid, !prevFlag);
 +      if (!saveState()) {
-+        store.setFlagged(cid, prevFlag);
++        if (existed) store.setFlagged(cid, prevFlag);
++        else store.eraseRecord(cid);
 +        return fail("Could not save flag");
 +      }
-+      refreshModeStats();
 +      return requestUpdate();
 +    }
 +  }
@@ -10883,18 +10958,18 @@ index 0000000..f93f5c5
 +  if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
 +    if ((screen == Screen::Front || screen == Screen::Back) && hasUndo && session) {
 +      RenderLock lock(*this);
-+      const auto current = session->snapshot();
++      // Replay the original grade if saving the undo fails.
 +      session->restore(lastSnap);
 +      if (!saveState()) {
-+        session->restore(current);
++        session->grade(lastGrade, lastGradeDay);
 +        return fail("Could not undo last grade");
 +      }
 +      hasUndo = false;
 +      sessionReviewed = lastSessionReviewed;
 +      sessionGoodCount = lastSessionGoodCount;
-+      refreshModeStats();
 +      return loadStudyCard();
 +    }
++    if (screen == Screen::Settings) config = savedConfig;
 +    if (screen == Screen::Decks) return onGoHome();
 +    if (screen == Screen::Stats) return show(Screen::Decks);
 +    if (screen == Screen::Modes || !deck || !deck->isOpen()) {
@@ -10952,15 +11027,22 @@ index 0000000..f93f5c5
 +      RenderLock lock(*this);
 +      if (slot == 0) return startStudy(true, false);
 +      if (slot == 1) return startExam();
-+      if (slot == 2) return show(Screen::Settings);
++      if (slot == 2) { savedConfig = config; return show(Screen::Settings); }
 +      if (slot == 3) return show(Screen::ConfirmReset);
++      return;
++    }
++    case Screen::Practice: {
++      RenderLock lock(*this);
++      if (slot == 0) return show(Screen::Tools);
++      if (slot == 1) return startStudy(false, true);
++      if (slot == 3 && rtcToday() == 0u) return advanceDay();
 +      return;
 +    }
 +    case Screen::Settings: {
 +      static constexpr uint16_t kNewCaps[] = {5, 10, 15, 20, 30, 50, 100};
 +      static constexpr uint16_t kRefreshOpts[] = {4, 8, 12, 20, 40};
 +      if (slot == 0) {
-+        if (!saveConfig()) return fail("Could not save config");
++        if (!saveConfig()) { config = savedConfig; return fail("Could not save config"); }
 +        refreshModeStats();
 +        return show(Screen::Modes);
 +      }
@@ -10984,27 +11066,30 @@ index 0000000..f93f5c5
 +      RenderLock lock(*this);
 +      if (!session) return show(Screen::Modes);
 +      const auto snap = session->snapshot();
-+      if (!weakFilterMode) {
-+        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
++      if (!practiceMode) {
++        const uint32_t day = effectiveDay();
++        session->grade(static_cast<inkcards::Grade>(slot), day);
 +        if (!saveState()) {
 +          session->restore(snap);
 +          return fail("Could not save progress");
 +        }
++        lastGradeDay = day;
++        lastGrade = static_cast<inkcards::Grade>(slot);
 +      } else {
-+        session->grade(static_cast<inkcards::Grade>(slot), effectiveDay());
-+        session->restore(snap);
++        session->practiceNext();
 +      }
 +      lastSessionReviewed = sessionReviewed;
 +      lastSessionGoodCount = sessionGoodCount;
 +      ++sessionReviewed;
 +      if (slot >= 2) ++sessionGoodCount;
 +      lastSnap = snap;
-+      hasUndo = !weakFilterMode;
-+      refreshModeStats();
++      hasUndo = !practiceMode;
 +      loadStudyCard();
 +      return;
 +    }
 +    case Screen::Exam: {
++      if (expireExam()) return;
++      RenderLock lock(*this);
 +      const bool ok = (slot == correct);
 +      exam.recordAnswer(queue[pos], ok);
 +      if (ok) ++score;
@@ -11444,7 +11529,7 @@ index 0000000..f93f5c5
 +      x4c::drawSegmentedBar(renderer, pad + 14, y, innerW - 28, 12, modeReadiness, 100u, 16, p.ink);
 +      y = x4c::kHeaderH + 174;
 +      if (!statusNotice.empty()) y = drawBlock(SMALL_FONT_ID, y, statusNotice, 1, maxBottomY);
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Study (SM-2 Spaced Rep)", "SEL", true, p, UI_10_FONT_ID,
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Study Due + New", "SEL", true, p, UI_10_FONT_ID,
 +                        SMALL_FONT_ID);
 +      y += 58;
 +      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Multiple Choice Quiz", "QUIZ", false, p, UI_10_FONT_ID,
@@ -11474,7 +11559,17 @@ index 0000000..f93f5c5
 +      y += 56;
 +      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", false, p, UI_10_FONT_ID,
 +                        SMALL_FONT_ID);
++      renderer.drawText(SMALL_FONT_ID, pad, y + 62, "Side Next: Practice / Offline Day", p.ink);
 +      set("Flagged", "Exam", "Settings", "Reset");
++      break;
++    }
++    case Screen::Practice: {
++      const bool offline = rtcToday() == 0u;
++      x4c::drawStatusBar(renderer, screenW, "DECK", "// PRACTICE", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
++                         SMALL_FONT_ID);
++      y = drawBlock(UI_10_FONT_ID, y, "Study All leaves your schedule unchanged.", 3, maxBottomY);
++      if (offline) drawBlock(UI_10_FONT_ID, y + 32, "No clock. New Day advances your study date by one day.", 4, maxBottomY);
++      set("Back", "Study All", "", offline ? "New Day" : "");
 +      break;
 +    }
 +    case Screen::Settings: {
@@ -11493,7 +11588,7 @@ index 0000000..f93f5c5
 +      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Shuffle (Side Next)",
 +                        deckShuffle ? "ON" : "OFF", false, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +      y += 56;
-+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, "Sleep Art (10 Slots)",
++      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, ("Sleep Art (" + std::to_string(SleepActivity::artCount()) + " Slots)").c_str(),
 +                        SleepActivity::artName(SleepActivity::currentArtIndex()), false, p, UI_10_FONT_ID,
 +                        SMALL_FONT_ID);
 +      set("Save", "New+", "Refr+", "Flip");
@@ -11608,7 +11703,7 @@ index 0000000..f93f5c5
 +      break;
 +    }
 +    case Screen::Exam: {
-+      const uint32_t nowSec = millis() / 1000u;
++      const uint32_t nowSec = examSeconds();
 +      const uint32_t rem = exam.remainingSeconds(nowSec);
 +      const std::string tStr = std::to_string(rem / 60u) + ":" + (rem % 60u < 10u ? "0" : "") + std::to_string(rem % 60u);
 +      const std::string qBadge = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
@@ -11628,7 +11723,7 @@ index 0000000..f93f5c5
 +      break;
 +    }
 +    case Screen::ExamSummary: {
-+      const uint32_t nowSec = millis() / 1000u;
++      const uint32_t nowSec = examSeconds();
 +      x4c::drawStatusBar(renderer, screenW, "EXAM", "// COMPLETE", (std::to_string(exam.scorePercent()) + "%").c_str(),
 +                         nullptr, false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
 +      x4c::drawCardFrame(renderer, pad, y + 20, innerW, 190, p, true);
@@ -11639,7 +11734,7 @@ index 0000000..f93f5c5
 +                                 "  |  " + std::to_string(exam.avgSecPerQuestion(nowSec)) + "s/q")
 +                                    .c_str(),
 +                                p.ink);
-+      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("DECK READINESS: " + std::to_string(modeReadiness) + "%").c_str(),
++      renderer.drawCenteredText(SMALL_FONT_ID, y + 132, ("UNANSWERED: " + std::to_string(exam.totalQuestions() - exam.answeredCount())).c_str(),
 +                                p.ink);
 +      x4c::drawSegmentedBar(renderer, pad + 24, y + 162, innerW - 48, 12, exam.scorePercent(), 100u, 16, p.ink);
 +      set("Done", missed.empty() ? "" : "Mistakes", "", "");
@@ -11694,10 +11789,10 @@ index 0000000..f93f5c5
 +}
 diff --git a/src/activities/inkcards/InkCardsActivity.h b/src/activities/inkcards/InkCardsActivity.h
 new file mode 100644
-index 0000000..87c35f6
+index 0000000..27fa75d
 --- /dev/null
 +++ b/src/activities/inkcards/InkCardsActivity.h
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,170 @@
 +#pragma once
 +#include <BookLedger.h>
 +#include <DeckReader.h>
@@ -11722,6 +11817,7 @@ index 0000000..87c35f6
 +    Modes,
 +    Tools,
 +    Settings,
++    Practice,
 +    ConfirmReset,
 +    Front,
 +    Back,
@@ -11783,7 +11879,7 @@ index 0000000..87c35f6
 +
 +  Screen screen = Screen::Decks;
 +  Mode mode = Mode::Study;
-+  Config config;
++  Config config, savedConfig;
 +  GlobalStats globalStats;
 +  inkcards::ReadingStats readingStats;
 +  inkcards::BookLedger bookLedger;
@@ -11805,12 +11901,14 @@ index 0000000..87c35f6
 +  inkcards::ReviewStore store;
 +  std::unique_ptr<inkcards::Session> session;
 +  inkcards::Session::Snapshot lastSnap;
++  uint32_t lastGradeDay = 0;
++  inkcards::Grade lastGrade = inkcards::GRADE_AGAIN;
 +  bool hasUndo = false;
 +  uint32_t dayOverride = 0;
 +  inkcards::DeckCard card;
 +  inkcards::ClozeResult cloze;
 +  bool cardReversed = false;
-+  bool weakFilterMode = false;
++  bool practiceMode = false;
 +  std::vector<uint32_t> queue, missed;
 +  size_t pos = 0;
 +  int score = 0;
@@ -11831,7 +11929,9 @@ index 0000000..87c35f6
 +  // Timed Exam state
 +  inkcards::ExamSession exam;
 +  uint32_t examStartMs = 0u;
-+  uint32_t examLastDrawnMin = 9999u;
++  uint32_t lastTimerTick = 0;
++  uint32_t examSeconds() const;
++  bool expireExam();
 +
 +  uint32_t effectiveDay() const;
 +  void loadConfig();
@@ -11843,7 +11943,7 @@ index 0000000..87c35f6
 +  void computeGlobalStats();
 +  void refreshModeStats();
 +  void openDeck();
-+  void startStudy(bool flaggedOnly, bool weakOnly = false);
++  void startStudy(bool flaggedOnly, bool practice = false);
 +  void startQuiz(Mode m, std::vector<uint32_t> cards);
 +  void startExam();
 +  void loadStudyCard();
