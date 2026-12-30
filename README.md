@@ -14,7 +14,7 @@ A focused, buttons-only reading and spaced-repetition study OS for the **Xteink 
   - `04 STATS` — Unified 5-tab analytics dashboard (`WEEK` / `30D` / `YEAR` / `BOOKS` / `CARDS`); `Back` returns directly to caller (`Home` or `STUDY`).
   - `05 SYSTEM` — Device, files, and logs: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Highlights`, `Field Notes`, and `Ratings Log`.
   - Symmetric bottom band (`x=20..244` flush-right tabular `ALL-TIME` odometer | `16px` gutter | `x=260..460` centered woodcut leaf plate).
-- **Quiet Inline Reader Timer & Focus Mode Hide**: Borderless top-margin `SMALL_FONT_ID` readout (`+12m` or `+12m · 1h 18m`), `orientedMarginTop = max(SETTINGS.screenMargin, lineHeight(SMALL_FONT_ID) + 6)`, and Focus Mode (`Hold Confirm`) reclaims the full book margin with zero timer chrome.
+- **Reader Timer Pill & Focus Mode Hide**: Classic boxed top-right timer pill (`0m` or `12m | ~1h 18m`) with tightened `max(SETTINGS.screenMargin, lineHeight(SMALL_FONT_ID) + 10)` top margin (4px gap, no double-stacked void); Focus Mode (`Hold Confirm`) hides the pill and reclaims the full book margin.
 - **Slim 5-Action Hold-Select Quick Command Overlay**: `Toggle Night Ink`, `New Day (+1)`, `Quick Transfer`, `Full Refresh`, `Sleep Now`.
 - **Zero-Loss CRC32 Storage (Formats Frozen)**: `X4PR v1`, `BKLD v2`, `RDST v3`, `INKR v2` — atomic `.tmp` → read-back verify → `.bak` → `replaceFile()` with `< 10%` battery write guard.
 

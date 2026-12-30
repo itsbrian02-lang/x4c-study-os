@@ -23,6 +23,6 @@
 
 ### `01 BOOKS`, Reader, `02 NEWS`, `03 STUDY`, `04 STATS`, `05 SYSTEM`
 - [ ] `01 BOOKS` 3D Shelf <-> 5-Tab Index switches in 1 tap; `Back` from either returns straight to Home.
-- [ ] Inline Reader timer (`+12m` / `+12m · 1h 18m`) has no boxed pill and no double-stacked blank band; Focus Mode hides timer and reclaims full book margin; `0` page-turn SD writes.
+- [ ] Classic boxed Reader timer pill (`0m` / `12m | ~1h 18m`) sits cleanly at `y=4` with a tight 4px gap (`max(SETTINGS.screenMargin, lineHeight(SMALL_FONT_ID) + 10)`); Focus Mode hides pill and reclaims full book margin; `0` page-turn SD writes.
 - [ ] `04 STATS` cycles `WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS` and returns to caller (`Home` or `STUDY`).
 - [ ] `05 SYSTEM` lists all 12 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`); `Diagnostics` shows `V14.1`.

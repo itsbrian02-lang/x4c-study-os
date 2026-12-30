@@ -65,7 +65,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 ## Reading Mode Controls
 
-- **Inline Top-Margin Timer**: Borderless `SMALL_FONT_ID` elapsed time (`+12m` or `+12m · 1h 18m`), right-aligned without double-stacking margins.
+- **Top-Right Timer Pill**: Classic bold boxed pill (`0m` or `12m | ~1h 18m`) with a tight 4px gap above line 1 (no double-stacked blank margin).
 - **Side Page Keys**: turn pages backward or forward (`0` SD writes on page turns).
 - **Hold Left (0.9s)**: capture a **Quick Highlight** into `/sync/highlights.md` (with 32 KB non-truncating safety guard and `HL UNDONE` undo).
 - **Hold Confirm (0.65s)**: toggle **Focus Mode** — hides the inline timer and reclaims the full book margin.

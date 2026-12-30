@@ -370,33 +370,34 @@ bool x4cIsReaderNightInk() { return s_readerThemeId == 1u; }
 
 int x4cReaderHeaderReservedPx(const GfxRenderer& renderer) {
   if (s_focusMode) return 0;
-  return renderer.getLineHeight(SMALL_FONT_ID) + 6;
+  return renderer.getLineHeight(SMALL_FONT_ID) + 10;
 }
 
 // Drawn inside EpubReaderActivity::renderBook() before its single displayBuffer() present
 // so page turns never double-flash on e-ink. The body viewport reserves
-// max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx()) so glyphs never collide with the
-// inline timer header at any font size, while Focus Mode reclaims the full book margin.
+// max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx()) so glyphs keep a tight 4px gap
+// below the pill without double-stacking screenMargin.
 void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
   if (s_readStartBp < 0 && curBpRaw >= 0) s_readStartBp = curBpRaw;
   const uint32_t nowMs = millis();
   const bool showFocusAck = s_focusBannerUntilMs != 0u && static_cast<int32_t>(s_focusBannerUntilMs - nowMs) > 0;
   const bool showHlAck = s_hlBannerUntilMs != 0u && static_cast<int32_t>(s_hlBannerUntilMs - nowMs) > 0;
   if (showFocusAck || showHlAck || (!s_focusMode && s_readStartMs != 0u)) {
-    std::string hud;
+    std::string pill;
     if (showFocusAck) {
-      hud = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
+      pill = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
     } else if (showHlAck) {
-      hud = s_hlPillText;
+      pill = s_hlPillText;
     } else {
       const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
       const uint32_t elapsedMins = elapsedSec / 60u;
       const std::string dur = inkcards::ReadingStats::formatDuration(elapsedMins);
-      hud = "+" + (dur.empty() ? std::string("0m") : dur);
+      pill = dur.empty() ? "0m" : dur;
     }
-    // Append remaining-book estimate when sample size is meaningful (>=3 turns, >=60s, >=0.25% moved).
+    // Append remaining-book estimate only after meaningful progress (>=3 turns, >=120s, >=1.0% moved)
+    // so short front-matter/TOC flips never produce contradictory jumps against the bottom status bar.
     if (!showFocusAck && !showHlAck && s_readStartMs > 0u && s_readSessionPages >= 3u &&
-        ((nowMs - s_readStartMs) / 1000u) >= 60u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 25) {
+        ((nowMs - s_readStartMs) / 1000u) >= 120u && s_readStartBp >= 0 && curBpRaw > s_readStartBp + 100) {
       const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
       const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_readStartBp);
       const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
@@ -404,19 +405,14 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
           (static_cast<uint64_t>(remBp) * static_cast<uint64_t>(elapsedSec)) /
           (static_cast<uint64_t>(deltaBp) * 60u));
       const std::string estDur = (estMin > 0u && estMin < 6000u) ? inkcards::ReadingStats::formatDuration(estMin) : "";
-      if (!estDur.empty()) hud += " \xC2\xB7 " + estDur;
+      if (!estDur.empty()) pill += " | ~" + estDur;
     }
-    // Borderless inline top-margin text rendered on the white pre-invert canvas (themeId=0 polarity),
-    // then flipped once with the entire page for Night Ink below (zero double-inversion).
-    const x4c::Palette canvasPal = x4c::makePalette(0u);
-    const auto style = (showFocusAck || showHlAck) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
-    const int tw = renderer.getTextWidth(SMALL_FONT_ID, hud.c_str(), style);
-    const int sidePad = std::max(8, static_cast<int>(SETTINGS.screenMargin));
-    const int tx = std::max(sidePad, renderer.getScreenWidth() - tw - sidePad);
-    renderer.drawText(SMALL_FONT_ID, tx, 2, hud.c_str(), canvasPal.ink, style);
+    const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
+    const int px = renderer.getScreenWidth() - pw - 8;
+    x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 4, pill.c_str(), true, false, 6, 1);
   }
   // Theme-coupled dark mode reading: invert the full 1-bit framebuffer in-place for Night Ink
-  // (margins, prose, status/progress bar, and inline HUD text all become crisp white-on-black).
+  // (margins, prose, status/progress bar, and HUD/highlight pills all become crisp white-on-black).
   if (s_readerThemeId == 1u && !display.isInverted()) {
     const_cast<GfxRenderer&>(renderer).invertScreen();
   }

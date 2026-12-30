@@ -14,7 +14,7 @@ The patched CrossPoint Reader (`a7821a29aa61677a0a768dd84dfc60a0404b74ff`) tree 
 - `src/activities/inkcards/InkCardsActivity.*` — `03 STUDY` and unified `04 STATS` (`WEEK` / `30D` / `YEAR` / `BOOKS` / `CARDS` tabs returning to caller)
 - `src/activities/library/LibraryListActivity.*` — `01 BOOKS` 5-tab index (`RECENT`, `TITLE`, `AUTHOR`, `GENRE`, `READ`), exact `44px` header + `52px` footer matching `ReadShelf`, `1–5*` ratings, 1-tap `Shelf` ↔ `Index` switching
 - `src/activities/settings/SettingsListActivity.*` — `05 SYSTEM` (12 items: File Transfer, File Browser, Display & Theme, Reader, Controls, Sleep Art, Clock, Diagnostics, User Manual, Highlights, Field Notes, Ratings Log)
-- `src/activities/reader/ReaderActivity.cpp` & `EpubReaderActivity.cpp` — Borderless inline top-margin timer, `orientedMarginTop = max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer))`, Focus Mode full-margin reclaim, Quick Highlights, streaming 256 B undo, and sleep-safe reading timer
+- `src/activities/reader/ReaderActivity.cpp` & `EpubReaderActivity.cpp` — Classic boxed top-right timer pill (`y=4`), `orientedMarginTop = max(SETTINGS.screenMargin, x4cReaderHeaderReservedPx(renderer))` (`lh + 10`, tight 4px gap), Focus Mode full-margin reclaim, Quick Highlights, streaming 256 B undo, and sleep-safe reading timer
 - `scripts/` — `prune_x4c_deps.py` and `test_prune_x4c_deps.py`
 - `tools/` & `tests/` — Stdlib Python tooling, simulator, and host unit/property/fuzz/fault-injection suites
 
