@@ -1,7 +1,7 @@
 {
   "version": "v1.0",
-  "generatedAt": "2026-12-30T18:24:32.840995+00:00",
-  "baseCommit": "f01c59d",
+  "generatedAt": "2026-12-30T19:10:16.916208+00:00",
+  "baseCommit": "d494467",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -13,11 +13,11 @@
   },
   "sourceAudit": {
     "filesScanned": 44,
-    "safeCloseCalls": 123,
+    "safeCloseCalls": 126,
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "ba87d98d78ca4430767a3c18da789fde4e02f487742757b21e322394dbebadc8"
+    "treeSha256": "8b08840195aa03473a020dddb101fb7be4966567913697e3b899bab462b4bc01"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -72,6 +72,18 @@
       "bytes": 4256,
       "sha256": "e1222405cf18ee2c6d25ea8c7389ecb031bdba10c6816ae0b49c2fec8b6069d9"
     },
+    "home_book_1.bin": {
+      "bytes": 4256,
+      "sha256": "a74bff7912d5708f33ac98245348d2b924511c1708f4e51811ed2569d0d94b60"
+    },
+    "home_book_2.bin": {
+      "bytes": 4256,
+      "sha256": "6db9b66c972790b4e0cb69731030eac7a160c44a98a530ee56aafeafb035aebb"
+    },
+    "home_book_3.bin": {
+      "bytes": 4256,
+      "sha256": "e31462d0439899f85a61ede4f7134976f1c78484fd1221ccd82ef29022d6d325"
+    },
     "home_leaf.bin": {
       "bytes": 7952,
       "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
@@ -80,9 +92,37 @@
       "bytes": 7904,
       "sha256": "946711cdf70b91fee87cf308938f92d3ce892b1912fc9137137ede15ab1362cf"
     },
+    "shelf_book_1.bin": {
+      "bytes": 7904,
+      "sha256": "1f56fc2967c2d79e76a6940a9b1d6034f4cdb4c9976a44632ae3efb147a67e1b"
+    },
+    "shelf_book_2.bin": {
+      "bytes": 7904,
+      "sha256": "4dc1924090655043f7a9c6e47d4d6e5a27cd56d20c3945c995ace830b769c7c3"
+    },
+    "shelf_book_3.bin": {
+      "bytes": 7904,
+      "sha256": "a51136bb369bec0c36f09b2d11c9502b428a80c5a4163e1ba9a571cc0967aa6e"
+    },
     "shelf_wood.bin": {
       "bytes": 4800,
       "sha256": "42a6c65528cbc26ec31a03b78be09e087c1c5012be6492a1e2be924efb9c7e4d"
+    },
+    "spine_0.bin": {
+      "bytes": 912,
+      "sha256": "252b0ec08e302a082e63a5ee8afc3230cd0e55da7d91f6f4df4e1679b0c7b76e"
+    },
+    "spine_1.bin": {
+      "bytes": 912,
+      "sha256": "ff77cd6a025ca8c42aa4af8ec3fed66d39d8e4a3ebc4b14f1f1078cecfcaaeb0"
+    },
+    "spine_2.bin": {
+      "bytes": 912,
+      "sha256": "6ef7f60dbf99a1007f20294105f018cc9f3cf837fde62d52439bbddb91d2d389"
+    },
+    "spine_3.bin": {
+      "bytes": 912,
+      "sha256": "2f20cab47f0a2e437ad428f8bb6b2a51208fa5705bf8bd5b8ea69ce759079b9a"
     }
   },
   "sdHomeLeaf": {
