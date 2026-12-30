@@ -1218,6 +1218,16 @@ void testMorningEditionBoilerplateFilter() {
   TEST_CHECK(!x4c::parseMorningEditionDate("Morning_Edition_2025-02-29.epub", iso, lbl));
   TEST_CHECK(!x4c::parseMorningEditionDate("Morning_Edition_2026-13-01.EPUB", iso, lbl));
   TEST_CHECK(!x4c::parseMorningEditionDate("Morning_Edition_2026-12-30.txt", iso, lbl));
+
+  const uint32_t today = inkcards::epochDayFromCivil(2026, 12, 30);
+  TEST_CHECK(today != 0u);
+  TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-23.epub", 0u));
+  TEST_CHECK(x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-23.epub", today));
+  TEST_CHECK(x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-01.EPUB", today));
+  TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-24.epub", today));
+  TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-30.epub", today));
+  TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2027-01-02.epub", today));
+  TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-01.txt", today));
 }
 
 void testSanitizeYearlyBucketsPreservesHistory() {

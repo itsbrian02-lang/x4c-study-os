@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -10,6 +11,8 @@
 #include "TimeUtil.h"
 
 namespace x4c {
+
+constexpr uint32_t kMorningEditionArchiveAfterDays = 7u;
 
 inline bool isMorningEditionBoilerplate(const std::string& rawTitle) {
   size_t a = 0u;
@@ -66,7 +69,7 @@ inline bool isMorningEditionBoilerplate(const std::string& rawTitle) {
 }
 
 // Strict match for Morning_Edition_YYYY-MM-DD.epub (case-insensitive .epub, real calendar date).
-inline bool parseMorningEditionDate(const std::string& name, std::string& outIso, std::string& outLabel) {
+inline bool parseMorningEditionDateParts(const std::string& name, int& outYear, int& outMonth, int& outDay) {
   constexpr size_t kLen = 31u;
   if (name.size() != kLen) return false;
   if (name.compare(0u, 16u, "Morning_Edition_") != 0) return false;
@@ -94,6 +97,17 @@ inline bool parseMorningEditionDate(const std::string& name, std::string& outIso
   if (yr < 2000 || yr > 2099 || mo < 1 || mo > 12 || dy < 1 || dy > inkcards::daysInMonth(yr, mo)) {
     return false;
   }
+  outYear = yr;
+  outMonth = mo;
+  outDay = dy;
+  return true;
+}
+
+inline bool parseMorningEditionDate(const std::string& name, std::string& outIso, std::string& outLabel) {
+  int yr = 0;
+  int mo = 0;
+  int dy = 0;
+  if (!parseMorningEditionDateParts(name, yr, mo, dy)) return false;
   outIso = name.substr(16u, 10u);
   static constexpr const char* kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -101,6 +115,18 @@ inline bool parseMorningEditionDate(const std::string& name, std::string& outIso
   std::snprintf(buf, sizeof(buf), "%s %d, %04d", kMonths[mo - 1], dy, yr);
   outLabel = buf;
   return true;
+}
+
+inline bool shouldArchiveMorningEdition(const std::string& name, uint32_t todayEpochDay,
+                                        uint32_t maxAgeDays = kMorningEditionArchiveAfterDays) {
+  if (todayEpochDay == 0u) return false;
+  int yr = 0;
+  int mo = 0;
+  int dy = 0;
+  if (!parseMorningEditionDateParts(name, yr, mo, dy)) return false;
+  const uint32_t issueDay = inkcards::epochDayFromCivil(yr, mo, dy);
+  if (issueDay == 0u || todayEpochDay <= issueDay) return false;
+  return (todayEpochDay - issueDay) >= maxAgeDays;
 }
 
 }  // namespace x4c

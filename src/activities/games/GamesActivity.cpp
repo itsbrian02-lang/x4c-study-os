@@ -268,6 +268,45 @@ void GamesActivity::loadRatingsLog() {
 
 void GamesActivity::loadMorningEditions() {
   morningEditions.clear();
+  uint32_t today = x4c::rtcTodayEpochDay();
+  {
+    inkcards::ReadingStats rs;
+    if (x4c::loadReadingStats(rs)) {
+      today = rs.resolveEffectiveDay(today);
+    }
+  }
+  if (today != 0u && x4c::batteryAllowsWrite()) {
+    std::vector<std::string> toArchive;
+    HalFile dir = Storage.open("/MorningEdition");
+    if (dir && dir.isDirectory()) {
+      for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+        char buf[128] = {};
+        entry.getName(buf, sizeof(buf));
+        const bool isDir = entry.isDirectory();
+        x4c::safeClose(entry);
+        if (isDir || buf[0] == '.' || buf[0] == '\0') continue;
+        if (x4c::shouldArchiveMorningEdition(buf, today)) {
+          toArchive.emplace_back(buf);
+        }
+      }
+    }
+    x4c::safeClose(dir);
+
+    if (!toArchive.empty()) {
+      const bool archDirReady =
+          Storage.exists("/MorningEdition/archive") || Storage.mkdir("/MorningEdition/archive");
+      if (archDirReady) {
+        for (const auto& name : toArchive) {
+          const std::string src = std::string("/MorningEdition/") + name;
+          const std::string dst = std::string("/MorningEdition/archive/") + name;
+          if (!Storage.exists(dst.c_str())) {
+            (void)Storage.rename(src.c_str(), dst.c_str());
+          }
+        }
+      }
+    }
+  }
+
   auto scan = [this](const char* dirPath, bool archived) {
     HalFile dir = Storage.open(dirPath);
     if (!dir || !dir.isDirectory()) {
