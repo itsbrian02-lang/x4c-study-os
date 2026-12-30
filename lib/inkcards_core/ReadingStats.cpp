@@ -245,6 +245,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
       }
       todayPages = 0u;
       todayMinutes = 0u;
+      skipNextSameDayStreakBump_ = true;
     }
     monthlyMinutes = rollingMonthlyMinutes();
     return;
@@ -308,6 +309,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
   if (delta > 1u) {
     streakDays = 0u;
   }
+  skipNextSameDayStreakBump_ = false;
   lastReadDay = todayDay;
   todayPages = 0u;
   todayMinutes = 0u;
@@ -380,17 +382,21 @@ void ReadingStats::recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, u
   if (todayDay != 0u) {
     const uint32_t prevDay = lastReadDay;
     const uint32_t prevTodayPages = todayPages;
+    const uint32_t prevTodayMinutes = todayMinutes;
     const bool jumpedFromUnsetRtc = (prevDay != 0u && prevDay < 10000u && todayDay >= 10000u);
     rolloverToDay(todayDay);
+    const bool firstReadOfNewDay = (prevDay == todayDay && prevTodayPages == 0u &&
+                                    prevTodayMinutes == 0u && !skipNextSameDayStreakBump_);
     if (prevDay == 0u || (todayDay > prevDay && (todayDay - prevDay) > 1u && !jumpedFromUnsetRtc)) {
       streakDays = 1u;
     } else if (jumpedFromUnsetRtc && streakDays == 0u) {
       streakDays = 1u;
     } else if (todayDay > prevDay && (todayDay - prevDay) == 1u) {
       if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
-    } else if (prevTodayPages == 0u && streakDays == 0u) {
-      streakDays = 1u;
+    } else if (firstReadOfNewDay) {
+      if (streakDays < 0xFFFFFFFFu) streakDays += 1u;
     }
+    skipNextSameDayStreakBump_ = false;
     if (streakDays > bestStreakDays) bestStreakDays = streakDays;
   }
 

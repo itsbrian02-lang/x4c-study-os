@@ -113,6 +113,8 @@ struct ReadingStats {
   // Transient per-instance unique-title tracker to prevent A -> B -> A double-counting.
   // On device, ReaderActivity also reconciles booksStarted against BookLedger::recordCount().
   std::vector<uint32_t> seenBookHashes_;
+  // Transient guard so an unset-RTC -> valid-RTC rollover doesn't double-bump streak on the same session.
+  bool skipNextSameDayStreakBump_ = false;
 };
 
 }  // namespace inkcards
