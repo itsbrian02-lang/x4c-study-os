@@ -1266,14 +1266,16 @@ def _verify_fonts_dir(sd_root: Path, assets_root: Path) -> int:
                 break
     font_files_ci = {}
     if fonts_dir is not None:
-        for child in fonts_dir.iterdir():
+        for child in fonts_dir.rglob("*"):
             if child.is_file():
-                font_files_ci[child.name.lower()] = child
+                rel = child.relative_to(fonts_dir).as_posix().lower()
+                font_files_ci[rel] = child
     is_assets_tree = sd_root.resolve() == assets_root.resolve()
     f_ok = 0
     f_external = 0
     for entry in fonts_list:
-        fp = font_files_ci.get(entry["name"].lower())
+        entry_key = entry["name"].replace("\\", "/").lower()
+        fp = font_files_ci.get(entry_key)
         if fp is not None and fp.is_file():
             if fp.stat().st_size != entry["bytes"]:
                 print(f"  FONT SIZE MISMATCH: {entry['name']}")

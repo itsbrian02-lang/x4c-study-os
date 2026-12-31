@@ -1,31 +1,581 @@
 {
-  "version": "v11.4",
+  "version": "v1.1.6",
   "mountPath": "/Fonts",
-  "note": "Case-insensitive FAT32 SD font packs loaded on demand by SdCardFontSystem. Verified against D:\\ via `python tools/sync_x4.py --verify`.",
+  "note": "Verified static TTF/OTF vector font families loaded natively by X4C Classic (CROSSPOINT_VECTOR_FONTS=1). Binaries live on D:\\Fonts\\; verified via `python tools/sync_x4.py --verify --sd-root D:\\`.",
   "fonts": [
     {
-      "name": "26-Bitter.xtf",
-      "bytes": 276152,
-      "style": "serif-slab",
-      "sha256": "d63b63a062560cd1596c96ef4b89d5d1ac8918f89ac17f8c2ec3b4e1d01f4a20"
+      "name": "AtkinsonHyperlegibleNext/AtkinsonHyperlegibleNext-Bold.ttf",
+      "family": "AtkinsonHyperlegibleNext",
+      "bytes": 66792,
+      "style": "accessibility-bold",
+      "sha256": "994414047df66bb4998d01c1cb1eeb4a2ddc4622d1aa56bbb8adbeca7645b041"
     },
     {
-      "name": "26-Lexend.xtf",
-      "bytes": 220144,
-      "style": "legibility-sans",
-      "sha256": "957218d42a5d08e62d1d8e88594de65fc6b9e983aa2dbee6339827abb544357a"
+      "name": "AtkinsonHyperlegibleNext/AtkinsonHyperlegibleNext-BoldItalic.ttf",
+      "family": "AtkinsonHyperlegibleNext",
+      "bytes": 71456,
+      "style": "accessibility-bolditalic",
+      "sha256": "c2d3c596b54d1565ca20d383cdfb127b50b18b500b85a774fd07d4d976cd018b"
     },
     {
-      "name": "26-NotoSerif.xtf",
-      "bytes": 288528,
-      "style": "classic-serif-26",
-      "sha256": "1e9fdd6c3f3c70b05f474a1ab343ea6bf4aae56dd778ef14f6954a6ce103c269"
+      "name": "AtkinsonHyperlegibleNext/AtkinsonHyperlegibleNext-Italic.ttf",
+      "family": "AtkinsonHyperlegibleNext",
+      "bytes": 69812,
+      "style": "accessibility-italic",
+      "sha256": "b7f8f03ceb28ebadb2de2332b2e869a00e8dbfb5c8e00fdbb06385770c8227e7"
     },
     {
-      "name": "30-NotoSerif.xtf",
-      "bytes": 368256,
-      "style": "classic-serif-30",
-      "sha256": "c1d017657d10687f2e9c9113d734506b3d17556086c10b760d584bf242852c80"
+      "name": "AtkinsonHyperlegibleNext/AtkinsonHyperlegibleNext-Regular.ttf",
+      "family": "AtkinsonHyperlegibleNext",
+      "bytes": 65068,
+      "style": "accessibility-regular",
+      "sha256": "88ed5c31a71584c7772963b02d04bef1eb7e3d2e9c8b9cb204339b1f82cf432c"
+    },
+    {
+      "name": "Bitter/Bitter-Bold.ttf",
+      "family": "Bitter",
+      "bytes": 188372,
+      "style": "serif-slab-bold",
+      "sha256": "391582a3004c7600b7234123c3c810b8c2c5ed3c90af7f087fe55f003cc075bf"
+    },
+    {
+      "name": "Bitter/Bitter-Regular.ttf",
+      "family": "Bitter",
+      "bytes": 187176,
+      "style": "serif-slab-regular",
+      "sha256": "46a52a6b4e3202563bac5134c02e4d9db63685c439104a803a0b4fbf9e8ceaf4"
+    },
+    {
+      "name": "CharisSIL/CharisSIL-Bold.ttf",
+      "family": "CharisSIL",
+      "bytes": 738488,
+      "style": "serif-readable-bold",
+      "sha256": "68460d2b76c8f781b49f9168f2c7dc3c9f7b788a3a1b8f267c5fa6bb47d5c64d"
+    },
+    {
+      "name": "CharisSIL/CharisSIL-BoldItalic.ttf",
+      "family": "CharisSIL",
+      "bytes": 802588,
+      "style": "serif-readable-bolditalic",
+      "sha256": "acdf6dc54c0ee5e03cae3398f64133c335084cd1ecab655f2a8636c5d56acedb"
+    },
+    {
+      "name": "CharisSIL/CharisSIL-Italic.ttf",
+      "family": "CharisSIL",
+      "bytes": 775668,
+      "style": "serif-readable-italic",
+      "sha256": "e776e2961117b39cf924c0139de01748a77b2fcb99c437b2c77bdd9401606c13"
+    },
+    {
+      "name": "CharisSIL/CharisSIL-Regular.ttf",
+      "family": "CharisSIL",
+      "bytes": 752900,
+      "style": "serif-readable-regular",
+      "sha256": "346337374aa347d64ee015b26d441f1970d8631914e2f3941b00e1c4761e28c5"
+    },
+    {
+      "name": "Domitian/Domitian-Bold.otf",
+      "family": "Domitian",
+      "bytes": 189032,
+      "style": "serif-humanist-bold",
+      "sha256": "7a5317f4216a3739d4bce648cc196aaaa336ebb1634a067225fdcd60cad7f9ee"
+    },
+    {
+      "name": "Domitian/Domitian-BoldItalic.otf",
+      "family": "Domitian",
+      "bytes": 190824,
+      "style": "serif-humanist-bolditalic",
+      "sha256": "1c53479b6aff0acf8e2aae5c0ef9ae7fc69ddeab2d723714bf432cdf4cd4e1a7"
+    },
+    {
+      "name": "Domitian/Domitian-Italic.otf",
+      "family": "Domitian",
+      "bytes": 191252,
+      "style": "serif-humanist-italic",
+      "sha256": "025a6fdd61034491266997cb719888465863f28e8bf2477374f5fb33cf3a692f"
+    },
+    {
+      "name": "Domitian/Domitian-Regular.otf",
+      "family": "Domitian",
+      "bytes": 231752,
+      "style": "serif-humanist-regular",
+      "sha256": "1f32de93c57a029c61d499c580626b8c0c311873d4a343838d9346d9f64b0917"
+    },
+    {
+      "name": "GentiumBookPlus/GentiumBookPlus-Bold.ttf",
+      "family": "GentiumBookPlus",
+      "bytes": 834852,
+      "style": "serif-scholarly-bold",
+      "sha256": "b39c3fb12e2e15e2336f2ec6d051c778618ec25f7360bc4765bfe755b408c011"
+    },
+    {
+      "name": "GentiumBookPlus/GentiumBookPlus-BoldItalic.ttf",
+      "family": "GentiumBookPlus",
+      "bytes": 891412,
+      "style": "serif-scholarly-bolditalic",
+      "sha256": "e557dd7a7f818fa482c3e63c7576c6d455f6f2e3bf9d84e0a11d1617e2bc1383"
+    },
+    {
+      "name": "GentiumBookPlus/GentiumBookPlus-Italic.ttf",
+      "family": "GentiumBookPlus",
+      "bytes": 882904,
+      "style": "serif-scholarly-italic",
+      "sha256": "7a0ab4bd78701fa46d325e362654c41a47e2a0a5cb4a3eebc94dce89c2ee7df1"
+    },
+    {
+      "name": "GentiumBookPlus/GentiumBookPlus-Regular.ttf",
+      "family": "GentiumBookPlus",
+      "bytes": 818952,
+      "style": "serif-scholarly-regular",
+      "sha256": "fe7b64eeacc430fcf46836a6f0dfe00d2c5a15483ed36692a2a185cb23ec2a5c"
+    },
+    {
+      "name": "IBMPlexMono/IBMPlexMono-Bold.ttf",
+      "family": "IBMPlexMono",
+      "bytes": 137784,
+      "style": "mono-bold",
+      "sha256": "ac27abd6450a64dd94467580a02fe6235156d5b92f2926ebbc8e7489df64e0be"
+    },
+    {
+      "name": "IBMPlexMono/IBMPlexMono-BoldItalic.ttf",
+      "family": "IBMPlexMono",
+      "bytes": 144512,
+      "style": "mono-bolditalic",
+      "sha256": "af4e05a761e98c1adf064c48a6352c9bec1a6ad70982cd2a544149323391f98e"
+    },
+    {
+      "name": "IBMPlexMono/IBMPlexMono-Italic.ttf",
+      "family": "IBMPlexMono",
+      "bytes": 143920,
+      "style": "mono-italic",
+      "sha256": "3362fc791b0652193328b862c1c5f23a789bc7288b1617fa63302f88689a2a34"
+    },
+    {
+      "name": "IBMPlexMono/IBMPlexMono-Regular.ttf",
+      "family": "IBMPlexMono",
+      "bytes": 135580,
+      "style": "mono-regular",
+      "sha256": "6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46"
+    },
+    {
+      "name": "IBMPlexSans/IBMPlexSans-Bold.ttf",
+      "family": "IBMPlexSans",
+      "bytes": 207396,
+      "style": "sans-bold",
+      "sha256": "22f59d358e8b9b9fb38ac6ee26a7ea7263ffa1c89a9056c101acff5add91f5d6"
+    },
+    {
+      "name": "IBMPlexSans/IBMPlexSans-BoldItalic.ttf",
+      "family": "IBMPlexSans",
+      "bytes": 215936,
+      "style": "sans-bolditalic",
+      "sha256": "701f8c2227fac11c2b010196b205307c30d7bd582b91a806461e7e963656cbe0"
+    },
+    {
+      "name": "IBMPlexSans/IBMPlexSans-Italic.ttf",
+      "family": "IBMPlexSans",
+      "bytes": 215392,
+      "style": "sans-italic",
+      "sha256": "fbcfd6c96fb6188d3d65498e6f8e9719c2a3c0c2932e09255b01bd6d7c78ca12"
+    },
+    {
+      "name": "IBMPlexSans/IBMPlexSans-Regular.ttf",
+      "family": "IBMPlexSans",
+      "bytes": 207768,
+      "style": "sans-regular",
+      "sha256": "b47ebd72b5ce53b60f909033ff84d6fc12358cc147e2981f8c321ad3f36246b6"
+    },
+    {
+      "name": "IBMPlexSerif/IBMPlexSerif-Bold.ttf",
+      "family": "IBMPlexSerif",
+      "bytes": 163800,
+      "style": "serif-bold",
+      "sha256": "534c02c295999dd86e770457ece1d43db0de9256dd98bf741426f63ae904209e"
+    },
+    {
+      "name": "IBMPlexSerif/IBMPlexSerif-BoldItalic.ttf",
+      "family": "IBMPlexSerif",
+      "bytes": 173032,
+      "style": "serif-bolditalic",
+      "sha256": "2a32b76ac19c1942bf5942dbbd2a1566e5f1ae9833e421ebcf36d3522715e153"
+    },
+    {
+      "name": "IBMPlexSerif/IBMPlexSerif-Italic.ttf",
+      "family": "IBMPlexSerif",
+      "bytes": 173004,
+      "style": "serif-italic",
+      "sha256": "4b75b38be4673527231f49c48818d090c913d5042dd5c747b525bf6185d29ecb"
+    },
+    {
+      "name": "IBMPlexSerif/IBMPlexSerif-Regular.ttf",
+      "family": "IBMPlexSerif",
+      "bytes": 163068,
+      "style": "serif-regular",
+      "sha256": "e882efa9c41949a528ac2369079ec5ef050c1c996bbd0bacce3c3326d44cf80d"
+    },
+    {
+      "name": "LexicaUltralegible/LexicaUltralegible-Bold.ttf",
+      "family": "LexicaUltralegible",
+      "bytes": 70156,
+      "style": "accessibility-bold",
+      "sha256": "d59de12fd9785e27cc26dbd4337aca5a69dc73b49af9a19c14eb143966b4bbf4"
+    },
+    {
+      "name": "LexicaUltralegible/LexicaUltralegible-BoldItalic.ttf",
+      "family": "LexicaUltralegible",
+      "bytes": 69416,
+      "style": "accessibility-bolditalic",
+      "sha256": "351401f2de965114f56332be8a15cb0990892464609a76c426eb158b915868a0"
+    },
+    {
+      "name": "LexicaUltralegible/LexicaUltralegible-Italic.ttf",
+      "family": "LexicaUltralegible",
+      "bytes": 72140,
+      "style": "accessibility-italic",
+      "sha256": "12b1e2a8ab52a322869b09c6da39dbfd0257ea01c3147fd27889606e3f2f9d8e"
+    },
+    {
+      "name": "LexicaUltralegible/LexicaUltralegible-Regular.ttf",
+      "family": "LexicaUltralegible",
+      "bytes": 72108,
+      "style": "accessibility-regular",
+      "sha256": "588403d7e45996371969fc5fc287937a4beeef69c6409c87ea68f4d6fdca21f4"
+    },
+    {
+      "name": "LibreBaskerville/LibreBaskerville-Bold.ttf",
+      "family": "LibreBaskerville",
+      "bytes": 154332,
+      "style": "serif-classic-bold",
+      "sha256": "62e23c5e6bf1e68fc0ef4ddeeab894ac21c808027f6cb6730cda2055a159ae03"
+    },
+    {
+      "name": "LibreBaskerville/LibreBaskerville-BoldItalic.ttf",
+      "family": "LibreBaskerville",
+      "bytes": 163664,
+      "style": "serif-classic-bolditalic",
+      "sha256": "5b9fcb6c9532a0f27202fc3801f81453d62a5cd0601aaa63c240fd0dea832caf"
+    },
+    {
+      "name": "LibreBaskerville/LibreBaskerville-Italic.ttf",
+      "family": "LibreBaskerville",
+      "bytes": 162224,
+      "style": "serif-classic-italic",
+      "sha256": "82d05fab9a1c07f4eb4bc891fb0043a74fba1bed27ea919f61d94dbc5b54a4f6"
+    },
+    {
+      "name": "LibreBaskerville/LibreBaskerville-Regular.ttf",
+      "family": "LibreBaskerville",
+      "bytes": 156008,
+      "style": "serif-classic-regular",
+      "sha256": "df9fddf43dbd7de435c316b86a52b3d6b3ad2f6fb2ed3f6fd8bdc1835f30eec1"
+    },
+    {
+      "name": "Libron/Libron-Bold.ttf",
+      "family": "Libron",
+      "bytes": 158720,
+      "style": "serif-ebook-bold",
+      "sha256": "b54868b7fc86161d5776229315f3c1e52c22a6c739df970eae5d8bac1e31c1b6"
+    },
+    {
+      "name": "Libron/Libron-BoldItalic.ttf",
+      "family": "Libron",
+      "bytes": 178708,
+      "style": "serif-ebook-bolditalic",
+      "sha256": "e28056aeafaf31814e5efca25a4051d7606b816505d86900136a83f2f818b06c"
+    },
+    {
+      "name": "Libron/Libron-Italic.ttf",
+      "family": "Libron",
+      "bytes": 178324,
+      "style": "serif-ebook-italic",
+      "sha256": "6250447a37ca8d7c07682eddbaeeb47248e27c7b1c740c27911ed057230a944c"
+    },
+    {
+      "name": "Libron/Libron-Regular.ttf",
+      "family": "Libron",
+      "bytes": 157220,
+      "style": "serif-ebook-regular",
+      "sha256": "f5aa188902505f0f331124d1ed73d35e692500bb2a23f33ee6f114eef7d64314"
+    },
+    {
+      "name": "Literata/Literata-Bold.ttf",
+      "family": "Literata",
+      "bytes": 331304,
+      "style": "serif-ebook-bold",
+      "sha256": "b6af95b3b443cdbce964aa06741596987f2f5c3ede46a2bc846e5addd99d061f"
+    },
+    {
+      "name": "Literata/Literata-BoldItalic.ttf",
+      "family": "Literata",
+      "bytes": 318888,
+      "style": "serif-ebook-bolditalic",
+      "sha256": "1dade59381ad02f4679d7e993a7a406472e587ac332af7a6168d3ad9214a99dc"
+    },
+    {
+      "name": "Literata/Literata-Italic.ttf",
+      "family": "Literata",
+      "bytes": 304104,
+      "style": "serif-ebook-italic",
+      "sha256": "198f70cc9a17bab578553fa274b81984d58c440efe26bc06f1d841c194b6691a"
+    },
+    {
+      "name": "Literata/Literata-Regular.ttf",
+      "family": "Literata",
+      "bytes": 319964,
+      "style": "serif-ebook-regular",
+      "sha256": "0390890de9bb9d5862a6ba4125b82c61792ccc3d66b63e73eee75c1a16fcd208"
+    },
+    {
+      "name": "Lora/Lora-Bold.ttf",
+      "family": "Lora",
+      "bytes": 218640,
+      "style": "serif-bold",
+      "sha256": "32baf740eac1bf3f257904a6cf89e4e067ca1566b375bf22f743a26fc88b3791"
+    },
+    {
+      "name": "Lora/Lora-BoldItalic.ttf",
+      "family": "Lora",
+      "bytes": 213560,
+      "style": "serif-bolditalic",
+      "sha256": "f448e41ab0bf529ec7bd4f8aef843eb4d33b5608c7ed0a53128ead588e6ea9e5"
+    },
+    {
+      "name": "Lora/Lora-Italic.ttf",
+      "family": "Lora",
+      "bytes": 206912,
+      "style": "serif-italic",
+      "sha256": "1985f2fa49d675c3d88ca6a0b9161be38f955bec7efb025d2a5b68bc03e471fe"
+    },
+    {
+      "name": "Lora/Lora-Regular.ttf",
+      "family": "Lora",
+      "bytes": 198380,
+      "style": "serif-regular",
+      "sha256": "c72a925082ba55885e7b4ead25d34a3c91fa44edda72a16a3a2983fc7fa7cef3"
+    },
+    {
+      "name": "Merriweather/Merriweather-Bold.ttf",
+      "family": "Merriweather",
+      "bytes": 282608,
+      "style": "serif-bold",
+      "sha256": "a2fa4f57946c62036f79d9e8b4b642515001d65af1e6a98afc0b94bf669e3f11"
+    },
+    {
+      "name": "Merriweather/Merriweather-BoldItalic.ttf",
+      "family": "Merriweather",
+      "bytes": 272088,
+      "style": "serif-bolditalic",
+      "sha256": "f9bf9c32fc1297711b7d309cee9c9ba10ebb00148f4ceda21760f4b1b7e3e8ef"
+    },
+    {
+      "name": "Merriweather/Merriweather-Italic.ttf",
+      "family": "Merriweather",
+      "bytes": 272256,
+      "style": "serif-italic",
+      "sha256": "1f73096441117e56bd867a437188e98bcf8ae7dcc7f676980da2ed2b6b51554d"
+    },
+    {
+      "name": "Merriweather/Merriweather-Regular.ttf",
+      "family": "Merriweather",
+      "bytes": 282844,
+      "style": "serif-regular",
+      "sha256": "10ec10d1f7a9b5f0eb1a964e06348ce20587d478c661ea36728cce7b57f3de1c"
+    },
+    {
+      "name": "NotoSans/NotoSans-Bold.ttf",
+      "family": "NotoSans",
+      "bytes": 630968,
+      "style": "sans-bold",
+      "sha256": "13a813c49624ae3ba3c5c6e72c5ebffc4b9e1e6ea32f421c04069b037c6ad431"
+    },
+    {
+      "name": "NotoSans/NotoSans-BoldItalic.ttf",
+      "family": "NotoSans",
+      "bytes": 644344,
+      "style": "sans-bolditalic",
+      "sha256": "7e34616e092593c340449baf9a259075a054c6419511ccf21ff0d83a1c9dd0d0"
+    },
+    {
+      "name": "NotoSans/NotoSans-Italic.ttf",
+      "family": "NotoSans",
+      "bytes": 642344,
+      "style": "sans-italic",
+      "sha256": "feb3e57888ce3acb604f270c278cfb304c674306518771619ddbdefca42a066b"
+    },
+    {
+      "name": "NotoSans/NotoSans-Regular.ttf",
+      "family": "NotoSans",
+      "bytes": 629024,
+      "style": "sans-regular",
+      "sha256": "fe8c022f48d8dd29f17b744d16f9346f4357e16f7d4f7be58b000ae7c291b614"
+    },
+    {
+      "name": "NotoSerif/NotoSerif-Bold.ttf",
+      "family": "NotoSerif",
+      "bytes": 506864,
+      "style": "serif-bold",
+      "sha256": "1b941681106aae26ead3a24c6f15b51f994b1b26adce8742a37ce96648f0fe0a"
+    },
+    {
+      "name": "NotoSerif/NotoSerif-BoldItalic.ttf",
+      "family": "NotoSerif",
+      "bytes": 534540,
+      "style": "serif-bolditalic",
+      "sha256": "2400339667ad2701320aa671e337d1632731e56b397564afe14e981124b899c6"
+    },
+    {
+      "name": "NotoSerif/NotoSerif-Italic.ttf",
+      "family": "NotoSerif",
+      "bytes": 534156,
+      "style": "serif-italic",
+      "sha256": "15d5f8050fc1f142545e7a26a50bd07a0434eca535d4d98aad9d5e8f03741e43"
+    },
+    {
+      "name": "NotoSerif/NotoSerif-Regular.ttf",
+      "family": "NotoSerif",
+      "bytes": 504932,
+      "style": "serif-regular",
+      "sha256": "a7e8ea1ab7e7d368b001c892d6148325fffc849a46e030e55e1bdc597bbe939d"
+    },
+    {
+      "name": "OpenDyslexic/OpenDyslexic-Bold.otf",
+      "family": "OpenDyslexic",
+      "bytes": 184004,
+      "style": "dyslexia-bold",
+      "sha256": "ee7a8b9590a78e183826d16d6a22a50f6253c62e2f7f5e0e01ef44eb0676a9e0"
+    },
+    {
+      "name": "OpenDyslexic/OpenDyslexic-BoldItalic.otf",
+      "family": "OpenDyslexic",
+      "bytes": 234364,
+      "style": "dyslexia-bolditalic",
+      "sha256": "b71c9e7d71ae9c575a539fd109523c6eb76dcfd1696da7fba262e2216314a8b0"
+    },
+    {
+      "name": "OpenDyslexic/OpenDyslexic-Italic.otf",
+      "family": "OpenDyslexic",
+      "bytes": 189768,
+      "style": "dyslexia-italic",
+      "sha256": "bd5c83e5c2a3e203fe816330572afe4ece576f8e2c20fb6359bd399e6ef37aaf"
+    },
+    {
+      "name": "OpenDyslexic/OpenDyslexic-Regular.otf",
+      "family": "OpenDyslexic",
+      "bytes": 175808,
+      "style": "dyslexia-regular",
+      "sha256": "215f0b29780dbafa8c02f2f22118fb9e2ab6b27b6686e3f13c8754041a035f64"
+    },
+    {
+      "name": "SourceCodePro/SourceCodePro-Bold.ttf",
+      "family": "SourceCodePro",
+      "bytes": 206804,
+      "style": "mono-bold",
+      "sha256": "b2095e0d657e6d28dc32444a9dacabab0c9241d0bf39d96371756cc9bdbc3a5f"
+    },
+    {
+      "name": "SourceCodePro/SourceCodePro-BoldItalic.ttf",
+      "family": "SourceCodePro",
+      "bytes": 169140,
+      "style": "mono-bolditalic",
+      "sha256": "1b49d9304012bf8db9e5dd4104183d5c122c445d0570a2259125f71977595b90"
+    },
+    {
+      "name": "SourceCodePro/SourceCodePro-Italic.ttf",
+      "family": "SourceCodePro",
+      "bytes": 166548,
+      "style": "mono-italic",
+      "sha256": "9c9e0f4d016210a3c5bdfba5262637c5b26ddff4ccc382ebbc781de5961d0042"
+    },
+    {
+      "name": "SourceCodePro/SourceCodePro-Regular.ttf",
+      "family": "SourceCodePro",
+      "bytes": 210312,
+      "style": "mono-regular",
+      "sha256": "74bd80d3e42a08517cd7e1108ba3d86f2da29ac0f3065be95e0357956ab9db37"
+    },
+    {
+      "name": "SourceSans3/SourceSans3-Bold.ttf",
+      "family": "SourceSans3",
+      "bytes": 428176,
+      "style": "sans-bold",
+      "sha256": "9214b9d95e4231c609802815c2646c98174e2102d0d37f88978a7f8e71006e6a"
+    },
+    {
+      "name": "SourceSans3/SourceSans3-BoldItalic.ttf",
+      "family": "SourceSans3",
+      "bytes": 318700,
+      "style": "sans-bolditalic",
+      "sha256": "7978291fc1bf314db887e0366853b33c5cf2e964c7b95cfb9ce403a6ec46a842"
+    },
+    {
+      "name": "SourceSans3/SourceSans3-Italic.ttf",
+      "family": "SourceSans3",
+      "bytes": 315812,
+      "style": "sans-italic",
+      "sha256": "192afd78f0f54a3c69eaf02d43f4d9a821e9d6110e41d3d25d61a7385cd580e4"
+    },
+    {
+      "name": "SourceSans3/SourceSans3-Regular.ttf",
+      "family": "SourceSans3",
+      "bytes": 431196,
+      "style": "sans-regular",
+      "sha256": "4644c81b86ec9caaa76b634889968ed3c4f4f52f054855933acc7c2b21e53b0f"
+    },
+    {
+      "name": "SourceSerif4/SourceSerif4-Bold.ttf",
+      "family": "SourceSerif4",
+      "bytes": 271568,
+      "style": "serif-bold",
+      "sha256": "7cf4f4e1ad74f45058d5bc61716b82560442fbdcd9d3654d2dea96bf6c683d86"
+    },
+    {
+      "name": "SourceSerif4/SourceSerif4-BoldItalic.ttf",
+      "family": "SourceSerif4",
+      "bytes": 191832,
+      "style": "serif-bolditalic",
+      "sha256": "7b215b37f8873f5579f3f8d2ded3ca7c588e2f435cd996605ebfc5befe2cd5eb"
+    },
+    {
+      "name": "SourceSerif4/SourceSerif4-Italic.ttf",
+      "family": "SourceSerif4",
+      "bytes": 187808,
+      "style": "serif-italic",
+      "sha256": "9d2950a8f1da66e21502c35d646a1d2148e79f9ea43fd2158cf02f5232e7f430"
+    },
+    {
+      "name": "SourceSerif4/SourceSerif4-Regular.ttf",
+      "family": "SourceSerif4",
+      "bytes": 261868,
+      "style": "serif-regular",
+      "sha256": "e5a4ee6a3d87bb9024796be390c6771e2a0eb1883dae25effaf57ca01668e24b"
+    },
+    {
+      "name": "Spectral/Spectral-Bold.ttf",
+      "family": "Spectral",
+      "bytes": 273220,
+      "style": "serif-bold",
+      "sha256": "70ddb1ec6ae3b0b8d0c79231f670de786978f19baeba2130757526e407aebf9b"
+    },
+    {
+      "name": "Spectral/Spectral-BoldItalic.ttf",
+      "family": "Spectral",
+      "bytes": 284356,
+      "style": "serif-bolditalic",
+      "sha256": "709fa4f2da9be216fd52125db2d6caa4f90150f48de1a453c9ecf91117ab49b6"
+    },
+    {
+      "name": "Spectral/Spectral-Italic.ttf",
+      "family": "Spectral",
+      "bytes": 270468,
+      "style": "serif-italic",
+      "sha256": "7ec97244259db4008c4b1224c7914e5371c797c0044af9d85c2d761ba0e5f787"
+    },
+    {
+      "name": "Spectral/Spectral-Regular.ttf",
+      "family": "Spectral",
+      "bytes": 261088,
+      "style": "serif-regular",
+      "sha256": "c89021dc20720c8d0dcf40b0b2f6e00c13665fa8041717f581396f51b8c78f5d"
     }
   ]
 }
