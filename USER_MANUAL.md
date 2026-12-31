@@ -1,6 +1,10 @@
-# X4C Study OS v2.4.1 — Owner's Guide
+# X4C Study OS v2.4.2 — Owner's Guide
 
-Welcome to **X4C Study OS v2.4.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.4.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.4.2
+
+- **Flash Gate Fix (`-31 KB`)**: Trimmed built-in `bitter_6_regular.h` (`PRESS_FONT_ID`) to a compact press-Latin subset (`235` glyphs covering ASCII, Latin-1, smart quotes, dashes, ellipsis, and `·`/`°`) with no kerning tables (`3,711 B` `.rodata` down from `34,961 B`), keeping firmware cleanly under the `75.0%` CI Flash budget with identical broadsheet rendering.
 
 ## What's New in v2.4.1
 

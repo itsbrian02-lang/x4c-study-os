@@ -84,15 +84,12 @@ python fontconvert.py bitter_8_regular 8 \
   --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" \
   --force-autohint > ../builtinFonts/bitter_8_regular.h
 
-# Compact 6pt Bitter SemiBold face for high-density broadsheet press preview copy.
+# Compact 6pt Bitter SemiBold face for high-density broadsheet press preview copy
+# (press-Latin subset, no kerning tables, keeping firmware under the 75% Flash gate).
 python fontconvert.py bitter_6_regular 6 \
   ../builtinFonts/source/Bitter/Bitter-SemiBold.ttf \
   ../builtinFonts/source/NotoSans/NotoSans-SemiBold.ttf \
-  ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-SemiBold.ttf \
-  ../builtinFonts/source/NotoSansArabic/NotoSansArabic-SemiBold.ttf \
-  ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-Regular.ttf \
-  --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" \
-  --force-autohint > ../builtinFonts/bitter_6_regular.h
+  --latin-only --no-kerning --force-autohint > ../builtinFonts/bitter_6_regular.h
 
 echo ""
 echo "Running compression verification..."

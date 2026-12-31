@@ -26,6 +26,8 @@ parser.add_argument("--zopfli", dest="zopfli", action="store_true", help="Use Zo
 parser.add_argument("--glyph-x-nudge", dest="glyph_x_nudges", action="append", default=[], metavar="CODEPOINT,DX", help="Shift one glyph's outline DX/64 px sideways before rasterising (repeatable). For a stem that straddles a pixel boundary: in 1-bit mode both of its faint edge pixels turn black and the stem comes out a pixel too wide.")
 parser.add_argument("--force-autohint", dest="force_autohint", action="store_true", help="Force FreeType auto-hinter instead of native font hinting. Improves stem width consistency for fonts with weak or no native TrueType hints.")
 parser.add_argument("--pnum", dest="pnum", action="store_true", help="Use proportional numerals (pnum OpenType feature) instead of default tabular figures. Reduces visual gaps between digits in running prose.")
+parser.add_argument("--latin-only", dest="latin_only", action="store_true", help="Restrict glyph intervals to compact press-Latin (ASCII, Latin-1, smart quotes/dashes/ellipsis, replacement char).")
+parser.add_argument("--no-kerning", dest="no_kerning", action="store_true", help="Omit kerning class and sparse matrix tables to save Flash.")
 args = parser.parse_args()
 
 import ctypes
@@ -144,6 +146,13 @@ intervals = [
 ]
 
 add_ints = []
+if args.latin_only:
+    intervals = [
+        (0x0020, 0x007F),
+        (0x00A0, 0x00FF),
+        (0x2010, 0x203A),
+        (0xFFFD, 0xFFFD),
+    ]
 if args.additional_intervals:
     add_ints = [tuple([int(n, base=0) for n in i.split(",")]) for i in args.additional_intervals]
 
@@ -584,10 +593,11 @@ def extract_kerning_fonttools(font_path, codepoints, ppem, pnum_subs=None):
 ppem = size * 150.0 / 72.0
 
 kern_map = {}  # (leftCp, rightCp) -> adjust
-for face_idx, cps in face_idx_cps.items():
-    font_path = args.fontstack[face_idx]
-    subs = pnum_kern_subs.get(face_idx) if args.pnum else None
-    kern_map.update(extract_kerning_fonttools(font_path, cps, ppem, pnum_subs=subs))
+if not args.no_kerning:
+    for face_idx, cps in face_idx_cps.items():
+        font_path = args.fontstack[face_idx]
+        subs = pnum_kern_subs.get(face_idx) if args.pnum else None
+        kern_map.update(extract_kerning_fonttools(font_path, cps, ppem, pnum_subs=subs))
 
 print(f"kerning: {len(kern_map)} pairs extracted", file=sys.stderr)
 

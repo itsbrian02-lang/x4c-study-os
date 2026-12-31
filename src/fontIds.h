@@ -8,7 +8,7 @@
 #define UI_10_FONT_ID (-1456746489)
 #define UI_12_FONT_ID (-1598112299)
 #define SMALL_FONT_ID (-387590327)
-#define PRESS_FONT_ID (-1595172080)
+#define PRESS_FONT_ID (-1575126734)
 
 // Font ID 0 is reserved as the "not found" sentinel.
 // Guard against any hash accidentally producing 0.
