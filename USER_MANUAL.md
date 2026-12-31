@@ -1,6 +1,13 @@
-# X4C Study OS v2.3.12 — Owner's Guide
+# X4C Study OS v2.4.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.12** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.4.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.4.0
+
+- **Engraved SD Broadsheet Plate (`morning_paper.bin`)**: **02 NEWS** now streams a bespoke `448×608` antique woodcut stacked-broadsheet plate (`/screensavers/[light/]morning_paper.bin`, `34,048 B`, PSRAM-cached) with a Sonoran rising sun & botanical laurel crest, double Oxford rules, mid-height fold notches, and a spotless cleared printing bed for live Bitter headlines, wire desk credit, fold crease, `THE BRIEFING`, `DAILY STOIC`, and dot-leader `INSIDE` directory (falling back to procedural chrome if missing).
+- **Study & System Woodcut Vignettes**: Added bespoke `160×120` paired dark/light woodcut plates (`study_vignette.bin` owl/flashcards/hourglass on **03 STUDY -> Decks**, and `system_vignette.bin` compass/gear/quill on **05 SYSTEM -> Diagnostics**, `2,400 B` each, PSRAM-cached for `0` SD reads in `render()`).
+- **112/118 Bespoke Per-Book Woodcut Icons**: Generated and packed Sheets 08 and 10–14 (Fiction, Sci-Fi, Philosophy, Vietnam, McCullough, Red Rising, Gentleman Bastard) bringing coverage to **112/118** books & omnibus volumes (final Sheet 15 awaits image-gen quota reset).
+- **Bitter & Press-Plate CI Regression Gate**: Added `tools/sim/verify_bitter_ui.py` to `.github/workflows/build.yml` enforcing exact Bitter metrics, `[ RESUME ]`/`[ NEW ]` bracket clearance, Quick Command fit, exact dark/light plate polarity, `0` stray pixels inside the newspaper printing bed, and masthead/ear/colophon fit.
 
 ## What's New in v2.3.12
 

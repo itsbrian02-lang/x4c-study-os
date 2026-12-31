@@ -1358,7 +1358,12 @@ void GamesActivity::render(RenderLock&&) {
     }
 
     case Screen::MorningEdition: {
-      x4c::drawStatusBar(renderer, screenW, "PRESS", "// MORNING ED.", nullptr, nullptr, true,
+      std::string countBadge;
+      if (morningEditions.size() > 1u) {
+        countBadge = std::to_string(morningSel + 1) + "/" + std::to_string(morningEditions.size());
+      }
+      x4c::drawStatusBar(renderer, screenW, "PRESS", "// MORNING ED.",
+                         countBadge.empty() ? nullptr : countBadge.c_str(), nullptr, true,
                          powerManager.getBatteryPercentage(), p, UI_10_FONT_ID, SMALL_FONT_ID);
       if (morningEditions.empty()) {
         renderer.drawText(UI_10_FONT_ID, pad, y + 24, "No editions found on SD.", p.ink, EpdFontFamily::BOLD);
@@ -1367,8 +1372,9 @@ void GamesActivity::render(RenderLock&&) {
         set("Back", "", "", "");
         break;
       }
-      const int rowH = 40;
-      const int maxRows = 3;
+      y = x4c::kHeaderH + 8;
+      const int rowH = 38;
+      const int maxRows = 2;
       const int start = morningSel >= maxRows ? (morningSel - maxRows + 1) : 0;
       for (int i = start; i < static_cast<int>(morningEditions.size()) && i < start + maxRows; ++i) {
         const auto& ed = morningEditions[static_cast<size_t>(i)];
@@ -1379,40 +1385,71 @@ void GamesActivity::render(RenderLock&&) {
       }
 
       const auto& selEd = morningEditions[static_cast<size_t>(morningSel)];
-      const int cardX = 20;
-      const int cardY = y + 8;
-      const int cardW = screenW - 2 * cardX - 8;  // room for 3-sheet fanned edges + cast stipple
-      const int cardH = std::max(300, screenH - footerH - cardY - 18);
       const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
       const int ui10Lh = renderer.getLineHeight(UI_10_FONT_ID);
       const int ui12Lh = renderer.getLineHeight(UI_12_FONT_ID);
 
-      // 3-sheet fanned newsprint stack with airy 50% stippled cast shadow
-      for (int sx = cardX + 9; sx < cardX + 9 + cardW; ++sx) {
-        for (int sy = cardY + cardH + 6; sy < cardY + cardH + 9; ++sy) {
-          if (((sx + sy) & 1) == 0) renderer.drawPixel(sx, sy, p.ink);
-        }
-      }
-      for (int sy = cardY + 9; sy < cardY + cardH + 9; ++sy) {
-        for (int sx = cardX + cardW + 6; sx < cardX + cardW + 9; ++sx) {
-          if (((sx + sy) & 1) == 0) renderer.drawPixel(sx, sy, p.ink);
-        }
-      }
-      renderer.fillRect(cardX + 6, cardY + 6, cardW, cardH, p.bg);
-      renderer.drawRect(cardX + 6, cardY + 6, cardW, cardH, 1, p.ink);
-      renderer.fillRect(cardX + 3, cardY + 3, cardW, cardH, p.bg);
-      renderer.drawRect(cardX + 3, cardY + 3, cardW, cardH, 1, p.ink);
-      renderer.fillRect(cardX, cardY, cardW, cardH, p.bg);
-      renderer.drawRect(cardX, cardY, cardW, cardH, 2, p.ink);
+      // SD-streamed engraved broadsheet stack plate (448x608) with spotless cleared printing bed
+      // (29,83)-(384,548) matching tools/build_press_plates.py & tools/sim/verify_bitter_ui.py.
+      constexpr int kPlateW = 448;
+      constexpr int kPlateH = 608;
+      constexpr int kBedX0 = 29;
+      constexpr int kBedY0 = 83;
+      constexpr int kBedX1 = 384;
+      constexpr int kBedY1 = 548;
+      const int plateX = (screenW - kPlateW) / 2;  // 16
+      const int plateY = 136;
+      const char* paperPath =
+          p.night ? "/screensavers/morning_paper.bin" : "/screensavers/light/morning_paper.bin";
+      const bool drewPaperPlate =
+          x4c::streamPlateBin(renderer, paperPath, plateX, plateY, kPlateW, kPlateH, p.ink, p.night);
 
-      const int innerX = cardX + 14;
-      const int innerCardW = cardW - 28;
-      // Thick-thin Oxford top rule
-      renderer.fillRect(innerX, cardY + 11, innerCardW, 3, p.ink);
-      renderer.fillRect(innerX, cardY + 16, innerCardW, 1, p.ink);
+      int cardX = plateX;
+      int cardY = plateY;
+      int cardW = kPlateW;
+      int cardH = kPlateH;
+      int innerX = plateX + kBedX0 + 6;
+      int innerCardW = (kBedX1 - kBedX0) - 12;  // 343
+      const int earY_pad = 1;
+      int earY = plateY + kBedY0 + earY_pad;
+      int colophonTopY = plateY + kBedY1 - (smallLh + 10);
+      int foldX0 = plateX + kBedX0 + 2;
+      int foldX1 = plateX + kBedX1 - 2;
+
+      if (!drewPaperPlate) {
+        // Fallback procedural 3-sheet fanned stack when SD plate is missing.
+        cardX = 20;
+        cardY = y + 8;
+        cardW = screenW - 2 * cardX - 8;
+        cardH = std::max(300, screenH - footerH - cardY - 18);
+        for (int sx = cardX + 9; sx < cardX + 9 + cardW; ++sx) {
+          for (int sy = cardY + cardH + 6; sy < cardY + cardH + 9; ++sy) {
+            if (((sx + sy) & 1) == 0) renderer.drawPixel(sx, sy, p.ink);
+          }
+        }
+        for (int sy = cardY + 9; sy < cardY + cardH + 9; ++sy) {
+          for (int sx = cardX + cardW + 6; sx < cardX + cardW + 9; ++sx) {
+            if (((sx + sy) & 1) == 0) renderer.drawPixel(sx, sy, p.ink);
+          }
+        }
+        renderer.fillRect(cardX + 6, cardY + 6, cardW, cardH, p.bg);
+        renderer.drawRect(cardX + 6, cardY + 6, cardW, cardH, 1, p.ink);
+        renderer.fillRect(cardX + 3, cardY + 3, cardW, cardH, p.bg);
+        renderer.drawRect(cardX + 3, cardY + 3, cardW, cardH, 1, p.ink);
+        renderer.fillRect(cardX, cardY, cardW, cardH, p.bg);
+        renderer.drawRect(cardX, cardY, cardW, cardH, 2, p.ink);
+
+        innerX = cardX + 14;
+        innerCardW = cardW - 28;
+        renderer.fillRect(innerX, cardY + 11, innerCardW, 3, p.ink);
+        renderer.fillRect(innerX, cardY + 16, innerCardW, 1, p.ink);
+        earY = cardY + 20;
+        colophonTopY = cardY + cardH - (smallLh + 13);
+        foldX0 = cardX + 2;
+        foldX1 = cardX + cardW - 2;
+      }
 
       // Framed front-page ear boxes + centered diamond printer ornament
-      const int earY = cardY + 20;
       const int earH = smallLh + 3;
       const char* leftEar = "TUCSON, AZ";
       const int lEarTw = renderer.getTextWidth(SMALL_FONT_ID, leftEar, EpdFontFamily::BOLD);
@@ -1481,7 +1518,6 @@ void GamesActivity::render(RenderLock&&) {
         curY += 3;
       }
 
-      const int colophonTopY = cardY + cardH - (smallLh + 13);
       const int hCount = static_cast<int>(cachedHeadlines.size());
       if (hCount > 0) {
         // Above-the-fold LEAD STORY banner + real wire desk credit
@@ -1523,48 +1559,49 @@ void GamesActivity::render(RenderLock&&) {
           }
         }
 
-        // Realistic horizontal paper fold crease spanning front sheet edge-to-edge
+        // Realistic horizontal paper fold crease spanning front sheet printing bed
         curY += 8;
-        for (int fx = cardX + 2; fx < cardX + cardW - 2; fx += 7) {
-          const int segW = std::min(3, cardX + cardW - 2 - fx);
+        for (int fx = foldX0; fx < foldX1; fx += 7) {
+          const int segW = std::min(3, foldX1 - fx);
           renderer.fillRect(fx, curY, segW, 1, p.ink);
         }
-        for (int fx = cardX + 4; fx < cardX + cardW - 2; fx += 4) {
+        for (int fx = foldX0 + 2; fx < foldX1; fx += 4) {
           renderer.drawPixel(fx, curY + 2, p.ink);
         }
         curY += 9;
 
-        // Below-the-fold 2-column broadsheet grid (58% briefing / 42% stoic & directory)
-        const int bodyH = colophonTopY - 8 - curY;
+        // Below-the-fold 2-column broadsheet grid (54% briefing / 46% stoic & directory)
+        const int bodyH = colophonTopY - 6 - curY;
         if (bodyH >= 48) {
           const bool hasRightRail = (!cachedEdStoic.empty() || !cachedEdSections.empty());
-          const int colGap = hasRightRail ? 16 : 0;
-          const int leftColW = hasRightRail ? ((innerCardW - colGap) * 58 / 100) : innerCardW;
+          const int colGap = hasRightRail ? 12 : 0;
+          const int leftColW = hasRightRail ? ((innerCardW - colGap) * 54 / 100) : innerCardW;
           const int rightColX = innerX + leftColW + colGap;
           const int rightColW = innerCardW - leftColW - colGap;
+          const int tightSmallStep = std::max(14, smallLh - 2);
 
           // Left column: THE BRIEFING with thick-thin rule & rotated diamond bullets
           renderer.drawText(SMALL_FONT_ID, innerX, curY, "THE BRIEFING", p.ink, EpdFontFamily::BOLD);
-          renderer.fillRect(innerX, curY + smallLh + 2, leftColW, 2, p.ink);
-          renderer.fillRect(innerX, curY + smallLh + 5, leftColW, 1, p.ink);
-          int ly = curY + smallLh + 10;
-          const int maxBriefLines = (hCount <= 4) ? 3 : 2;
+          renderer.fillRect(innerX, curY + smallLh + 1, leftColW, 2, p.ink);
+          renderer.fillRect(innerX, curY + smallLh + 4, leftColW, 1, p.ink);
+          int ly = curY + smallLh + 8;
+          const int maxBriefLines = (drewPaperPlate || hCount > 4) ? 2 : 3;
           for (int hi = 1; hi < hCount && hi <= 4; ++hi) {
-            if (ly + smallLh > colophonTopY - 8) break;
+            if (ly + tightSmallStep > colophonTopY - 6) break;
             drawPrinterDiamond(renderer, innerX + 3, ly + smallLh / 2, 2, p.ink);
             const auto bLines =
                 renderer.wrappedText(SMALL_FONT_ID, cachedHeadlines[static_cast<size_t>(hi)].c_str(),
                                      leftColW - 11, maxBriefLines);
             for (const auto& bln : bLines) {
-              if (ly + smallLh > colophonTopY - 8) break;
+              if (ly + tightSmallStep > colophonTopY - 6) break;
               renderer.drawText(SMALL_FONT_ID, innerX + 11, ly, bln.c_str(), p.ink, EpdFontFamily::REGULAR);
-              ly += smallLh;
+              ly += tightSmallStep;
             }
-            if (hi < hCount - 1 && hi < 4 && ly + 14 < colophonTopY - 8) {
-              ly += 6;
+            if (hi < hCount - 1 && hi < 4 && ly + 12 < colophonTopY - 6) {
+              ly += 5;
               const int dashW = std::max(28, (leftColW * 40) / 100);
               renderer.fillRect(innerX + (leftColW - dashW) / 2, ly, dashW, 1, p.ink);
-              ly += 6;
+              ly += 5;
             }
           }
 
@@ -1573,44 +1610,45 @@ void GamesActivity::render(RenderLock&&) {
             renderer.fillRect(innerX + leftColW + colGap / 2, curY, 1, bodyH, p.ink);
             int ry = curY;
             if (!cachedEdStoic.empty()) {
-              const auto sLines = renderer.wrappedText(SMALL_FONT_ID, cachedEdStoic.c_str(), rightColW - 16, 3);
+              const int stoicMaxLines = drewPaperPlate ? 2 : 3;
+              const auto sLines = renderer.wrappedText(SMALL_FONT_ID, cachedEdStoic.c_str(), rightColW - 14, stoicMaxLines);
               const bool showAttr = !cachedEdStoicAttr.empty();
-              const int attrH = showAttr ? smallLh : 0;
-              const int boxH = smallLh + 9 + static_cast<int>(sLines.size()) * smallLh + attrH + 4;
-              if (ry + boxH <= colophonTopY - 8) {
+              const int attrH = showAttr ? tightSmallStep : 0;
+              const int boxH = smallLh + 7 + static_cast<int>(sLines.size()) * tightSmallStep + attrH + 4;
+              if (ry + boxH <= colophonTopY - 6) {
                 // Double-bordered DAILY STOIC box
                 renderer.drawRect(rightColX, ry, rightColW, boxH, 1, p.ink);
                 renderer.drawRect(rightColX + 2, ry + 2, rightColW - 4, boxH - 4, 1, p.ink);
-                renderer.fillRect(rightColX + 1, ry + 1, rightColW - 2, smallLh + 5, p.ink);
-                renderer.drawText(SMALL_FONT_ID, rightColX + 8, ry + 3, "DAILY STOIC", p.bg, EpdFontFamily::BOLD);
-                int sy = ry + smallLh + 9;
+                renderer.fillRect(rightColX + 1, ry + 1, rightColW - 2, smallLh + 4, p.ink);
+                renderer.drawText(SMALL_FONT_ID, rightColX + 7, ry + 2, "DAILY STOIC", p.bg, EpdFontFamily::BOLD);
+                int sy = ry + smallLh + 7;
                 for (const auto& sln : sLines) {
-                  renderer.drawText(SMALL_FONT_ID, rightColX + 8, sy, sln.c_str(), p.ink, EpdFontFamily::REGULAR);
-                  sy += smallLh;
+                  renderer.drawText(SMALL_FONT_ID, rightColX + 7, sy, sln.c_str(), p.ink, EpdFontFamily::REGULAR);
+                  sy += tightSmallStep;
                 }
                 if (showAttr) {
                   const std::string attrShown =
-                      renderer.truncatedText(SMALL_FONT_ID, cachedEdStoicAttr.c_str(), rightColW - 16,
+                      renderer.truncatedText(SMALL_FONT_ID, cachedEdStoicAttr.c_str(), rightColW - 14,
                                              EpdFontFamily::REGULAR);
                   const int aw = renderer.getTextWidth(SMALL_FONT_ID, attrShown.c_str(), EpdFontFamily::REGULAR);
-                  renderer.drawText(SMALL_FONT_ID, rightColX + rightColW - 8 - aw, sy, attrShown.c_str(), p.ink,
+                  renderer.drawText(SMALL_FONT_ID, rightColX + rightColW - 7 - aw, sy, attrShown.c_str(), p.ink,
                                     EpdFontFamily::REGULAR);
                 }
-                ry += boxH + 7;
+                ry += boxH + 6;
               }
             }
-            if (!cachedEdSections.empty() && ry + smallLh * 2 < colophonTopY - 6) {
+            if (!cachedEdSections.empty() && ry + smallLh + tightSmallStep < colophonTopY - 4) {
               renderer.drawText(SMALL_FONT_ID, rightColX, ry, "INSIDE", p.ink, EpdFontFamily::BOLD);
-              renderer.fillRect(rightColX, ry + smallLh + 2, rightColW, 2, p.ink);
-              renderer.fillRect(rightColX, ry + smallLh + 5, rightColW, 1, p.ink);
-              ry += smallLh + 9;
+              renderer.fillRect(rightColX, ry + smallLh + 1, rightColW, 2, p.ink);
+              renderer.fillRect(rightColX, ry + smallLh + 4, rightColW, 1, p.ink);
+              ry += smallLh + 7;
               for (size_t si = 0u; si < cachedEdSections.size(); ++si) {
-                if (ry + smallLh > colophonTopY - 4) break;
+                if (ry + tightSmallStep > colophonTopY - 2) break;
                 const std::string cnt = (si < cachedEdSectionCounts.size()) ? cachedEdSectionCounts[si] : "";
                 const int cntW = cnt.empty()
                                      ? 0
                                      : renderer.getTextWidth(SMALL_FONT_ID, cnt.c_str(), EpdFontFamily::BOLD);
-                const int maxNameW = cnt.empty() ? rightColW : std::max(40, rightColW - cntW - 14);
+                const int maxNameW = cnt.empty() ? rightColW : std::max(40, rightColW - cntW - 12);
                 const std::string secShown =
                     renderer.truncatedText(SMALL_FONT_ID, cachedEdSections[si].c_str(), maxNameW,
                                            EpdFontFamily::REGULAR);
@@ -1618,10 +1656,10 @@ void GamesActivity::render(RenderLock&&) {
                 if (!cnt.empty()) {
                   const int nameW = renderer.getTextWidth(SMALL_FONT_ID, secShown.c_str(), EpdFontFamily::REGULAR);
                   const int cntX = rightColX + rightColW - cntW;
-                  drawDotLeader(renderer, rightColX + nameW + 5, cntX - 5, ry + smallLh - 6, p.ink);
+                  drawDotLeader(renderer, rightColX + nameW + 4, cntX - 4, ry + smallLh - 6, p.ink);
                   renderer.drawText(SMALL_FONT_ID, cntX, ry, cnt.c_str(), p.ink, EpdFontFamily::BOLD);
                 }
-                ry += smallLh + 1;
+                ry += tightSmallStep;
               }
             }
           }
@@ -1719,6 +1757,14 @@ void GamesActivity::render(RenderLock&&) {
       const std::string resShown = renderer.truncatedText(SMALL_FONT_ID, selfTestResult.c_str(), innerW - 28);
       renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, fwShown.c_str(), p.ink);
       renderer.drawText(SMALL_FONT_ID, pad + 14, y + 90, resShown.c_str(), p.ink);
+      const int vigTop = y + 124;
+      const int vigSpace = (screenH - footerH - 8) - vigTop;
+      if (vigSpace >= 124) {
+        const char* sysVigPath =
+            p.night ? "/screensavers/system_vignette.bin" : "/screensavers/light/system_vignette.bin";
+        (void)x4c::streamPlateBin(renderer, sysVigPath, (screenW - 160) / 2, vigTop + (vigSpace - 120) / 2, 160, 120,
+                                  p.ink, p.night);
+      }
       set("Back", "Test SD", "Theme", "Scrub");
       break;
     }

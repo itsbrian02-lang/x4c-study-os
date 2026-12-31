@@ -87,7 +87,7 @@ jobs:
           run_par core bash -c "g++ $CXXFLAGS -Ilib/inkcards_core -Isrc/activities/games lib/inkcards_core/*.cpp tests/test_inkcards_core.cpp -o /tmp/test_inkcards_core && /tmp/test_inkcards_core decks/trivia.deck"
           run_par faults bash -c "g++ $CXXFLAGS -Ilib/inkcards_core lib/inkcards_core/*.cpp tests/test_storage_faults.cpp -o /tmp/test_storage_faults && /tmp/test_storage_faults"
           run_par torture bash -c "g++ $CXXFLAGS -Ilib/inkcards_core lib/inkcards_core/*.cpp tests/test_torture_deck.cpp -o /tmp/test_torture_deck && /tmp/test_torture_deck /tmp/torture.deck"
-          run_par sim bash -c "g++ $CXXFLAGS -Ilib/inkcards_core -Itools/sim lib/inkcards_core/*.cpp tools/sim/*.cpp -o /tmp/x4c_sim && /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out && python3 tools/sim/verify_bmps.py /tmp/sim_out"
+          run_par sim bash -c "g++ $CXXFLAGS -Ilib/inkcards_core -Itools/sim lib/inkcards_core/*.cpp tools/sim/*.cpp -o /tmp/x4c_sim && /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out && python3 tools/sim/verify_bmps.py /tmp/sim_out && python3 tools/sim/verify_bitter_ui.py"
 
           rc=0
           for i in "${!pids[@]}"; do

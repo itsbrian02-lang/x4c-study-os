@@ -1388,6 +1388,14 @@ void InkCardsActivity::render(RenderLock&&) {
         }
         if (y + 24 <= maxBottomY) {
           renderer.drawText(SMALL_FONT_ID, pad, y + 6, "Hold Select: Sort A-Z / Recent · Side Dn: Stats", p.ink);
+          y += 28;
+        }
+        const int vigSpace = maxBottomY - y;
+        if (vigSpace >= 128) {
+          const char* studyVigPath =
+              p.night ? "/screensavers/study_vignette.bin" : "/screensavers/light/study_vignette.bin";
+          (void)x4c::streamPlateBin(renderer, studyVigPath, (screenW - 160) / 2, y + (vigSpace - 120) / 2, 160, 120,
+                                    p.ink, p.night);
         }
       }
       set("Home", "Open", "Up", "Down");

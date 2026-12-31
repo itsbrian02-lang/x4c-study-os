@@ -46,8 +46,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.3.12";
-const char kVersionUpper[] = "V2.3.12";
+const char kVersionStr[] = "v2.4.0";
+const char kVersionUpper[] = "V2.4.0";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -1078,7 +1078,7 @@ struct CachedPlate {
   uint32_t size = 0u;
 };
 
-constexpr size_t kMaxCachedPlates = 28u;
+constexpr size_t kMaxCachedPlates = 36u;
 std::vector<CachedPlate>& plateCache() {
   static std::vector<CachedPlate> cache;
   return cache;
@@ -1352,8 +1352,14 @@ void warmUiPlates(bool isNight) {
 #if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
   const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
   const char* woodPath = isNight ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
+  const char* paperPath = isNight ? "/screensavers/morning_paper.bin" : "/screensavers/light/morning_paper.bin";
+  const char* studyVigPath = isNight ? "/screensavers/study_vignette.bin" : "/screensavers/light/study_vignette.bin";
+  const char* sysVigPath = isNight ? "/screensavers/system_vignette.bin" : "/screensavers/light/system_vignette.bin";
   (void)fetchCachedPlate(leafPath, 28u * 284u);
   (void)fetchCachedPlate(woodPath, 60u * 80u);
+  (void)fetchCachedPlate(paperPath, 56u * 608u);
+  (void)fetchCachedPlate(studyVigPath, 20u * 120u);
+  (void)fetchCachedPlate(sysVigPath, 20u * 120u);
   warmBookIconsAtlas();
   for (uint32_t i = 0u; i < kBookEditionCount; ++i) {
     (void)fetchCachedPlate(bookPlatePath(isNight, false, i), 19u * 224u);
