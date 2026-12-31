@@ -1,6 +1,11 @@
-# X4C Study OS v2.3.1 — Owner's Guide
+# X4C Study OS v2.3.2 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.2
+
+- **Home Hero Alignment**: The daily reading goal ring now sits flush-right (`x=388..460`) above the progress bar while telemetry and omnibus lines stay left-aligned at `x=186` (flush with `[ RESUME ]`, book title, author, and the progress bar, with a `14px` gutter before the ring).
+- **Bookshelf Omnibus Part Number**: The `01 BOOKS` 3D Bookshelf metadata line now displays the active omnibus volume (`Book X/N Omnibus`, via `computeActiveOmnibusPart`) matching Home and the cover plate instead of the completed count.
 
 ## What's New in v2.3.1
 

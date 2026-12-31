@@ -1,8 +1,8 @@
-# X4C Study OS v2.3.1 — QA Checklist
+# X4C Study OS v2.3.2 — QA Checklist
 
 ## Automated Pre-Release Gates (CI + Local)
 
-- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.3.1` matching committed `HEAD`.
+- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.3.2` matching committed `HEAD`.
 - [ ] `python -m py_compile scripts/*.py tools/*.py tools/sim/*.py` exits `0`.
 - [ ] `python scripts/test_prune_x4c_deps.py` exits `0`.
 - [ ] `python scripts/use_ccache.py --self-test` exits `0`.
@@ -17,11 +17,11 @@
 ## On-Device Hardware Verification (Xteink X4 Classic)
 
 ### Boot, Polarity & `01..05` Home Front Page
-- [ ] Boot splash renders `v2.3.1 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
+- [ ] Boot splash renders `v2.3.2 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
 - [ ] Home & OS top bars are optically vertically centered (cap-height aligned to bar midline for title, streak flame, clock, pill badges, and battery glyph).
 - [ ] `Activity::PolarityMode` cleanly switches between `HardwareInvert`, `NativePalette`, and `FramebufferInvert` with zero double-inversion across all screens and popups.
 - [ ] Header shows `X4C // OS` left, NO floating center `3D` token, live `HH:MM` + crisp 3-segment battery meter + percentage right.
-- [ ] Hero left (`x=20..170`) shows cover with `1px` border and spine crease; right (`x=186..460`) keeps telemetry strictly inside `x=186..356` with `18px` gutter before the uniform-stroke `60m` goal ring (`x=374..460`).
+- [ ] Hero left (`x=20..170`) shows cover with `1px` border and spine crease; right (`x=186..460`) keeps telemetry and omnibus lines left-aligned inside `x=186..374` with `14px` gutter before the uniform-stroke `60m` goal ring (`x=388..460`).
 - [ ] Home command index shows exactly 5 rows (`01 BOOKS`, `02 NEWS`, `03 STUDY`, `04 STATS`, `05 SYSTEM`) with zero crosshairs, zero empty 6th tile, and flush-right `READY` tag cleanly left of `02` when a valid Morning Edition exists.
 - [ ] Bottom band uses symmetric `20px` outer margins: `ALL-TIME` odometer (`x=20..244`) with true flush-right values at `x=244`, `16px` gutter, and leaf plate centered inside `x=260..460`.
 - [ ] Hold `Confirm` opens the 5-action Quick Command Overlay; theme flip triggers `FULL_REFRESH`.
@@ -33,7 +33,7 @@
 - [ ] `03 STUDY` shows live SM-2 v1.5 interval previews (`Ag/Hd/Gd/Es`), masks multiple `{{c1::...}}`/`{{c2::...}}` clozes cleanly, displays `LEECH` badge at `>= 8` lapses, supports optional **Auto-Suspend Leeches** (Hold `Page Forward` in `Deck Settings`), displays live `flag`/`weak`/`susp` counts on `DECK // MODE` & `DECK // OPTIONS`, suspends on Hold `Page Forward` (`650ms`) without toggling flag on release, and restores via `DECK // OPTIONS -> 6. Unsuspend Cards`.
 - [ ] Grading cards writes real telemetry to `/inkcards/state/study_log.rev` (`STLG v1`, `176 B`), and `Page Back` undo restores both `.rev`, auto-suspend flag, and `study_log.rev`.
 - [ ] `04 STATS` cycles `WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS` and returns to caller (`Home` or `STUDY`); `BOOKS` cycles `TIME`/`RATE`/`RECENT` sort on Hold `Next`; `CARDS` reflects real `STLG v1` streak, retention, reviews, study time, `A/H/G/E` bar, and 7-day study activity.
-- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.3.1`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
+- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.3.2`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
 - [ ] **USB Drive**: unplugging the USB cable exits automatically within ~1 s (VBUS debounce), Hold `Back` (`650ms`) safely disconnects while connected, and returning to Home performs a clean refresh with no leftover `"USB Drive"` ghosting.
 - [ ] `05 SYSTEM -> Device & Network` opens `General`, `Library`, and `Network` popups cleanly in both Paper Classic and Night Ink.
 - [ ] Home Quick Command `Sleep Now` enters real deep sleep and preserves `QUICK_RESUME` / `TRANSPARENT_*` sleep frames.

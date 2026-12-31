@@ -1526,7 +1526,10 @@ void GamesActivity::render(RenderLock&&) {
         if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
       }
       if (cur.omniTotal >= 2u) {
-        teleLine += " · " + std::to_string(cur.omniDone) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
+        const uint8_t curActPart = x4c::computeActiveOmnibusPart(
+            cur.omniDone, cur.omniTotal, static_cast<uint8_t>(std::max(0, std::min(100, cur.progress))));
+        const unsigned shownPart = static_cast<unsigned>(curActPart > 0u ? curActPart : cur.omniDone);
+        teleLine += " · Book " + std::to_string(shownPart) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
       } else if (!cur.author.empty()) {
         teleLine += " · " + cur.author;
       }

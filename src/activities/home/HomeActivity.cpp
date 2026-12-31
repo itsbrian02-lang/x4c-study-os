@@ -1164,14 +1164,14 @@ void HomeActivity::render(RenderLock&&) {
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
 
-    // Daily goal ring sits roughly screen-central in the open lower void above the progress bar;
-    // title spans full right-column width above, author sits beneath even on 2-line titles.
+    // Daily goal ring sits flush-right in the lower hero band above the progress bar;
+    // title spans full right-column width above, author and telemetry/omnibus lines stay left-aligned at infoX.
     constexpr int kRingOuterR = 36;
-    const int ringCx = isPortrait ? (infoX + kRingOuterR + 8) : (infoRight - kRingOuterR);  // 230
-    const int ringCy = barY - 7 - kRingOuterR;                                               // 207 (spans y=171..243)
-    const int ringTop = ringCy - kRingOuterR;                                                // 171
-    const int teleX = isPortrait ? (ringCx + kRingOuterR + 14) : infoX;                      // 280
-    const int teleW = isPortrait ? std::max(80, infoRight - teleX) : infoW;                  // 180
+    const int ringCx = infoRight - kRingOuterR;                                                // 424 (spans x=388..460)
+    const int ringCy = barY - 7 - kRingOuterR;                                                 // 207 (spans y=171..243)
+    const int ringTop = ringCy - kRingOuterR;                                                  // 171
+    const int teleX = infoX;                                                                   // 186 (left-aligned)
+    const int teleW = isPortrait ? std::max(80, (ringCx - kRingOuterR) - 14 - infoX) : infoW;  // 188 (14px gutter)
     const int textW = infoW;
 
     const bool hasOmni = (homeLastBookOmniTotal >= 2u);
@@ -1186,15 +1186,20 @@ void HomeActivity::render(RenderLock&&) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
     }
-    if (!bk.author.empty() && ty + 2 + smallLh <= ringTop - 4) {
-      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
+    if (!bk.author.empty()) {
+      const int authY = ty + 2;
+      const bool clearsRing = (authY + smallLh <= ringTop - 4);
+      if (clearsRing || (authY + smallLh <= teleY - 4)) {
+        const int authMaxW = clearsRing ? infoW : teleW;
+        const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, authMaxW);
+        renderer.drawText(SMALL_FONT_ID, infoX, authY, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
+      }
     }
     if (isPortrait) {
       drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 4, homeTodayMinutes, goalMin, p);
     }
 
-    // Telemetry + omnibus line balanced right of the central goal circle on portrait.
+    // Telemetry + omnibus line left-aligned at infoX, clear of the right-hand goal circle.
     const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
                                          ? homeLastBookMinutes
                                          : 0u;
