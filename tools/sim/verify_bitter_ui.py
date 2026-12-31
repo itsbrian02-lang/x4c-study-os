@@ -59,6 +59,7 @@ def text_width(font: dict, text: str) -> int:
 
 def verify_bitter_metrics() -> None:
     expected = {
+        "bitter_6_regular.h": (15, 12, -4),
         "bitter_8_regular.h": (20, 16, -5),
         "bitter_10_regular.h": (25, 20, -6),
         "bitter_10_bold.h": (25, 20, -6),
@@ -73,6 +74,7 @@ def verify_bitter_metrics() -> None:
         assert (m["adv_y"], m["asc"], m["desc"]) == (ey, ea, ed), f"{fname}: got {(m['adv_y'], m['asc'], m['desc'])}"
         loaded[fname] = m
 
+    f6 = loaded["bitter_6_regular.h"]
     f8 = loaded["bitter_8_regular.h"]
     f10b = loaded["bitter_10_bold.h"]
     f12b = loaded["bitter_12_bold.h"]
@@ -93,21 +95,26 @@ def verify_bitter_metrics() -> None:
     tag_w = text_width(f8, "NIGHT") + 32
     assert 40 + cmd_w + tag_w <= row_w, f"Quick CMD row overflows: 40+{cmd_w}+{tag_w} > {row_w}"
 
-    # Morning Edition masthead + diamonds fit inside cleared printing bed (innerCardW = 343)
-    inner_card_w = (BED_X1 - BED_X0) - 12
+    # Morning Edition masthead, 6pt ear boxes, dateline, and Stoic attribution fit inside bed (innerCardW = 347)
+    inner_card_w = (BED_X1 - BED_X0) - 8
     mast_w = text_width(f12b, "THE MORNING EDITION")
     assert mast_w + 36 <= inner_card_w, f"Masthead too wide for bed: {mast_w}+36 > {inner_card_w}"
     # Ear boxes fit side-by-side with ornament gap
-    ear_l = text_width(f8, "TUCSON, AZ") + 12
-    ear_r = text_width(f8, "NO. 365 · FINAL") + 12
+    ear_l = text_width(f6, "TUCSON, AZ") + 10
+    ear_r = text_width(f6, "NO. 365 · FINAL") + 10
     assert ear_l + ear_r + 28 <= inner_card_w, f"Ear boxes collide: {ear_l}+{ear_r}+28 > {inner_card_w}"
-    # Colophon fits inside bed
-    col_w = text_width(f8, "PRESS READ TO OPEN ISSUE")
-    assert col_w + 52 <= inner_card_w, f"Colophon too wide: {col_w}+52 > {inner_card_w}"
+    dl_w = text_width(f6, "THU, DEC 31, 2026 · 29 STORIES · ~21 MIN")
+    assert dl_w + 8 <= inner_card_w, f"Dateline overflows bed: {dl_w}+8 > {inner_card_w}"
+    col_gap = 12
+    left_col_w = (inner_card_w - col_gap) * 54 // 100
+    right_col_w = inner_card_w - left_col_w - col_gap
+    attr_w = text_width(f6, "— Marcus Aurelius")
+    assert attr_w <= right_col_w - 12, f"Stoic attribution clips: {attr_w} > {right_col_w - 12}"
 
     print(
         f"PASS Bitter metrics: bracket clearance OK, Quick CMD {40+cmd_w+tag_w}/{row_w}px, "
-        f"masthead {mast_w}/{inner_card_w}px, ears {ear_l}+{ear_r}/{inner_card_w}px"
+        f"masthead {mast_w}/{inner_card_w}px, ears {ear_l}+{ear_r}/{inner_card_w}px, "
+        f"dateline {dl_w}/{inner_card_w}px, stoic attr {attr_w}/{right_col_w-12}px"
     )
 
 

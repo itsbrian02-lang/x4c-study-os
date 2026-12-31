@@ -525,7 +525,7 @@ inline void extractMorningFrontMeta(const std::string& html, MorningFrontMeta& o
   }
 
   size_t rowPos = 0u;
-  while (out.sections.size() < 5u) {
+  while (out.sections.size() < 6u) {
     if (!extractClassInnerHtml(html, "index-row", rowPos, inner, endPos)) break;
     rowPos = endPos;
     std::string cnt;
@@ -578,6 +578,59 @@ inline void extractStoicAttribution(const std::string& html, std::string& outAtt
   if (comma != std::string::npos) s.resize(comma);
   trimMorningText(s);
   if (!s.empty()) outAttr = std::string("\xE2\x80\x94 ") + s;
+}
+
+inline std::string stripMorningWeatherCity(const std::string& wx) {
+  std::string out = wx;
+  trimMorningText(out);
+  std::string up;
+  up.reserve(std::min<size_t>(out.size(), 8u));
+  for (size_t i = 0u; i < out.size() && i < 8u; ++i) {
+    const unsigned char u = static_cast<unsigned char>(out[i]);
+    up.push_back(static_cast<char>((u >= 'a' && u <= 'z') ? (u - 'a' + 'A') : u));
+  }
+  if (up.size() >= 6u && up.compare(0u, 6u, "TUCSON") == 0) {
+    size_t off = 6u;
+    while (off < out.size()) {
+      const char ch = out[off];
+      if (ch == ' ' || ch == '\t' || ch == '-' || ch == ',' || ch == ':') {
+        ++off;
+      } else if (off + 1u < out.size() && static_cast<unsigned char>(out[off]) == 0xC2u &&
+                 static_cast<unsigned char>(out[off + 1u]) == 0xB7u) {
+        off += 2u;
+      } else {
+        break;
+      }
+    }
+    out = out.substr(off);
+    trimMorningText(out);
+  }
+  return out;
+}
+
+inline std::string morningHeadlineDedupKey(const std::string& s) {
+  std::string key;
+  key.reserve(24u);
+  for (char c : s) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if (u >= 'A' && u <= 'Z') {
+      key.push_back(static_cast<char>(u - 'A' + 'a'));
+    } else if ((u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) {
+      key.push_back(c);
+    }
+    if (key.size() >= 24u) break;
+  }
+  return key;
+}
+
+inline void extractStoicQuote(const std::string& html, std::string& outQuote) {
+  outQuote.clear();
+  std::string inner;
+  size_t endPos = 0u;
+  if (!extractClassInnerHtml(html, "stoic-quote", 0u, inner, endPos)) return;
+  std::string s = decodeMorningHtmlText(inner);
+  trimMorningText(s);
+  outQuote = std::move(s);
 }
 
 }  // namespace x4c

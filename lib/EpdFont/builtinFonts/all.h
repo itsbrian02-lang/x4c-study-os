@@ -20,4 +20,5 @@
 #include <builtinFonts/bitter_10_regular.h>
 #include <builtinFonts/bitter_12_bold.h>
 #include <builtinFonts/bitter_12_regular.h>
+#include <builtinFonts/bitter_6_regular.h>
 #include <builtinFonts/bitter_8_regular.h>

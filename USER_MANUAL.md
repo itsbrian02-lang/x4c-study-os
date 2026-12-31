@@ -1,6 +1,11 @@
-# X4C Study OS v2.4.0 — Owner's Guide
+# X4C Study OS v2.4.1 — Owner's Guide
 
-Welcome to **X4C Study OS v2.4.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.4.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.4.1
+
+- **Crisp 6pt Bitter Micro-Press Typography (`PRESS_FONT_ID`)**: Added built-in 1-bit `bitter_6_regular.h` (`SemiBold 600`, `15px` line height) exclusively for high-density **Morning Edition** broadsheet metadata and columns while keeping `12pt` masthead, `10pt` lead headline, and `8pt` section headers.
+- **Refined Broadsheet Preview Layout**: Removed the redundant `"PRESS READ TO OPEN ISSUE"` colophon line and heavy solid-black header bars inside the newspaper, aligned the horizontal fold crease exactly to the engraved plate notches, stripped duplicate `"TUCSON"` from the weather sub-strip, added `toc.ncx` de-duplicated top-up for all **4 briefing stories**, added Stoic quote snippets with unclipped attribution (`— Marcus Aurelius`) inside a light-header double-rule card, and expanded `INSIDE` to all **6 sections** with crisp dot leaders.
 
 ## What's New in v2.4.0
 

@@ -130,6 +130,9 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
 EpdFont smallFont(&bitter_8_regular);
 EpdFontFamily smallFontFamily(8, &smallFont);
 
+EpdFont pressFont(&bitter_6_regular);
+EpdFontFamily pressFontFamily(6, &pressFont);
+
 EpdFont ui10RegularFont(&bitter_10_regular);
 EpdFont ui10BoldFont(&bitter_10_bold);
 EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
@@ -709,6 +712,7 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
   renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
   renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+  renderer.insertFont(PRESS_FONT_ID, pressFontFamily);
 
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 

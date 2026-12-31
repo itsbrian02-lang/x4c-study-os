@@ -8,6 +8,7 @@
 #define UI_10_FONT_ID (-1456746489)
 #define UI_12_FONT_ID (-1598112299)
 #define SMALL_FONT_ID (-387590327)
+#define PRESS_FONT_ID (-1595172080)
 
 // Font ID 0 is reserved as the "not found" sentinel.
 // Guard against any hash accidentally producing 0.
@@ -18,3 +19,4 @@ static_assert(NOTOSANS_18_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_10_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(UI_12_FONT_ID != 0, "Font ID collision with sentinel");
 static_assert(SMALL_FONT_ID != 0, "Font ID collision with sentinel");
+static_assert(PRESS_FONT_ID != 0, "Font ID collision with sentinel");

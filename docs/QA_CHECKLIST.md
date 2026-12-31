@@ -1,8 +1,8 @@
-# X4C Study OS v2.4.0 — QA Checklist
+# X4C Study OS v2.4.1 — QA Checklist
 
 ## Automated Pre-Release Gates (CI + Local)
 
-- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.4.0` matching committed `HEAD`.
+- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.4.1` matching committed `HEAD`.
 - [ ] `python -m py_compile scripts/*.py tools/*.py tools/sim/*.py` exits `0`.
 - [ ] `python scripts/test_prune_x4c_deps.py` exits `0`.
 - [ ] `python scripts/use_ccache.py --self-test` exits `0`.
@@ -18,7 +18,7 @@
 ## On-Device Hardware Verification (Xteink X4 Classic)
 
 ### Boot, Polarity & `01..05` Home Front Page
-- [ ] Boot splash renders `v2.4.0 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
+- [ ] Boot splash renders `v2.4.1 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
 - [ ] Home & OS top bars are optically vertically centered (cap-height aligned to bar midline for title, streak flame, clock, pill badges, and battery glyph).
 - [ ] `Activity::PolarityMode` cleanly switches between `HardwareInvert`, `NativePalette`, and `FramebufferInvert` with zero double-inversion across all screens and popups.
 - [ ] Header shows `X4C // OS` left, NO floating center `3D` token, live `HH:MM` + crisp 3-segment battery meter + percentage right.
@@ -38,10 +38,10 @@
 - [ ] `04 STATS` opens immediately with real `WEEK`/`30D`/`YEAR`/`BOOKS`/`CARDS` data (never zeroed until `CARDS`), cycles all 5 tabs and returns to caller (`Home` or `STUDY`); `BOOKS` cycles `TIME`/`RATE`/`RECENT` sort on Hold `Next`; `CARDS` reflects real `STLG v1` streak, retention, reviews, study time, `A/H/G/E` bar, and 7-day study activity.
 - [ ] Built-in UI uses **Bitter** slab-serif (`SemiBold 600` / `ExtraBold 800`) across `8/10/12pt` with zero clipping or top-bar/footer drift, and Home Quick Command (`TOGGLE NIGHT INK`) fits cleanly inside the `376px` overlay.
 - [ ] `01 BOOKS` `GENRE` tab shows clean canonical genres (zero `Epub3`, `sci_history`, `sci_culture`, `Non-Fiction`, or `Uncategorized` buckets) and properly capitalized titles/authors.
-- [ ] `02 NEWS` renders the 3-sheet fanned **Morning Edition** broadsheet preview with stippled cast shadow, framed `TUCSON, AZ` / `NO. <doy> · FINAL` ear boxes, diamond-flanked centered masthead, thick-thin folio rules, Tucson weather ticker, `[ LEAD STORY ]` + wire desk credit, full lead headline + deck, horizontal dashed fold crease, `THE BRIEFING` diamond-bullet column, double-bordered `DAILY STOIC` card with attribution, dot-leader `INSIDE` directory (all 5 sections), and flanked colophon.
+- [ ] `02 NEWS` renders the `448×608` engraved `morning_paper.bin` plate with 4-tier Bitter typography (`12pt` masthead, `10pt` lead, `8pt` headers, `6pt` micro-copy `PRESS_FONT_ID`), notch-aligned fold crease, city-stripped weather strip, framed `[LEAD STORY]` left-stripe kicker + wire credit, lead-deck teaser, **4/4** `THE BRIEFING` stories, light-header double-rule `DAILY STOIC` card with quote & unclipped attribution (`— Marcus Aurelius`), and all **6/6** dot-leader `INSIDE` sections; no redundant `"PRESS READ TO OPEN ISSUE"` colophon.
 - [ ] Omnibus books (e.g., Hitchhiker's 5-book anthology) switch cover plate, sub-book title, woodcut icon, `Book X/N`, and `BKLD v2` completion immediately upon entering each volume's real EPUB spine boundary (auto-resolved from `book.bin` TOC or explicit `title|spine` in `.breaks`), including after brief visits/TOC jumps.
 - [ ] `02 NEWS` streams the `448×608` engraved `morning_paper.bin` plate (Sonoran rising sun crest, double Oxford rules, fold notches, fanned edges) in both Paper Classic and Night Ink with live Bitter content aligned cleanly inside the cleared bed; `03 STUDY -> Decks` shows `study_vignette.bin` and `05 SYSTEM -> Diagnostics` shows `system_vignette.bin` when room permits.
-- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.4.0`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
+- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.4.1`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
 - [ ] **USB Drive**: unplugging the USB cable exits automatically within ~1 s (VBUS debounce), Hold `Back` (`650ms`) safely disconnects while connected, and returning to Home performs a clean refresh with no leftover `"USB Drive"` ghosting.
 - [ ] `05 SYSTEM -> Device & Network` opens `General`, `Library`, and `Network` popups cleanly in both Paper Classic and Night Ink.
 - [ ] Home Quick Command `Sleep Now` enters real deep sleep and preserves `QUICK_RESUME` / `TRANSPARENT_*` sleep frames.

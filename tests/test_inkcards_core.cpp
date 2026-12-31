@@ -1229,6 +1229,32 @@ void testMorningEditionBoilerplateFilter() {
   TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-30.epub", today));
   TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2027-01-02.epub", today));
   TEST_CHECK(!x4c::shouldArchiveMorningEdition("Morning_Edition_2026-12-01.txt", today));
+
+  TEST_CHECK(x4c::stripMorningWeatherCity("TUCSON \xC2\xB7 60\xC2\xB0" "F (73\xC2\xB0 / 40\xC2\xB0) \xC2\xB7 RAIN 0%") ==
+             "60\xC2\xB0" "F (73\xC2\xB0 / 40\xC2\xB0) \xC2\xB7 RAIN 0%");
+  TEST_CHECK(x4c::stripMorningWeatherCity("tucson - 55F") == "55F");
+  TEST_CHECK(x4c::stripMorningWeatherCity("PHOENIX - 80F") == "PHOENIX - 80F");
+
+  TEST_CHECK(x4c::morningHeadlineDedupKey("Blizzard conditions and flooding hit California while...") ==
+             x4c::morningHeadlineDedupKey("Blizzard conditions and flooding hit California while southern"));
+  TEST_CHECK(x4c::morningHeadlineDedupKey("Russia & Ukraine! 2-day") == "russiaukraine2day");
+
+  std::string stoicQuote;
+  x4c::extractStoicQuote("<blockquote class=\"stoic-quote\"><p>\xE2\x80\x9CStop wandering about!\xE2\x80\x9D</p></blockquote>",
+                         stoicQuote);
+  TEST_CHECK(stoicQuote == "\xE2\x80\x9CStop wandering about!\xE2\x80\x9D");
+
+  x4c::MorningFrontMeta fm6;
+  const std::string front6 =
+      "<div class=\"index-row\"><a>I. Front Page</a><span class=\"count-note\">(6)</span></div>"
+      "<div class=\"index-row\"><a>II. Tucson &amp; AZ</a><span class=\"count-note\">(5)</span></div>"
+      "<div class=\"index-row\"><a>III. Tech &amp; AI</a><span class=\"count-note\">(4)</span></div>"
+      "<div class=\"index-row\"><a>IV. Science &amp; Ideas</a><span class=\"count-note\">(5)</span></div>"
+      "<div class=\"index-row\"><a>V. Economics</a><span class=\"count-note\">(5)</span></div>"
+      "<div class=\"index-row\"><a>VI. Sports</a><span class=\"count-note\">(4)</span></div>";
+  x4c::extractMorningFrontMeta(front6, fm6);
+  TEST_CHECK(fm6.sections.size() == 6u);
+  TEST_CHECK(fm6.sections[5].name == "Sports" && fm6.sections[5].count == "4");
 }
 
 void testSanitizeYearlyBucketsPreservesHistory() {

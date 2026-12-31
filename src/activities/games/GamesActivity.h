@@ -128,6 +128,7 @@ class GamesActivity final : public Activity {
   std::string cachedEdKicker;
   std::string cachedEdLeadDeck;
   std::string cachedEdStoic;
+  std::string cachedEdStoicQuote;
   std::string cachedEdStoicAttr;
   std::vector<std::string> cachedEdSections;
   std::vector<std::string> cachedEdSectionCounts;

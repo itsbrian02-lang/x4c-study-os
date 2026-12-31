@@ -513,6 +513,7 @@ void GamesActivity::refreshMorningHeadlines() {
   cachedEdKicker.clear();
   cachedEdLeadDeck.clear();
   cachedEdStoic.clear();
+  cachedEdStoicQuote.clear();
   cachedEdStoicAttr.clear();
   cachedEdSections.clear();
   cachedEdSectionCounts.clear();
@@ -542,14 +543,13 @@ void GamesActivity::refreshMorningHeadlines() {
         cachedHeadlines.push_back(inkcards::utf8Truncate(b, 120u));
       }
       for (const auto& sec : fm.sections) {
-        if (cachedEdSections.size() >= 5u) break;
+        if (cachedEdSections.size() >= 6u) break;
         cachedEdSections.push_back(inkcards::utf8Truncate(sec.name, 24u));
         cachedEdSectionCounts.push_back(sec.count);
       }
     }
   }
 
-  const bool haveFrontHeadlines = !fm.leadHeadline.empty();
   const bool haveFrontSections = !fm.sections.empty();
   const int tocN = edEpub.getTocItemsCount();
   for (int ti = 0; ti < tocN; ++ti) {
@@ -561,7 +561,7 @@ void GamesActivity::refreshMorningHeadlines() {
       continue;
     }
     if (x4c::extractRomanSectionTitle(entry.title, extracted)) {
-      if (!haveFrontSections && cachedEdSections.size() < 5u) {
+      if (!haveFrontSections && cachedEdSections.size() < 6u) {
         cachedEdSections.push_back(inkcards::utf8Truncate(extracted, 24u));
         cachedEdSectionCounts.emplace_back();
       }
@@ -572,8 +572,18 @@ void GamesActivity::refreshMorningHeadlines() {
     x4c::trimMorningText(clean);
     if (clean.empty()) continue;
     ++cachedEdStoryCount;
-    if (!haveFrontHeadlines && static_cast<int>(cachedHeadlines.size()) < kMaxHeadlines) {
-      cachedHeadlines.push_back(inkcards::utf8Truncate(clean, 120u));
+    if (static_cast<int>(cachedHeadlines.size()) < kMaxHeadlines) {
+      const std::string key = x4c::morningHeadlineDedupKey(clean);
+      bool dup = key.empty();
+      if (!dup) {
+        for (const auto& existing : cachedHeadlines) {
+          if (x4c::morningHeadlineDedupKey(existing) == key) {
+            dup = true;
+            break;
+          }
+        }
+      }
+      if (!dup) cachedHeadlines.push_back(inkcards::utf8Truncate(clean, 120u));
     }
   }
 
@@ -584,6 +594,10 @@ void GamesActivity::refreshMorningHeadlines() {
       if (raw != nullptr) {
         const std::string stoicHtml(reinterpret_cast<const char*>(raw), stoicSz);
         std::free(raw);
+        x4c::extractStoicQuote(stoicHtml, cachedEdStoicQuote);
+        if (!cachedEdStoicQuote.empty()) {
+          cachedEdStoicQuote = inkcards::utf8Truncate(cachedEdStoicQuote, 140u);
+        }
         x4c::extractStoicAttribution(stoicHtml, cachedEdStoicAttr);
         if (!cachedEdStoicAttr.empty()) {
           cachedEdStoicAttr = inkcards::utf8Truncate(cachedEdStoicAttr, 28u);
@@ -1385,6 +1399,8 @@ void GamesActivity::render(RenderLock&&) {
       }
 
       const auto& selEd = morningEditions[static_cast<size_t>(morningSel)];
+      const int pressLh = renderer.getLineHeight(PRESS_FONT_ID);
+      const int pressStep = pressLh;
       const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
       const int ui10Lh = renderer.getLineHeight(UI_10_FONT_ID);
       const int ui12Lh = renderer.getLineHeight(UI_12_FONT_ID);
@@ -1408,11 +1424,10 @@ void GamesActivity::render(RenderLock&&) {
       int cardY = plateY;
       int cardW = kPlateW;
       int cardH = kPlateH;
-      int innerX = plateX + kBedX0 + 6;
-      int innerCardW = (kBedX1 - kBedX0) - 12;  // 343
-      const int earY_pad = 1;
-      int earY = plateY + kBedY0 + earY_pad;
-      int colophonTopY = plateY + kBedY1 - (smallLh + 10);
+      int innerX = plateX + kBedX0 + 4;
+      int innerCardW = (kBedX1 - kBedX0) - 8;  // 347
+      int earY = plateY + kBedY0;
+      int bedBottomY = plateY + kBedY1 - 4;
       int foldX0 = plateX + kBedX0 + 2;
       int foldX1 = plateX + kBedX1 - 2;
 
@@ -1439,35 +1454,35 @@ void GamesActivity::render(RenderLock&&) {
         renderer.fillRect(cardX, cardY, cardW, cardH, p.bg);
         renderer.drawRect(cardX, cardY, cardW, cardH, 2, p.ink);
 
-        innerX = cardX + 14;
-        innerCardW = cardW - 28;
+        innerX = cardX + 12;
+        innerCardW = cardW - 24;
         renderer.fillRect(innerX, cardY + 11, innerCardW, 3, p.ink);
         renderer.fillRect(innerX, cardY + 16, innerCardW, 1, p.ink);
         earY = cardY + 20;
-        colophonTopY = cardY + cardH - (smallLh + 13);
+        bedBottomY = cardY + cardH - 10;
         foldX0 = cardX + 2;
         foldX1 = cardX + cardW - 2;
       }
 
-      // Framed front-page ear boxes + centered diamond printer ornament
-      const int earH = smallLh + 3;
+      // Framed front-page ear boxes in crisp 6pt Bitter + centered diamond printer ornament
+      const int earH = pressLh + 2;
       const char* leftEar = "TUCSON, AZ";
-      const int lEarTw = renderer.getTextWidth(SMALL_FONT_ID, leftEar, EpdFontFamily::BOLD);
-      const int lEarW = lEarTw + 12;
+      const int lEarTw = renderer.getTextWidth(PRESS_FONT_ID, leftEar);
+      const int lEarW = lEarTw + 10;
       renderer.drawRect(innerX, earY, lEarW, earH, 1, p.ink);
-      renderer.drawText(SMALL_FONT_ID, innerX + 6, earY + 2, leftEar, p.ink, EpdFontFamily::BOLD);
+      renderer.drawText(PRESS_FONT_ID, innerX + 5, earY + 1, leftEar, p.ink);
 
       const uint16_t doy = x4c::morningEditionDayOfYear(selEd.dateIso);
       std::string rightEar = selEd.archived ? "ARCHIVE" : (morningSel == 0 ? "FINAL ED." : "DAILY ED.");
       if (doy > 0u) rightEar = "NO. " + std::to_string(doy) + " · " + (selEd.archived ? "ARCH" : "FINAL");
-      const int rEarTw = renderer.getTextWidth(SMALL_FONT_ID, rightEar.c_str(), EpdFontFamily::BOLD);
-      const int rEarW = rEarTw + 12;
+      const int rEarTw = renderer.getTextWidth(PRESS_FONT_ID, rightEar.c_str());
+      const int rEarW = rEarTw + 10;
       const int rEarX = innerX + innerCardW - rEarW;
       renderer.drawRect(rEarX, earY, rEarW, earH, 1, p.ink);
-      renderer.drawText(SMALL_FONT_ID, rEarX + 6, earY + 2, rightEar.c_str(), p.ink, EpdFontFamily::BOLD);
+      renderer.drawText(PRESS_FONT_ID, rEarX + 5, earY + 1, rightEar.c_str(), p.ink);
 
-      const int earGapL = innerX + lEarW + 10;
-      const int earGapR = rEarX - 10;
+      const int earGapL = innerX + lEarW + 8;
+      const int earGapR = rEarX - 8;
       if (earGapR - earGapL >= 28) {
         const int earCx = (earGapL + earGapR) / 2;
         const int earCy = earY + earH / 2;
@@ -1477,7 +1492,7 @@ void GamesActivity::render(RenderLock&&) {
       }
 
       // Broadsheet masthead flanked by diamond ornaments
-      const int mastY = earY + earH + 2;
+      const int mastY = earY + earH + 1;
       const char* mastText = "THE MORNING EDITION";
       const int mastW = renderer.getTextWidth(UI_12_FONT_ID, mastText, EpdFontFamily::BOLD);
       const int mastX = innerX + std::max(0, (innerCardW - mastW) / 2);
@@ -1488,118 +1503,133 @@ void GamesActivity::render(RenderLock&&) {
       }
 
       // Double-ruled dateline folio strip (1px top, thick-thin 2px+1px bottom)
-      const int dlRuleY = mastY + ui12Lh + 3;
+      const int dlRuleY = mastY + ui12Lh + 1;
       renderer.fillRect(innerX, dlRuleY, innerCardW, 1, p.ink);
       std::string dlText = cachedEdDateline;
       if (dlText.empty()) {
         dlText = selEd.label;
         if (cachedEdStoryCount > 0) dlText += "  ·  " + std::to_string(cachedEdStoryCount) + " STORIES";
       }
-      const std::string dlShown =
-          renderer.truncatedText(SMALL_FONT_ID, dlText.c_str(), innerCardW - 8, EpdFontFamily::BOLD);
-      const int dlW = renderer.getTextWidth(SMALL_FONT_ID, dlShown.c_str(), EpdFontFamily::BOLD);
-      renderer.drawText(SMALL_FONT_ID, innerX + std::max(0, (innerCardW - dlW) / 2), dlRuleY + 3, dlShown.c_str(),
-                        p.ink, EpdFontFamily::BOLD);
-      const int dlBotY = dlRuleY + smallLh + 5;
+      const std::string dlShown = renderer.truncatedText(PRESS_FONT_ID, dlText.c_str(), innerCardW - 8);
+      const int dlW = renderer.getTextWidth(PRESS_FONT_ID, dlShown.c_str());
+      renderer.drawText(PRESS_FONT_ID, innerX + std::max(0, (innerCardW - dlW) / 2), dlRuleY + 2, dlShown.c_str(),
+                        p.ink);
+      const int dlBotY = dlRuleY + pressLh + 3;
       renderer.fillRect(innerX, dlBotY, innerCardW, 2, p.ink);
-      renderer.fillRect(innerX, dlBotY + 4, innerCardW, 1, p.ink);
+      renderer.fillRect(innerX, dlBotY + 3, innerCardW, 1, p.ink);
 
-      int curY = dlBotY + 7;
-      if (!cachedEdWeather.empty()) {
-        const std::string wxShown =
-            renderer.truncatedText(SMALL_FONT_ID, cachedEdWeather.c_str(), innerCardW - 8, EpdFontFamily::REGULAR);
-        const int wxW = renderer.getTextWidth(SMALL_FONT_ID, wxShown.c_str(), EpdFontFamily::REGULAR);
-        renderer.drawText(SMALL_FONT_ID, innerX + std::max(0, (innerCardW - wxW) / 2), curY, wxShown.c_str(), p.ink,
-                          EpdFontFamily::REGULAR);
-        curY += smallLh + 3;
+      int curY = dlBotY + 6;
+      const std::string wxClean = x4c::stripMorningWeatherCity(cachedEdWeather);
+      if (!wxClean.empty()) {
+        const std::string wxShown = renderer.truncatedText(PRESS_FONT_ID, wxClean.c_str(), innerCardW - 40);
+        const int wxW = renderer.getTextWidth(PRESS_FONT_ID, wxShown.c_str());
+        const int wxX = innerX + std::max(0, (innerCardW - wxW) / 2);
+        renderer.drawText(PRESS_FONT_ID, wxX, curY, wxShown.c_str(), p.ink);
+        if (wxX - innerX >= 22) {
+          const int wxMidY = curY + pressLh / 2;
+          renderer.fillRect(wxX - 20, wxMidY, 14, 1, p.ink);
+          renderer.fillRect(wxX + wxW + 6, wxMidY, 14, 1, p.ink);
+        }
+        curY += pressLh + 2;
         renderer.fillRect(innerX, curY, innerCardW, 1, p.ink);
-        curY += 6;
+        curY += 5;
       } else {
-        curY += 3;
+        curY += 2;
       }
 
       const int hCount = static_cast<int>(cachedHeadlines.size());
       if (hCount > 0) {
-        // Above-the-fold LEAD STORY banner + real wire desk credit
-        const int pillW = x4c::drawPillTag(renderer, SMALL_FONT_ID, innerX, curY, "LEAD STORY", p.ink, p.bg, 7, 3);
+        // Refined editorial kicker box (1px frame + 3px left accent bar, light interior) + wire credit
+        const int kickerH = pressLh + 2;
+        const int kTw = renderer.getTextWidth(PRESS_FONT_ID, "LEAD STORY");
+        const int kBoxW = kTw + 14;
+        renderer.drawRect(innerX, curY, kBoxW, kickerH, 1, p.ink);
+        renderer.fillRect(innerX, curY, 3, kickerH, p.ink);
+        renderer.drawText(PRESS_FONT_ID, innerX + 8, curY + 1, "LEAD STORY", p.ink);
+
         std::string rightCredit = cachedEdKicker;
         if (rightCredit.empty() && cachedEdStoryCount > 0) {
           rightCredit = std::to_string(cachedEdStoryCount) + " ITEMS";
         }
         if (!rightCredit.empty()) {
-          const int availCrW = innerCardW - pillW - 12;
+          const int availCrW = innerCardW - kBoxW - 10;
           if (availCrW > 40) {
-            const std::string crShown =
-                renderer.truncatedText(SMALL_FONT_ID, rightCredit.c_str(), availCrW, EpdFontFamily::REGULAR);
-            const int crW = renderer.getTextWidth(SMALL_FONT_ID, crShown.c_str(), EpdFontFamily::REGULAR);
-            renderer.drawText(SMALL_FONT_ID, innerX + innerCardW - crW, curY + 3, crShown.c_str(), p.ink,
-                              EpdFontFamily::REGULAR);
+            const std::string crShown = renderer.truncatedText(PRESS_FONT_ID, rightCredit.c_str(), availCrW);
+            const int crW = renderer.getTextWidth(PRESS_FONT_ID, crShown.c_str());
+            renderer.drawText(PRESS_FONT_ID, innerX + innerCardW - crW, curY + 1, crShown.c_str(), p.ink);
           }
         }
-        curY += smallLh + 10;
+        curY += kickerH + 4;
+
+        // Lead headline (Bitter 10pt Bold, tight editorial leading)
+        const int leadStep = std::max(22, ui10Lh - 1);
+        const int targetFoldY = drewPaperPlate ? (plateY + 295) : (curY + 100);
         const auto leadLines =
             renderer.wrappedText(UI_10_FONT_ID, cachedHeadlines[0].c_str(), innerCardW, 3);
         for (const auto& ln : leadLines) {
-          if (curY + ui10Lh > colophonTopY - 120) break;
+          if (curY + leadStep > targetFoldY - 4) break;
           renderer.drawText(UI_10_FONT_ID, innerX, curY, ln.c_str(), p.ink, EpdFontFamily::BOLD);
-          curY += ui10Lh;
+          curY += leadStep;
         }
 
-        // Optional real lead deck excerpt when vertical room allows below-the-fold grid to breathe
-        const int deckRoom = colophonTopY - 8 - curY;
-        if (!cachedEdLeadDeck.empty() && deckRoom >= 210) {
-          curY += 5;
-          renderer.fillRect(innerX + (innerCardW - 36) / 2, curY, 36, 1, p.ink);
-          curY += 5;
-          const auto deckLines = renderer.wrappedText(SMALL_FONT_ID, cachedEdLeadDeck.c_str(), innerCardW, 2);
-          for (const auto& dln : deckLines) {
-            if (colophonTopY - 8 - (curY + smallLh) < 150) break;
-            renderer.drawText(SMALL_FONT_ID, innerX, curY, dln.c_str(), p.ink, EpdFontFamily::REGULAR);
-            curY += smallLh;
+        // Real lead-deck excerpt right above the fold (1 or 2 lines of crisp 6pt Bitter)
+        if (!cachedEdLeadDeck.empty()) {
+          const int availDeckH = targetFoldY - (curY + 2);
+          const int deckMaxLines = (availDeckH >= 29) ? 2 : (availDeckH >= 16 ? 1 : 0);
+          if (deckMaxLines > 0) {
+            curY += 2;
+            const auto deckLines = renderer.wrappedText(PRESS_FONT_ID, cachedEdLeadDeck.c_str(), innerCardW, deckMaxLines);
+            for (const auto& dln : deckLines) {
+              if (curY + 14 > targetFoldY - 1) break;
+              renderer.drawText(PRESS_FONT_ID, innerX, curY, dln.c_str(), p.ink);
+              curY += 14;
+            }
           }
         }
 
-        // Realistic horizontal paper fold crease spanning front sheet printing bed
-        curY += 8;
+        // Horizontal paper fold crease aligned directly with plate fold notches (plateY + 295 = 431)
+        const int maxFoldY = bedBottomY - 180;
+        const int foldY = std::min(maxFoldY, drewPaperPlate ? std::max(curY + 3, plateY + 295) : (curY + 6));
         for (int fx = foldX0; fx < foldX1; fx += 7) {
           const int segW = std::min(3, foldX1 - fx);
-          renderer.fillRect(fx, curY, segW, 1, p.ink);
+          renderer.fillRect(fx, foldY, segW, 1, p.ink);
         }
         for (int fx = foldX0 + 2; fx < foldX1; fx += 4) {
-          renderer.drawPixel(fx, curY + 2, p.ink);
+          renderer.drawPixel(fx, foldY + 2, p.ink);
         }
-        curY += 9;
+        curY = foldY + 6;
 
         // Below-the-fold 2-column broadsheet grid (54% briefing / 46% stoic & directory)
-        const int bodyH = colophonTopY - 6 - curY;
+        const int bodyH = bedBottomY - curY;
         if (bodyH >= 48) {
           const bool hasRightRail = (!cachedEdStoic.empty() || !cachedEdSections.empty());
           const int colGap = hasRightRail ? 12 : 0;
           const int leftColW = hasRightRail ? ((innerCardW - colGap) * 54 / 100) : innerCardW;
           const int rightColX = innerX + leftColW + colGap;
           const int rightColW = innerCardW - leftColW - colGap;
-          const int tightSmallStep = std::max(14, smallLh - 2);
 
-          // Left column: THE BRIEFING with thick-thin rule & rotated diamond bullets
-          renderer.drawText(SMALL_FONT_ID, innerX, curY, "THE BRIEFING", p.ink, EpdFontFamily::BOLD);
+          // Left column: THE BRIEFING (8pt header + up to 4 stories in crisp 6pt Bitter)
+          renderer.drawText(SMALL_FONT_ID, innerX, curY, "THE BRIEFING", p.ink);
           renderer.fillRect(innerX, curY + smallLh + 1, leftColW, 2, p.ink);
           renderer.fillRect(innerX, curY + smallLh + 4, leftColW, 1, p.ink);
-          int ly = curY + smallLh + 8;
-          const int maxBriefLines = (drewPaperPlate || hCount > 4) ? 2 : 3;
+          int ly = curY + smallLh + 9;
+          const int maxBriefLines = 3;
           for (int hi = 1; hi < hCount && hi <= 4; ++hi) {
-            if (ly + tightSmallStep > colophonTopY - 6) break;
-            drawPrinterDiamond(renderer, innerX + 3, ly + smallLh / 2, 2, p.ink);
             const auto bLines =
-                renderer.wrappedText(SMALL_FONT_ID, cachedHeadlines[static_cast<size_t>(hi)].c_str(),
-                                     leftColW - 11, maxBriefLines);
+                renderer.wrappedText(PRESS_FONT_ID, cachedHeadlines[static_cast<size_t>(hi)].c_str(),
+                                     leftColW - 10, maxBriefLines);
+            if (bLines.empty()) continue;
+            const int minNeededH = std::min(2, static_cast<int>(bLines.size())) * pressStep;
+            if (ly + minNeededH > bedBottomY) break;
+            drawPrinterDiamond(renderer, innerX + 3, ly + pressLh / 2, 2, p.ink);
             for (const auto& bln : bLines) {
-              if (ly + tightSmallStep > colophonTopY - 6) break;
-              renderer.drawText(SMALL_FONT_ID, innerX + 11, ly, bln.c_str(), p.ink, EpdFontFamily::REGULAR);
-              ly += tightSmallStep;
+              if (ly + pressStep > bedBottomY) break;
+              renderer.drawText(PRESS_FONT_ID, innerX + 10, ly, bln.c_str(), p.ink);
+              ly += pressStep;
             }
-            if (hi < hCount - 1 && hi < 4 && ly + 12 < colophonTopY - 6) {
-              ly += 5;
-              const int dashW = std::max(28, (leftColW * 40) / 100);
+            if (hi < hCount - 1 && hi < 4 && ly + 10 + pressStep * 2 <= bedBottomY) {
+              ly += 4;
+              const int dashW = std::max(28, (leftColW * 36) / 100);
               renderer.fillRect(innerX + (leftColW - dashW) / 2, ly, dashW, 1, p.ink);
               ly += 5;
             }
@@ -1609,57 +1639,78 @@ void GamesActivity::render(RenderLock&&) {
             // Vertical column rule
             renderer.fillRect(innerX + leftColW + colGap / 2, curY, 1, bodyH, p.ink);
             int ry = curY;
+            const int secRowStep = pressLh;
+            const int insideReserve = cachedEdSections.empty()
+                                          ? 0
+                                          : (smallLh + 7 + static_cast<int>(cachedEdSections.size()) * secRowStep + 4);
+
             if (!cachedEdStoic.empty()) {
-              const int stoicMaxLines = drewPaperPlate ? 2 : 3;
-              const auto sLines = renderer.wrappedText(SMALL_FONT_ID, cachedEdStoic.c_str(), rightColW - 14, stoicMaxLines);
+              const int boxInnerW = rightColW - 12;
+              const auto sTitleLines = renderer.wrappedText(PRESS_FONT_ID, cachedEdStoic.c_str(), boxInnerW, 2);
               const bool showAttr = !cachedEdStoicAttr.empty();
-              const int attrH = showAttr ? tightSmallStep : 0;
-              const int boxH = smallLh + 7 + static_cast<int>(sLines.size()) * tightSmallStep + attrH + 4;
-              if (ry + boxH <= colophonTopY - 6) {
-                // Double-bordered DAILY STOIC box
+              const int attrH = showAttr ? pressStep : 0;
+              const int baseBoxH = (smallLh + 5) + 4 + static_cast<int>(sTitleLines.size()) * pressStep + attrH + 5;
+              std::vector<std::string> qLines;
+              int qH = 0;
+              if (!cachedEdStoicQuote.empty() && ry + baseBoxH + pressStep * 2 + 4 + insideReserve <= bedBottomY) {
+                qLines = renderer.wrappedText(PRESS_FONT_ID, cachedEdStoicQuote.c_str(), boxInnerW, 2);
+                if (!qLines.empty()) qH = static_cast<int>(qLines.size()) * pressStep + 4;
+              } else if (!cachedEdStoicQuote.empty() && ry + baseBoxH + pressStep + 4 + insideReserve <= bedBottomY) {
+                qLines = renderer.wrappedText(PRESS_FONT_ID, cachedEdStoicQuote.c_str(), boxInnerW, 1);
+                if (!qLines.empty()) qH = static_cast<int>(qLines.size()) * pressStep + 4;
+              }
+              const int boxH = baseBoxH + qH;
+              if (ry + boxH <= bedBottomY - 4) {
+                // Double-bordered light-header DAILY STOIC editorial card
                 renderer.drawRect(rightColX, ry, rightColW, boxH, 1, p.ink);
                 renderer.drawRect(rightColX + 2, ry + 2, rightColW - 4, boxH - 4, 1, p.ink);
-                renderer.fillRect(rightColX + 1, ry + 1, rightColW - 2, smallLh + 4, p.ink);
-                renderer.drawText(SMALL_FONT_ID, rightColX + 7, ry + 2, "DAILY STOIC", p.bg, EpdFontFamily::BOLD);
+                const char* stoicHdr = "DAILY STOIC";
+                const int shW = renderer.getTextWidth(SMALL_FONT_ID, stoicHdr);
+                renderer.drawText(SMALL_FONT_ID, rightColX + std::max(4, (rightColW - shW) / 2), ry + 3, stoicHdr,
+                                  p.ink);
+                renderer.fillRect(rightColX + 5, ry + smallLh + 3, rightColW - 10, 1, p.ink);
                 int sy = ry + smallLh + 7;
-                for (const auto& sln : sLines) {
-                  renderer.drawText(SMALL_FONT_ID, rightColX + 7, sy, sln.c_str(), p.ink, EpdFontFamily::REGULAR);
-                  sy += tightSmallStep;
+                for (const auto& sln : sTitleLines) {
+                  renderer.drawText(PRESS_FONT_ID, rightColX + 6, sy, sln.c_str(), p.ink);
+                  sy += pressStep;
+                }
+                if (!qLines.empty()) {
+                  sy += 1;
+                  renderer.fillRect(rightColX + 20, sy, std::max(24, rightColW - 40), 1, p.ink);
+                  sy += 3;
+                  for (const auto& qln : qLines) {
+                    renderer.drawText(PRESS_FONT_ID, rightColX + 6, sy, qln.c_str(), p.ink);
+                    sy += pressStep;
+                  }
                 }
                 if (showAttr) {
-                  const std::string attrShown =
-                      renderer.truncatedText(SMALL_FONT_ID, cachedEdStoicAttr.c_str(), rightColW - 14,
-                                             EpdFontFamily::REGULAR);
-                  const int aw = renderer.getTextWidth(SMALL_FONT_ID, attrShown.c_str(), EpdFontFamily::REGULAR);
-                  renderer.drawText(SMALL_FONT_ID, rightColX + rightColW - 7 - aw, sy, attrShown.c_str(), p.ink,
-                                    EpdFontFamily::REGULAR);
+                  const std::string attrShown = renderer.truncatedText(PRESS_FONT_ID, cachedEdStoicAttr.c_str(), boxInnerW);
+                  const int aw = renderer.getTextWidth(PRESS_FONT_ID, attrShown.c_str());
+                  renderer.drawText(PRESS_FONT_ID, rightColX + rightColW - 6 - aw, sy, attrShown.c_str(), p.ink);
                 }
                 ry += boxH + 6;
               }
             }
-            if (!cachedEdSections.empty() && ry + smallLh + tightSmallStep < colophonTopY - 4) {
-              renderer.drawText(SMALL_FONT_ID, rightColX, ry, "INSIDE", p.ink, EpdFontFamily::BOLD);
+            if (!cachedEdSections.empty() && ry + smallLh + secRowStep <= bedBottomY) {
+              renderer.drawText(SMALL_FONT_ID, rightColX, ry, "INSIDE", p.ink);
               renderer.fillRect(rightColX, ry + smallLh + 1, rightColW, 2, p.ink);
               renderer.fillRect(rightColX, ry + smallLh + 4, rightColW, 1, p.ink);
               ry += smallLh + 7;
               for (size_t si = 0u; si < cachedEdSections.size(); ++si) {
-                if (ry + tightSmallStep > colophonTopY - 2) break;
+                if (ry + pressLh > bedBottomY) break;
                 const std::string cnt = (si < cachedEdSectionCounts.size()) ? cachedEdSectionCounts[si] : "";
-                const int cntW = cnt.empty()
-                                     ? 0
-                                     : renderer.getTextWidth(SMALL_FONT_ID, cnt.c_str(), EpdFontFamily::BOLD);
-                const int maxNameW = cnt.empty() ? rightColW : std::max(40, rightColW - cntW - 12);
+                const int cntW = cnt.empty() ? 0 : renderer.getTextWidth(PRESS_FONT_ID, cnt.c_str());
+                const int maxNameW = cnt.empty() ? rightColW : std::max(40, rightColW - cntW - 10);
                 const std::string secShown =
-                    renderer.truncatedText(SMALL_FONT_ID, cachedEdSections[si].c_str(), maxNameW,
-                                           EpdFontFamily::REGULAR);
-                renderer.drawText(SMALL_FONT_ID, rightColX, ry, secShown.c_str(), p.ink, EpdFontFamily::REGULAR);
+                    renderer.truncatedText(PRESS_FONT_ID, cachedEdSections[si].c_str(), maxNameW);
+                renderer.drawText(PRESS_FONT_ID, rightColX, ry, secShown.c_str(), p.ink);
                 if (!cnt.empty()) {
-                  const int nameW = renderer.getTextWidth(SMALL_FONT_ID, secShown.c_str(), EpdFontFamily::REGULAR);
+                  const int nameW = renderer.getTextWidth(PRESS_FONT_ID, secShown.c_str());
                   const int cntX = rightColX + rightColW - cntW;
-                  drawDotLeader(renderer, rightColX + nameW + 4, cntX - 4, ry + smallLh - 6, p.ink);
-                  renderer.drawText(SMALL_FONT_ID, cntX, ry, cnt.c_str(), p.ink, EpdFontFamily::BOLD);
+                  drawDotLeader(renderer, rightColX + nameW + 4, cntX - 4, ry + pressLh - 5, p.ink);
+                  renderer.drawText(PRESS_FONT_ID, cntX, ry, cnt.c_str(), p.ink);
                 }
-                ry += tightSmallStep;
+                ry += secRowStep;
               }
             }
           }
@@ -1667,20 +1718,6 @@ void GamesActivity::render(RenderLock&&) {
       } else {
         renderer.drawCenteredText(UI_10_FONT_ID, curY + 24, "Open issue to read today's briefing", p.ink,
                                   EpdFontFamily::REGULAR);
-      }
-
-      // Double hairline colophon rule + flanked instruction
-      renderer.fillRect(innerX, colophonTopY, innerCardW, 1, p.ink);
-      renderer.fillRect(innerX, colophonTopY + 3, innerCardW, 1, p.ink);
-      const char* colText = "PRESS READ TO OPEN ISSUE";
-      const int colW = renderer.getTextWidth(SMALL_FONT_ID, colText, EpdFontFamily::BOLD);
-      const int colX = innerX + std::max(0, (innerCardW - colW) / 2);
-      const int colTextY = colophonTopY + 8;
-      renderer.drawText(SMALL_FONT_ID, colX, colTextY, colText, p.ink, EpdFontFamily::BOLD);
-      if (colX - innerX >= 26) {
-        const int lineY = colTextY + smallLh / 2;
-        renderer.fillRect(colX - 24, lineY, 18, 1, p.ink);
-        renderer.fillRect(colX + colW + 6, lineY, 18, 1, p.ink);
       }
       set("Back", "Read", "Up", "Down");
       break;
