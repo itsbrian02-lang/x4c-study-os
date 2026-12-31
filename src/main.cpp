@@ -363,9 +363,10 @@ constexpr char SLEEP_FRAME_FILE[] = "/.crosspoint/sleep_frame.bin";
 
 static void saveSleepFrameBuffer() {
   HalFile file;
-  if (!Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) return;
-  file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
-  file.close();
+  if (Storage.openFileForWrite("SLP", SLEEP_FRAME_FILE, file)) {
+    file.write(renderer.getFrameBuffer(), renderer.getBufferSize());
+    x4c::safeClose(file);
+  }
 }
 
 static bool loadSleepFrameBuffer() {
@@ -373,7 +374,7 @@ static bool loadSleepFrameBuffer() {
   if (!Storage.openFileForRead("SLP", SLEEP_FRAME_FILE, file)) return false;
   const size_t bufferSize = display.getBufferSize();
   const size_t bytesRead = file.read(display.getFrameBuffer(), bufferSize);
-  file.close();
+  x4c::safeClose(file);
   if (bytesRead != bufferSize) {
     Storage.remove(SLEEP_FRAME_FILE);
     return false;

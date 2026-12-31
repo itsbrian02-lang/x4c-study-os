@@ -1638,6 +1638,34 @@ void testV13CoreRegressions() {
     inkcards::utf8PopBack(pop);
     TEST_CHECK(pop == "ab");
   }
+
+  // 9. splitLegacyOmnibusSeconds() zero-weight safety & omnibus part ledger exclusion.
+  {
+    uint32_t out[16] = {};
+    // Normal partial progress: 1 done + 50% into volume 1 -> weights 1000, 500 -> 2000s, 1000s.
+    inkcards::splitLegacyOmnibusSeconds(3000u, 3u, 0x0001u, 50u, out);
+    TEST_CHECK(out[0] == 2000u && out[1] == 1000u && out[2] == 0u);
+    // done==0, pct==0, parentSeconds>0 must NOT drop time (assigns to volume 0).
+    inkcards::splitLegacyOmnibusSeconds(900u, 4u, 0u, 0u, out);
+    TEST_CHECK(out[0] == 900u && out[1] == 0u && out[2] == 0u && out[3] == 0u);
+    // done==0, pct>=99, parentSeconds>0 splits evenly with remainder on last volume.
+    inkcards::splitLegacyOmnibusSeconds(1000u, 3u, 0u, 100u, out);
+    TEST_CHECK(out[0] == 333u && out[1] == 333u && out[2] == 334u);
+
+    inkcards::BookLedger bl;
+    const uint32_t parentHash = inkcards::BookLedger::computeBookHash("/Books/Omni.epub", "Omni");
+    const uint32_t partHash = inkcards::BookLedger::computeBookHash("#omni:00000001:p1", "");
+    (void)bl.recordSession(parentHash, "Omni", 20u, 1200u, 20810u, 50u, false);
+    bl.addOmnibusPartTime(partHash, "Omni Vol 1", 12u, 600u);
+    TEST_CHECK(bl.setOmnibusPartRating(partHash, "Omni Vol 1", 5u));
+    TEST_CHECK(bl.recordCount() == 1u);
+    TEST_CHECK(bl.finishedCount() == 0u);
+    TEST_CHECK(bl.totalFinishedCredits() == 0u);
+    const auto top = bl.topBooks(10u);
+    TEST_CHECK(top.size() == 1u && top[0].bookHash == parentHash);
+    const auto* partRec = bl.find(partHash);
+    TEST_CHECK(partRec != nullptr && partRec->isOmniPart() && partRec->totalSeconds == 600u && partRec->rating == 5u);
+  }
 }
 
 }  // namespace

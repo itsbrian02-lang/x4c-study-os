@@ -750,10 +750,16 @@ bool InkCardsActivity::saveState() {
   }
   bool rotatedBak = false;
   if (Storage.exists(path.c_str())) {
-    rotatedBak = Storage.replaceFile(path.c_str(), bak.c_str());
-    if (!rotatedBak) {
-      Storage.remove(temp.c_str());
-      return false;
+    FileReader pf;
+    const bool pOpen = Storage.openFileForRead("INK", path, pf.file) && pf.file;
+    const bool primaryValid = pOpen && inkcards::ReviewStore::verifyCrc(pf);
+    x4c::safeClose(pf.file);
+    if (primaryValid) {
+      rotatedBak = Storage.replaceFile(path.c_str(), bak.c_str());
+      if (!rotatedBak) {
+        Storage.remove(temp.c_str());
+        return false;
+      }
     }
   }
   if (!Storage.replaceFile(temp.c_str(), path.c_str())) {
@@ -836,17 +842,24 @@ void InkCardsActivity::loadQuestion() {
     return show(Screen::Results);
   }
   if (!deck->readCard(queue[pos], card)) return fail("Card read error");
-  if (trimAscii(card.back).empty()) return fail("Card has no answer");
+  cloze = inkcards::parseCloze(card.front);
+  const std::string quizAns =
+      (cloze.hasCloze && !trimAscii(cloze.answerText).empty()) ? trimAscii(cloze.answerText) : trimAscii(card.back);
+  if (quizAns.empty()) return fail("Card has no answer");
 
-  std::vector<std::string> wrong = splitHint(card.hint, card.back);
+  std::vector<std::string> wrong = splitHint(card.hint, quizAns);
   if (card.hint.find('|') == std::string::npos) wrong.clear();
   const size_t need = inkcards::alternativesNeeded(mode == Mode::TrueFalse);
   inkcards::DeckCard other;
   auto consider = [&](uint32_t i) {
     if (wrong.size() >= need || !deck->readCard(i, other)) return;
-    const std::string cand = trimAscii(other.back);
+    std::string cand = trimAscii(other.back);
+    if (cand.empty()) {
+      const auto otherCloze = inkcards::parseCloze(other.front);
+      if (otherCloze.hasCloze) cand = trimAscii(otherCloze.answerText);
+    }
     const std::string candKey = lowerAscii(cand);
-    if (cand.empty() || candKey == lowerAscii(trimAscii(card.back))) return;
+    if (cand.empty() || candKey == lowerAscii(quizAns)) return;
     for (const auto& w : wrong) {
       if (lowerAscii(w) == candKey) return;
     }
@@ -859,10 +872,10 @@ void InkCardsActivity::loadQuestion() {
 
   if (mode == Mode::Choice || mode == Mode::Exam) {
     correct = esp_random() % 4;
-    for (int i = 0, w = 0; i < 4; ++i) options[i] = i == correct ? card.back : wrong[w++];
+    for (int i = 0, w = 0; i < 4; ++i) options[i] = i == correct ? quizAns : wrong[w++];
   } else {
     correct = esp_random() % 2;
-    options[0] = correct == 0 ? card.back : wrong[0];
+    options[0] = correct == 0 ? quizAns : wrong[0];
   }
   show(mode == Mode::Exam ? Screen::Exam : Screen::Question);
 }
@@ -1805,7 +1818,8 @@ void InkCardsActivity::render(RenderLock&&) {
       const std::string qCount = std::to_string(pos + 1) + "/" + std::to_string(queue.size());
       x4c::drawStatusBar(renderer, screenW, "QUIZ", "// ACTIVE", qCount.c_str(), nullptr, false, 0u, p, UI_10_FONT_ID,
                          SMALL_FONT_ID);
-      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
+      const std::string qPrompt = cloze.hasCloze ? cloze.maskedPrompt : card.front;
+      y = drawBlock(UI_12_FONT_ID, y, qPrompt, 5, maxBottomY);
       const bool done = screen == Screen::Feedback;
       if (mode == Mode::Choice) {
         for (int i = 0; i < 4; ++i) {
@@ -1827,7 +1841,11 @@ void InkCardsActivity::render(RenderLock&&) {
       if (done) {
         x4c::drawPillTag(renderer, UI_10_FONT_ID, pad, y + 6, chosen == correct ? "CORRECT" : "WRONG", p.ink, p.bg, 8, 3);
         y += 40;
-        if (mode == Mode::TrueFalse && correct == 1) y = drawBlock(UI_10_FONT_ID, y, "Answer: " + card.back, 2, maxBottomY);
+        if (mode == Mode::TrueFalse && correct == 1) {
+          const std::string qAns =
+              (cloze.hasCloze && !trimAscii(cloze.answerText).empty()) ? cloze.answerText : card.back;
+          y = drawBlock(UI_10_FONT_ID, y, "Answer: " + qAns, 2, maxBottomY);
+        }
         if (!card.notes.empty()) drawBlock(SMALL_FONT_ID, y, card.notes, 3, maxBottomY);
         set("Next", "Next", "Next", "Next");
       }
@@ -1842,7 +1860,8 @@ void InkCardsActivity::render(RenderLock&&) {
                          UI_10_FONT_ID, SMALL_FONT_ID);
       x4c::drawSegmentedBar(renderer, pad, y, innerW, 12, rem, exam.limitSeconds(), 20, p.ink);
       y += 28;
-      y = drawBlock(UI_12_FONT_ID, y, card.front, 5, maxBottomY);
+      const std::string exPrompt = cloze.hasCloze ? cloze.maskedPrompt : card.front;
+      y = drawBlock(UI_12_FONT_ID, y, exPrompt, 5, maxBottomY);
       for (int i = 0; i < 4; ++i) {
         const int rowH = 54;
         if (y + rowH > maxBottomY) break;

@@ -730,8 +730,13 @@ void GamesActivity::loop() {
         return;
       case Screen::SleepGallery:
         return show(Screen::SleepManager);
+      case Screen::SleepManager: {
+        const int artN = SleepActivity::artCount();
+        if (artN > 0) sleepMgrSel = (sleepMgrSel + artN - 1) % artN;
+        requestUpdate();
+        return;
+      }
       case Screen::MorningEdition:
-      case Screen::SleepManager:
       case Screen::Diagnostics:
         return returnFromSubScreen();
       case Screen::HighlightsView:
@@ -769,10 +774,12 @@ void GamesActivity::loop() {
           requestUpdate();
         }
         return;
-      case Screen::SleepManager:
-        sleepPreviewIdx = sleepMgrSel;
-        forceFullRefreshNext = true;
-        return show(Screen::SleepGallery);
+      case Screen::SleepManager: {
+        const int artN = SleepActivity::artCount();
+        if (artN > 0) sleepMgrSel = (sleepMgrSel + 1) % artN;
+        requestUpdate();
+        return;
+      }
       case Screen::Diagnostics:
         prefs.refreshCadenceIdx = static_cast<uint8_t>((prefs.refreshCadenceIdx + 1u) % 4u);
         savePrefs();
@@ -913,7 +920,6 @@ void GamesActivity::loop() {
       return requestUpdate();
 
     case Screen::SleepManager: {
-      const int artN = SleepActivity::artCount();
       if (slot == 0) return returnFromSubScreen();
       if (slot == 1) {
         const uint16_t bit = static_cast<uint16_t>(1u << static_cast<unsigned>(sleepMgrSel));
@@ -938,7 +944,9 @@ void GamesActivity::loop() {
         SleepActivity::setPinnedArt(prefs.pinnedSleepSlot);
         savePrefs();
       } else {
-        sleepMgrSel = (sleepMgrSel + 1) % artN;
+        sleepPreviewIdx = sleepMgrSel;
+        forceFullRefreshNext = true;
+        return show(Screen::SleepGallery);
       }
       return requestUpdate();
     }
@@ -1067,8 +1075,9 @@ void GamesActivity::render(RenderLock&&) {
         x4c::drawStatusBar(renderer, screenW, "SYSTEM", "// RATE BOOK", nullptr,
                            partTag.empty() ? nullptr : partTag.c_str(), false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
-        x4c::drawCardFrame(renderer, pad, y, innerW, 96, p, false);
         const auto tLines = renderer.wrappedText(UI_12_FONT_ID, le.title.c_str(), innerW - 28, 2);
+        const int cardH = (tLines.size() > 1u) ? 112 : 96;
+        x4c::drawCardFrame(renderer, pad, y, innerW, cardH, p, false);
         int ty = y + 14;
         const int tLh = renderer.getLineHeight(UI_12_FONT_ID);
         for (const auto& ln : tLines) {
@@ -1084,8 +1093,9 @@ void GamesActivity::render(RenderLock&&) {
         } else {
           subTxt = "Select a rating (1-5 stars)";
         }
-        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, subTxt.c_str(), p.ink);
-        y += 110;
+        const int subY = std::max(y + 52, ty + 4);
+        renderer.drawText(SMALL_FONT_ID, pad + 14, subY, subTxt.c_str(), p.ink);
+        y += cardH + 12;
 
         static const char* const kRateLabels[7] = {
             "5 Stars", "4 Stars", "3 Stars", "2 Stars", "1 Star", "Clear Rating", "Open Book",
@@ -1231,8 +1241,7 @@ void GamesActivity::render(RenderLock&&) {
                          prefs.sleepPolarityMode == inkcards::kSleepModePin ? "PIN" : "CYCLE", nullptr, false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
       const int rowH = 52;
-      const int smFirst = std::max(0, std::min(sleepMgrSel - 4, std::max(0, artN - 9)));
-      for (int i = smFirst; i < artN && i < smFirst + 9; ++i) {
+      for (int i = 0; i < artN; ++i) {
         const bool enabled = (prefs.sleepArtMask & (1u << static_cast<unsigned>(i))) != 0u;
         const bool pinned = (prefs.sleepPolarityMode == inkcards::kSleepModePin &&
                              prefs.pinnedSleepSlot == static_cast<uint8_t>(i));
@@ -1241,9 +1250,9 @@ void GamesActivity::render(RenderLock&&) {
                           i == sleepMgrSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
         y += rowH;
       }
-      y += 14;
-      renderer.drawText(SMALL_FONT_ID, pad, y, "Custom BMPs override defaults. PgFwd: Preview.", p.ink);
-      set("Back", "Toggle", "Pin", "Next");
+      y += 12;
+      renderer.drawText(SMALL_FONT_ID, pad, y, "Side keys: Up/Down · Custom BMPs override defaults.", p.ink);
+      set("Back", "Toggle", "Pin", "Preview");
       break;
     }
 

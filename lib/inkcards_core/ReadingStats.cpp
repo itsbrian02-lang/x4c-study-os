@@ -434,27 +434,51 @@ void ReadingStats::recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t
   recordSessionSeconds(todayDay, pagesRead, cappedMins * 60u, bookTitle, progressPercent, bookFinished);
 }
 
+namespace {
+
+bool verifyStreamCrc(ByteReader& r, size_t payloadLen, uint32_t& outCrc) {
+  if (!r.seek(0u)) return false;
+  uint8_t chunk[64] = {};
+  uint32_t crc = 0xFFFFFFFFu;
+  size_t remaining = payloadLen;
+  while (remaining > 0u) {
+    const size_t want = remaining < sizeof(chunk) ? remaining : sizeof(chunk);
+    if (r.read(chunk, want) != want) return false;
+    crc = crc32Update(crc, chunk, want);
+    remaining -= want;
+  }
+  uint32_t stored = 0u;
+  if (!readU32(r, stored)) return false;
+  outCrc = crc32Finalize(crc);
+  return outCrc == stored;
+}
+
+}  // namespace
+
 bool ReadingStats::verifyCrc(ByteReader& r) {
   const uint32_t sz = r.size();
   if ((sz != kReadingStatsV1TotalSize && sz != kReadingStatsV2TotalSize && sz != kReadingStatsTotalSize) ||
       !r.seek(0u)) {
     return false;
   }
-  uint8_t buf[kReadingStatsTotalSize] = {};
-  if (r.read(buf, sz) != sz) return false;
+  uint8_t hdr[5] = {};
+  if (r.read(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
   for (size_t i = 0u; i < 4u; ++i) {
-    if (buf[i] != kReadingStatsMagic[i]) return false;
+    if (hdr[i] != kReadingStatsMagic[i]) return false;
   }
+  size_t payloadLen = 0u;
   if (sz == kReadingStatsV1TotalSize) {
-    if (buf[4] != kReadingStatsVersionV1) return false;
-    return crc32Bytes(buf, kReadingStatsV1PayloadSize) == readU32Le(&buf[kReadingStatsV1PayloadSize]);
+    if (hdr[4] != kReadingStatsVersionV1) return false;
+    payloadLen = kReadingStatsV1PayloadSize;
+  } else if (sz == kReadingStatsV2TotalSize) {
+    if (hdr[4] != kReadingStatsVersionV2) return false;
+    payloadLen = kReadingStatsV2PayloadSize;
+  } else {
+    if (hdr[4] != kReadingStatsVersion) return false;
+    payloadLen = kReadingStatsPayloadSize;
   }
-  if (sz == kReadingStatsV2TotalSize) {
-    if (buf[4] != kReadingStatsVersionV2) return false;
-    return crc32Bytes(buf, kReadingStatsV2PayloadSize) == readU32Le(&buf[kReadingStatsV2PayloadSize]);
-  }
-  if (buf[4] != kReadingStatsVersion) return false;
-  return crc32Bytes(buf, kReadingStatsPayloadSize) == readU32Le(&buf[kReadingStatsPayloadSize]);
+  uint32_t computed = 0u;
+  return verifyStreamCrc(r, payloadLen, computed);
 }
 
 bool ReadingStats::load(ByteReader& r) {
@@ -464,41 +488,54 @@ bool ReadingStats::load(ByteReader& r) {
       !r.seek(0u)) {
     return false;
   }
-  uint8_t buf[kReadingStatsTotalSize] = {};
-  if (r.read(buf, sz) != sz) return false;
+  uint8_t hdr[5] = {};
+  if (r.read(hdr, sizeof(hdr)) != sizeof(hdr)) return false;
   for (size_t i = 0u; i < 4u; ++i) {
-    if (buf[i] != kReadingStatsMagic[i]) return false;
+    if (hdr[i] != kReadingStatsMagic[i]) return false;
   }
 
-  const bool isV1 = (sz == kReadingStatsV1TotalSize && buf[4] == kReadingStatsVersionV1);
-  const bool isV2 = (sz == kReadingStatsV2TotalSize && buf[4] == kReadingStatsVersionV2);
-  const bool isV3 = (sz == kReadingStatsTotalSize && buf[4] == kReadingStatsVersion);
+  const bool isV1 = (sz == kReadingStatsV1TotalSize && hdr[4] == kReadingStatsVersionV1);
+  const bool isV2 = (sz == kReadingStatsV2TotalSize && hdr[4] == kReadingStatsVersionV2);
+  const bool isV3 = (sz == kReadingStatsTotalSize && hdr[4] == kReadingStatsVersion);
   if (!isV1 && !isV2 && !isV3) return false;
 
   const size_t payloadLen =
       isV1 ? kReadingStatsV1PayloadSize : (isV2 ? kReadingStatsV2PayloadSize : kReadingStatsPayloadSize);
-  if (crc32Bytes(buf, payloadLen) != readU32Le(&buf[payloadLen])) return false;
+  uint32_t computed = 0u;
+  if (!verifyStreamCrc(r, payloadLen, computed)) return false;
+  if (!r.seek(5u)) return false;
 
-  const uint8_t rawPct = isV3 ? static_cast<uint8_t>(buf[5] & kReadingStatsPctMask) : buf[5];
+  uint8_t pctByte = 0u;
+  if (!readU8(r, pctByte)) return false;
+  const uint8_t rawPct = isV3 ? static_cast<uint8_t>(pctByte & kReadingStatsPctMask) : pctByte;
   lastBookPercent = rawPct > 100u ? 100u : rawPct;
-  skipNextSameDayStreakBump_ = isV3 && ((buf[5] & kReadingStatsFlagSkipStreakBump) != 0u);
-  booksStarted = readU16Le(&buf[6]);
-  booksFinished = readU16Le(&buf[8]);
-  totalPages = readU32Le(&buf[12]);
-  totalMinutes = readU32Le(&buf[16]);
-  lastReadDay = readU32Le(&buf[20]);
-  const uint32_t rawStreak = readU32Le(&buf[24]);
+  skipNextSameDayStreakBump_ = isV3 && ((pctByte & kReadingStatsFlagSkipStreakBump) != 0u);
+
+  uint16_t hashLo = 0u;
+  uint32_t rawStreak = 0u;
+  if (!readU16(r, booksStarted) || !readU16(r, booksFinished) || !readU16(r, hashLo) || !readU32(r, totalPages) ||
+      !readU32(r, totalMinutes) || !readU32(r, lastReadDay) || !readU32(r, rawStreak) || !readU32(r, todayPages)) {
+    reset();
+    return false;
+  }
   streakDays = rawStreak & 0xFFFFu;
   bestStreakDays = (rawStreak >> 16) & 0xFFFFu;
   if (bestStreakDays < streakDays) bestStreakDays = streakDays;
-  todayPages = readU32Le(&buf[28]);
   for (size_t i = 0u; i < 7u; ++i) {
-    pagesPerDay[i] = readU16Le(&buf[32u + i * 2u]);
+    if (!readU16(r, pagesPerDay[i])) {
+      reset();
+      return false;
+    }
   }
-  std::memcpy(lastBookTitle, &buf[46], kReadingStatsTitleCap);
+  if (r.read(lastBookTitle, kReadingStatsTitleCap) != kReadingStatsTitleCap) {
+    reset();
+    return false;
+  }
   lastBookTitle[kReadingStatsTitleCap - 1u] = '\0';
-  lastBookMinutes = readU32Le(&buf[110]);
-  lastBookSeconds = readU32Le(&buf[114]);
+  if (!readU32(r, lastBookMinutes) || !readU32(r, lastBookSeconds)) {
+    reset();
+    return false;
+  }
   if (lastBookSeconds == 0u && lastBookMinutes > 0u) {
     const uint32_t capped = lastBookMinutes > (0xFFFFFFFFu / 60u) ? (0xFFFFFFFFu / 60u) : lastBookMinutes;
     lastBookSeconds = capped * 60u;
@@ -522,22 +559,43 @@ bool ReadingStats::load(ByteReader& r) {
     return true;
   }
 
-  const uint16_t goal = readU16Le(&buf[118]);
+  uint16_t goal = 0u;
+  if (!readU16(r, goal) || !readU32(r, todayMinutes)) {
+    reset();
+    return false;
+  }
   dailyGoalMinutes = goal < kMinDailyGoalMinutes ? kDefaultDailyGoalMinutes : goal;
-  todayMinutes = readU32Le(&buf[120]);
   for (size_t i = 0u; i < 7u; ++i) {
-    minsPerDay[i] = readU16Le(&buf[124u + i * 2u]);
+    if (!readU16(r, minsPerDay[i])) {
+      reset();
+      return false;
+    }
   }
   for (size_t i = 0u; i < 30u; ++i) {
-    pagesPerDay30[i] = readU16Le(&buf[138u + i * 2u]);
+    if (!readU16(r, pagesPerDay30[i])) {
+      reset();
+      return false;
+    }
   }
   for (size_t i = 0u; i < 12u; ++i) {
-    yearlyPages[i] = readU16Le(&buf[198u + i * 2u]);
-    yearlyMinutes[i] = readU16Le(&buf[222u + i * 2u]);
+    if (!readU16(r, yearlyPages[i])) {
+      reset();
+      return false;
+    }
   }
-  const uint32_t lo = static_cast<uint32_t>(readU16Le(&buf[10]));
-  const uint32_t hi = static_cast<uint32_t>(readU16Le(&buf[250]));
-  lastFinishedBookHash = lo | (hi << 16);
+  for (size_t i = 0u; i < 12u; ++i) {
+    if (!readU16(r, yearlyMinutes[i])) {
+      reset();
+      return false;
+    }
+  }
+  uint32_t ignoredMonthly = 0u;
+  uint16_t hashHi = 0u;
+  if (!readU32(r, ignoredMonthly) || !readU16(r, hashHi)) {
+    reset();
+    return false;
+  }
+  lastFinishedBookHash = static_cast<uint32_t>(hashLo) | (static_cast<uint32_t>(hashHi) << 16);
 
   if (isV2) {
     // Weekday-aligned v2 -> v3 migration (Sun=0..Sat=6).
@@ -558,9 +616,15 @@ bool ReadingStats::load(ByteReader& r) {
   }
 
   for (size_t i = 0u; i < 30u; ++i) {
-    minsPerDay30[i] = readU16Le(&buf[252u + i * 2u]);
+    if (!readU16(r, minsPerDay30[i])) {
+      reset();
+      return false;
+    }
   }
-  lastKnownEpochDay = readU32Le(&buf[312]);
+  if (!readU32(r, lastKnownEpochDay)) {
+    reset();
+    return false;
+  }
   if (lastKnownEpochDay == 0u && lastReadDay >= 10000u) lastKnownEpochDay = lastReadDay;
   monthlyMinutes = rollingMonthlyMinutes();
   sanitizeYearlyBuckets();
@@ -579,48 +643,75 @@ bool ReadingStats::loadWithBackup(ByteReader& primary, ByteReader* backup, Readi
 }
 
 bool ReadingStats::save(ByteWriter& w) const {
-  uint8_t buf[kReadingStatsTotalSize] = {};
-  for (size_t i = 0u; i < 4u; ++i) buf[i] = kReadingStatsMagic[i];
-  buf[4] = kReadingStatsVersion;
+  uint32_t crc = 0xFFFFFFFFu;
+  auto emit = [&](const uint8_t* data, size_t len) -> bool {
+    if (w.write(data, len) != len) return false;
+    crc = crc32Update(crc, data, len);
+    return true;
+  };
+  auto emitU16 = [&](uint16_t v) -> bool {
+    uint8_t b[2];
+    writeU16Le(b, v);
+    return emit(b, sizeof(b));
+  };
+  auto emitU32 = [&](uint32_t v) -> bool {
+    uint8_t b[4];
+    writeU32Le(b, v);
+    return emit(b, sizeof(b));
+  };
+
+  uint8_t hdr[46] = {};
+  for (size_t i = 0u; i < 4u; ++i) hdr[i] = kReadingStatsMagic[i];
+  hdr[4] = kReadingStatsVersion;
   const uint8_t pct = lastBookPercent > 100u ? 100u : lastBookPercent;
-  buf[5] = static_cast<uint8_t>(pct | (skipNextSameDayStreakBump_ ? kReadingStatsFlagSkipStreakBump : 0u));
-  writeU16Le(&buf[6], booksStarted);
-  writeU16Le(&buf[8], booksFinished);
-  writeU32Le(&buf[12], totalPages);
-  writeU32Le(&buf[16], totalMinutes);
-  writeU32Le(&buf[20], lastReadDay);
+  hdr[5] = static_cast<uint8_t>(pct | (skipNextSameDayStreakBump_ ? kReadingStatsFlagSkipStreakBump : 0u));
+  writeU16Le(&hdr[6], booksStarted);
+  writeU16Le(&hdr[8], booksFinished);
+  writeU16Le(&hdr[10], static_cast<uint16_t>(lastFinishedBookHash & 0xFFFFu));
+  writeU32Le(&hdr[12], totalPages);
+  writeU32Le(&hdr[16], totalMinutes);
+  writeU32Le(&hdr[20], lastReadDay);
   const uint32_t packedStreak = (std::min<uint32_t>(streakDays, 0xFFFFu)) |
                                 (std::min<uint32_t>(bestStreakDays, 0xFFFFu) << 16);
-  writeU32Le(&buf[24], packedStreak);
-  writeU32Le(&buf[28], todayPages);
+  writeU32Le(&hdr[24], packedStreak);
+  writeU32Le(&hdr[28], todayPages);
   for (size_t i = 0u; i < 7u; ++i) {
-    writeU16Le(&buf[32u + i * 2u], pagesPerDay[i]);
+    writeU16Le(&hdr[32u + i * 2u], pagesPerDay[i]);
   }
-  std::memcpy(&buf[46], lastBookTitle, kReadingStatsTitleCap);
-  buf[46u + kReadingStatsTitleCap - 1u] = '\0';
-  writeU32Le(&buf[110], lastBookMinutes);
-  writeU32Le(&buf[114], lastBookSeconds);
-  writeU16Le(&buf[118], dailyGoalMinutes < kMinDailyGoalMinutes ? kDefaultDailyGoalMinutes : dailyGoalMinutes);
-  writeU32Le(&buf[120], todayMinutes);
+  if (!emit(hdr, sizeof(hdr))) return false;
+
+  uint8_t titleBuf[kReadingStatsTitleCap] = {};
+  std::memcpy(titleBuf, lastBookTitle, kReadingStatsTitleCap);
+  titleBuf[kReadingStatsTitleCap - 1u] = '\0';
+  if (!emit(titleBuf, sizeof(titleBuf))) return false;
+
+  const uint16_t goal = dailyGoalMinutes < kMinDailyGoalMinutes ? kDefaultDailyGoalMinutes : dailyGoalMinutes;
+  if (!emitU32(lastBookMinutes) || !emitU32(lastBookSeconds) || !emitU16(goal) || !emitU32(todayMinutes)) {
+    return false;
+  }
   for (size_t i = 0u; i < 7u; ++i) {
-    writeU16Le(&buf[124u + i * 2u], minsPerDay[i]);
+    if (!emitU16(minsPerDay[i])) return false;
   }
   for (size_t i = 0u; i < 30u; ++i) {
-    writeU16Le(&buf[138u + i * 2u], pagesPerDay30[i]);
+    if (!emitU16(pagesPerDay30[i])) return false;
   }
   for (size_t i = 0u; i < 12u; ++i) {
-    writeU16Le(&buf[198u + i * 2u], yearlyPages[i]);
-    writeU16Le(&buf[222u + i * 2u], yearlyMinutes[i]);
+    if (!emitU16(yearlyPages[i])) return false;
   }
-  writeU16Le(&buf[10], static_cast<uint16_t>(lastFinishedBookHash & 0xFFFFu));
-  writeU32Le(&buf[246], rollingMonthlyMinutes());
-  writeU16Le(&buf[250], static_cast<uint16_t>((lastFinishedBookHash >> 16) & 0xFFFFu));
+  for (size_t i = 0u; i < 12u; ++i) {
+    if (!emitU16(yearlyMinutes[i])) return false;
+  }
+  if (!emitU32(rollingMonthlyMinutes()) || !emitU16(static_cast<uint16_t>((lastFinishedBookHash >> 16) & 0xFFFFu))) {
+    return false;
+  }
   for (size_t i = 0u; i < 30u; ++i) {
-    writeU16Le(&buf[252u + i * 2u], minsPerDay30[i]);
+    if (!emitU16(minsPerDay30[i])) return false;
   }
-  writeU32Le(&buf[312], lastKnownEpochDay);
-  writeU32Le(&buf[kReadingStatsPayloadSize], crc32Bytes(buf, kReadingStatsPayloadSize));
-  return w.write(buf, kReadingStatsTotalSize) == kReadingStatsTotalSize;
+  if (!emitU32(lastKnownEpochDay)) return false;
+
+  uint8_t crcBuf[4];
+  writeU32Le(crcBuf, crc32Finalize(crc));
+  return w.write(crcBuf, sizeof(crcBuf)) == sizeof(crcBuf);
 }
 
 }  // namespace inkcards

@@ -1679,14 +1679,6 @@ void LibraryListActivity::drawChrome() {
   }
   x4c::drawStatusBar(renderer, renderer.getScreenWidth(), "BOOKS", leftMuted.c_str(), nullptr,
                      showPct ? pctBuf : nullptr, true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
-  // Subtle vector search icon beside the status block when the index supports search.
-  if (!degraded) {
-    const int sx = renderer.getScreenWidth() - x4c::kEdgeMargin - (showPct ? 128 : 92);
-    if (sx > 240) {
-      drawMidpointCircle(renderer, sx + 5, 19, 4, p.ink);
-      renderer.drawLine(sx + 8, 22, sx + 12, 26, 2, p.ink);
-    }
-  }
 }
 
 void LibraryListActivity::buildScreen(UiScreen& screen) {

@@ -220,7 +220,7 @@ void CatalogActivity::finishDownload(const HttpDownloader::DownloadError result,
 
 void CatalogActivity::render(RenderLock&& lock) {
   const auto visit = state == State::DOWNLOADING ? activityManager.visit() : 0;
-  if (!visit || downloadVisit != visit) {
+  if (!visit || downloadVisit != visit || isNightInk()) {
     downloadVisit = 0;
     UiListActivity::render(std::move(lock));
     downloadVisit = visit;

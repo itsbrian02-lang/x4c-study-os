@@ -214,6 +214,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pageTurnLocked(bool isForward);  // Caller holds RenderLock.
   void rememberCurrentContentOffset();
   bool saveProgress(int spineIndex, int currentPage, int pageCount);
+  void flushDirtyProgress();
   void jumpToPercent(int percent);
   void onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction action);
   int currentTocIndex() const;
@@ -316,6 +317,7 @@ class EpubReaderActivity final : public ReaderActivity {
   ~EpubReaderActivity() override;
 
   void loop() override;
+  void onExit() override;
   void prepareForSleep(bool preserveFrame = false) override;
   void render(RenderLock&& lock) override;
 

@@ -33,6 +33,7 @@
 #include "components/icons/opdsIcons.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
+#include "util/X4cStorage.h"
 #include "network/LcpDevice.h"
 #include "util/BookCacheUtils.h"
 #include "util/OpdsFeedError.h"
@@ -557,7 +558,7 @@ bool OpdsBookBrowserActivity::verifyAndRegisterEpub(const std::string& filename)
     if (Storage.openFileForRead("OPDS", filename.c_str(), check)) {
       check.read(magic, sizeof(magic));
     }
-    if (check.isOpen()) check.close();  // close before any remove() on the same path
+    if (check.isOpen()) x4c::safeClose(check);  // close before any remove() on the same path
   }
   if (!(magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4)) {
     LOG_ERR("OPDS", "Downloaded file is not an EPUB (magic %02x%02x%02x%02x)", magic[0], magic[1], magic[2], magic[3]);

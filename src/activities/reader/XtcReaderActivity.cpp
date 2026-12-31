@@ -16,6 +16,7 @@
 #include "XtcReaderChapterSelectionActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/X4cStorage.h"
 
 bool XtcReaderActivity::loadBook() {
   auto loadedXtc = makeUniqueNoThrow<Xtc>(bookPath, "/.crosspoint");
@@ -68,7 +69,22 @@ void XtcReaderActivity::renderBook() {
   }
 
   renderPage();
-  saveProgress();
+}
+
+void XtcReaderActivity::flushProgressIfAllowed() const {
+  if (x4c::batteryAllowsWrite()) {
+    saveProgress();
+  }
+}
+
+void XtcReaderActivity::onExit() {
+  flushProgressIfAllowed();
+  ReaderActivity::onExit();
+}
+
+void XtcReaderActivity::prepareForSleep(const bool preserveFrame) {
+  flushProgressIfAllowed();
+  ReaderActivity::prepareForSleep(preserveFrame);
 }
 
 XtcReaderActivity::StatusBarInfo XtcReaderActivity::getStatusBarInfo() const {

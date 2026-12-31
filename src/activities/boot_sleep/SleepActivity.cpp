@@ -880,7 +880,10 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
     HalFile out;
     bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
               BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
-    if (out.isOpen()) ok = out.close() && ok;
+    if (out.isOpen()) {
+      out.flush();
+      x4c::safeClose(out);
+    }
     ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
     if (!ok) Storage.remove(tmpPath.c_str());
   }
@@ -976,10 +979,7 @@ const char* SleepActivity::artName(uint8_t idx) { return kSleepArtNames[idx % kS
 void SleepActivity::drawArt(GfxRenderer& renderer, uint8_t idx) {
   inkcards::SystemPrefs prefs;
   (void)syncPrefsFromSd(prefs);
-  uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
-  if (prefs.sleepPolarityMode == inkcards::kSleepModePin && prefs.pinnedSleepSlot < kSleepArtCount) {
-    slot = prefs.pinnedSleepSlot;
-  }
+  const uint8_t slot = static_cast<uint8_t>(idx % kSleepArtCount);
   uint8_t* fb = renderer.getFrameBuffer();
   if (fb != nullptr && renderer.getDisplayWidth() == kSleepArtWidth &&
       renderer.getDisplayHeight() == kSleepArtHeight && renderer.getBufferSize() >= kSleepArtBytes) {

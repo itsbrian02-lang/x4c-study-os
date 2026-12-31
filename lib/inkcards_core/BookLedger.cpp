@@ -68,7 +68,16 @@ void splitLegacyOmnibusSeconds(uint32_t parentSeconds, uint8_t subCount, uint16_
   }
   uint64_t total = 0u;
   for (uint8_t i = 0u; i < count; ++i) total += weight[i];
-  if (total == 0u) return;
+  if (total == 0u) {
+    if (parentSeconds == 0u) return;
+    if (pct >= 99u) {
+      for (uint8_t i = 0u; i < count; ++i) weight[i] = 1000u;
+      total = static_cast<uint64_t>(count) * 1000u;
+    } else {
+      weight[0] = 1000u;
+      total = 1000u;
+    }
+  }
   uint32_t assigned = 0u;
   uint8_t lastWeighted = 0u;
   for (uint8_t i = 0u; i < count; ++i) {

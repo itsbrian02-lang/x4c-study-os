@@ -1,6 +1,6 @@
-# X4C Study OS v1.1.7 — Owner's Guide
+# X4C Study OS v1.2.0 — Owner's Guide
 
-Welcome to **X4C Study OS v1.1.7** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v1.2.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
 ## Hardware Overview
 
@@ -111,9 +111,9 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 3. **Display & Theme** — Toggle **Paper Classic** vs **Night Ink** (`FULL_REFRESH` on polarity flip).
 4. **Reader** — Font, margin, spacing, and reading behavior.
 5. **Controls** — Front/side button layout preferences.
-6. **Sleep Art (12 Slots)** — Toggle plates in the 12-bit mask, `PIN` or `CYCLE`, press `Page Forward` to preview full-screen.
+6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Set date and time (`lastKnownEpochDay` continuity).
-8. **Diagnostics** — Firmware version (`V1.1.7`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V1.2.0`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.

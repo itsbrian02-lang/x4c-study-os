@@ -103,10 +103,19 @@ bool writeAtomicVerified(const char* tag, const char* path, const char* bakPath,
   }
   bool rotatedBak = false;
   if (bakPath && bakPath[0] != '\0' && Storage.exists(path)) {
-    rotatedBak = Storage.replaceFile(path, bakPath);
-    if (!rotatedBak) {
-      Storage.remove(tempPath.c_str());
-      return false;
+    bool primaryValid = true;
+    if (verifyFn != nullptr) {
+      HalByteReader pf;
+      const bool pOpen = Storage.openFileForRead(tag, path, pf.file) && pf.file;
+      primaryValid = pOpen && verifyFn(pf);
+      safeClose(pf.file);
+    }
+    if (primaryValid) {
+      rotatedBak = Storage.replaceFile(path, bakPath);
+      if (!rotatedBak) {
+        Storage.remove(tempPath.c_str());
+        return false;
+      }
     }
   }
   if (!Storage.replaceFile(tempPath.c_str(), path)) {

@@ -294,6 +294,62 @@ int main() {
     TEST_CHECK(rec != nullptr && rec->totalSeconds == 900u && !rec->isFinished());
   }
 
+  // Corrupt primary + valid .bak + failed promote must NOT overwrite the valid .bak.
+  {
+    const std::string kLedgerPath = "/inkcards/state/books_stats.rev";
+    auto commitSafeLedger = [](MockFs& mfs, const std::string& path, const inkcards::BookLedger& bl) {
+      inkcards::MemoryWriter w;
+      if (!bl.save(w)) return false;
+      const std::string tmp = path + ".tmp";
+      const std::string bak = path + ".bak";
+      if (!mfs.writeFile(tmp, w.bytes())) {
+        mfs.remove(tmp);
+        return false;
+      }
+      inkcards::MemoryReader vr(mfs.files[tmp]);
+      if (!inkcards::BookLedger::verifyCrc(vr)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (mfs.exists(path)) {
+        inkcards::MemoryReader pr(mfs.files[path]);
+        if (inkcards::BookLedger::verifyCrc(pr)) {
+          if (!mfs.replaceFile(path, bak, true, false)) {
+            mfs.remove(tmp);
+            return false;
+          }
+        }
+      }
+      if (!mfs.replaceFile(tmp, path, false, true)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      return true;
+    };
+
+    MockFs fs;
+    inkcards::BookLedger goodBak;
+    const uint32_t bh = inkcards::BookLedger::computeBookHash("/Books/Foundation.epub", "Foundation");
+    (void)goodBak.recordSession(bh, "Foundation", 18u, 1200u, 20815u, 40u, false);
+    TEST_CHECK(commitSafeLedger(fs, kLedgerPath, goodBak));
+    // Seed valid .bak, then corrupt primary.
+    TEST_CHECK(fs.replaceFile(kLedgerPath, kLedgerPath + ".bak", false, false));
+    fs.files[kLedgerPath] = {0xDE, 0xAD, 0xBE, 0xEF};
+
+    inkcards::BookLedger nextState = goodBak;
+    (void)nextState.recordSession(bh, "Foundation", 10u, 600u, 20816u, 55u, false);
+    fs.faults.failPromoteTmp = true;
+    TEST_CHECK(!commitSafeLedger(fs, kLedgerPath, nextState));
+    TEST_CHECK(!fs.exists(kLedgerPath + ".tmp"));
+
+    // Valid .bak MUST still decode cleanly with original 1200s!
+    inkcards::MemoryReader br(fs.files[kLedgerPath + ".bak"]);
+    inkcards::BookLedger recovered;
+    TEST_CHECK(recovered.load(br));
+    const auto* rec = recovered.find(bh);
+    TEST_CHECK(rec != nullptr && rec->totalSeconds == 1200u && rec->lastReadDay == 20815u);
+  }
+
   std::cout << "ALL STORAGE FAULT-INJECTION TESTS PASSED\n";
   return 0;
 }

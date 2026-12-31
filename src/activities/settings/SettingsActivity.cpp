@@ -772,7 +772,9 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
 }
 
 void SettingsActivity::buildScreen(UiScreen& screen) {
-  screen.setContentMarginFromScreen(fullWidthContentMargin());
+  auto margin = fullWidthContentMargin();
+  margin.top = static_cast<int16_t>(x4c::kHeaderH + 4);
+  screen.setContentMarginFromScreen(margin);
 
   // rowItems_ (label/actionValue) was built by rebuildRowItems(); only the
   // live value text needs refreshing here, by assigning into the existing

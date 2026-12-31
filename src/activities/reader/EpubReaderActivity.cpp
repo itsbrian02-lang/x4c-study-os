@@ -372,6 +372,7 @@ int EpubReaderActivity::bookPercentFor(const ChapterPosition& position) const {
 
 void EpubReaderActivity::openReaderMenu() {
   pendingManualTurn = 0;
+  flushDirtyProgress();
   if (usesToolbarMenu()) {
     // Reached from a child activity's result handler (footnotes, bookmarks,
     // go-to-percent... cancelled back to the menu), so the framebuffer holds
@@ -2214,9 +2215,10 @@ void EpubReaderActivity::renderBook() {
   }
 
   const int estimatedTotalPages = section->estimatedTotalPages();
-  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      estimatedTotalPages != lastSavedPageCount || onLastPageOfBook() != lastSavedAtEnd) {
-    if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
+  // Keep page turns free of SD writes; persist immediately only on chapter/end boundaries
+  // and flush the dirty page on exit, menu open, focus toggle, or sleep.
+  if (currentSpineIndex != lastSavedSpineIndex || onLastPageOfBook() != lastSavedAtEnd) {
+    if (x4c::batteryAllowsWrite() && saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
       lastSavedPageCount = estimatedTotalPages;
@@ -3830,8 +3832,27 @@ void EpubReaderActivity::restoreSavedPosition() {
   requestUpdate();
 }
 
+void EpubReaderActivity::flushDirtyProgress() {
+  if (!epub || !section || !x4c::batteryAllowsWrite()) return;
+  const int estimatedTotalPages = section->estimatedTotalPages();
+  if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
+      estimatedTotalPages != lastSavedPageCount || onLastPageOfBook() != lastSavedAtEnd) {
+    if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
+      lastSavedSpineIndex = currentSpineIndex;
+      lastSavedPage = section->currentPage;
+      lastSavedPageCount = estimatedTotalPages;
+    }
+  }
+}
+
+void EpubReaderActivity::onExit() {
+  flushDirtyProgress();
+  ReaderActivity::onExit();
+}
+
 void EpubReaderActivity::onFocusModeToggled() {
   RenderLock lock;
+  flushDirtyProgress();
   if (section) {
     rememberCurrentContentOffset();
     cachedSpineIndex = currentSpineIndex;
@@ -3843,6 +3864,7 @@ void EpubReaderActivity::onFocusModeToggled() {
 }
 
 void EpubReaderActivity::prepareForSleep(const bool preserveFrame) {
+  flushDirtyProgress();
   ReaderActivity::prepareForSleep(preserveFrame);
   if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.

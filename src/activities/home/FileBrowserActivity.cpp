@@ -676,7 +676,9 @@ std::string getFileExtension(const std::string& filename) {
 
 void FileBrowserActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMarginFromScreen(fullWidthContentMargin());
+  auto margin = fullWidthContentMargin();
+  margin.top = static_cast<int16_t>(x4c::kHeaderH + 4);
+  screen.setContentMarginFromScreen(margin);
 
   // Full path band at the bottom: separator on top, left-truncated so the
   // deepest directory stays visible.

@@ -8,7 +8,8 @@
 
 #include "Logging.h"
 
-void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const std::string& textPayload) {
+void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const std::string& textPayload,
+                         bool invertForHardwareNight) {
   // Dynamically calculate the QR code version based on text length
   // Version 4 holds ~114 bytes, Version 10 ~395, Version 20 ~1066, up to 40
   // qrcode.h max version is 40.
@@ -51,11 +52,24 @@ void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const 
     const int xOff = bounds.x + (bounds.width - qrDisplaySize) / 2;
     const int yOff = bounds.y + (bounds.height - qrDisplaySize) / 2;
 
+    // Under hardware Night Ink (display.setInverted(true)), `true` in framebuffer renders white
+    // on panel and `false` renders black. Paint a padded light quiet zone with dark modules so
+    // mobile camera scanners remain reliable regardless of active theme polarity.
+    const bool moduleState = !invertForHardwareNight;
+    if (invertForHardwareNight) {
+      const int qPad = 8;
+      const int qx = std::max(0, xOff - qPad);
+      const int qy = std::max(0, yOff - qPad);
+      const int qw = qrDisplaySize + (xOff - qx) + qPad;
+      const int qh = qrDisplaySize + (yOff - qy) + qPad;
+      renderer.fillRect(qx, qy, qw, qh, true);
+    }
+
     // Draw the QR Code
     for (uint8_t cy = 0; cy < qrcode.size; cy++) {
       for (uint8_t cx = 0; cx < qrcode.size; cx++) {
         if (qrcode_getModule(&qrcode, cx, cy)) {
-          renderer.fillRect(xOff + px * cx, yOff + px * cy, px, px, true);
+          renderer.fillRect(xOff + px * cx, yOff + px * cy, px, px, moduleState);
         }
       }
     }

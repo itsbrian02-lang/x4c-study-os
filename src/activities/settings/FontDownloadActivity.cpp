@@ -26,6 +26,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/HttpDownloader.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -206,7 +207,7 @@ bool FontDownloadActivity::fetchAndParseManifest() {
   }
 
   const bool parsed = parseManifest(manifestFile);
-  manifestFile.close();
+  x4c::safeClose(manifestFile);
   Storage.remove(MANIFEST_TMP);
   return parsed;
 }
@@ -423,7 +424,7 @@ bool FontDownloadActivity::parseManifest(HalFile& manifestFile) {
         HalFile f;
         if (Storage.openFileForRead("FONT", path, f)) {
           size_t actual = f.fileSize();
-          f.close();
+          x4c::safeClose(f);
           if (actual != file.size) {
             family.hasUpdate = true;
             break;

@@ -15,6 +15,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/FirmwareFlasher.h"
+#include "util/X4cStorage.h"
 
 void SdFirmwareUpdateActivity::onEnter() {
   Activity::onEnter();
@@ -74,7 +75,7 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
     return false;
   }
   firmwareSize = file.fileSize();
-  file.close();
+  x4c::safeClose(file);
 
   // Resolve the next-update partition directly via the OTA API. Previously this
   // probed via Update.begin(firmwareSize)/Update.abort() to learn the partition

@@ -43,12 +43,15 @@ HIGHLIGHTS_GUARD_BYTES = 32768
 MAX_LOCAL_BACKUPS = 10
 
 _X4C_AUDIT_FILES = (
+    "src/main.cpp",
     "src/util/X4cStorage.h",
     "src/util/X4cStorage.cpp",
+    "src/activities/CatalogActivity.cpp",
     "src/activities/X4cTheme.h",
     "src/activities/X4cTheme.cpp",
     "src/activities/boot_sleep/BootActivity.cpp",
     "src/activities/boot_sleep/SleepActivity.cpp",
+    "src/activities/browser/OpdsBookBrowserActivity.cpp",
     "src/activities/games/GamesActivity.h",
     "src/activities/games/GamesActivity.cpp",
     "src/activities/games/MorningEditionUtil.h",
@@ -58,9 +61,14 @@ _X4C_AUDIT_FILES = (
     "src/activities/inkcards/InkCardsActivity.h",
     "src/activities/inkcards/InkCardsActivity.cpp",
     "src/activities/reader/ReaderActivity.cpp",
+    "src/activities/reader/XtcReaderActivity.cpp",
     "src/activities/library/LibraryListActivity.cpp",
     "src/activities/network/NetworkModeSelectionActivity.cpp",
+    "src/activities/settings/ClearCacheActivity.cpp",
+    "src/activities/settings/FontDownloadActivity.cpp",
+    "src/activities/settings/SdFirmwareUpdateActivity.cpp",
     "src/activities/settings/SetDateTimeActivity.cpp",
+    "src/activities/settings/SettingsActivity.cpp",
     "src/activities/settings/SettingsListActivity.cpp",
     "src/activities/UiListActivity.cpp",
     "src/components/themes/roundedraff/RoundedRaffTheme.cpp",
@@ -71,6 +79,7 @@ _DEAD_HOOK_RE = re.compile(
     r"Sudoku|Game2048|Minesweeper|ChessPuzzle|ChillHub|AlmanacHub|QuickCapture"
 )
 _LARGE_BUF_RE = re.compile(r"\b(?:char|uint8_t|int8_t)\s+\w+\[\s*(\d+)\s*\]")
+_LARGE_SYM_BUF_RE = re.compile(r"\b(?:char|uint8_t|int8_t)\s+\w+\[\s*(kReadingStatsTotalSize)\s*\]")
 
 
 def _fnv1a32(data: bytes) -> int:
@@ -132,14 +141,16 @@ def audit_native_tree(repo_root: Path = Path(".")) -> dict:
             if re.search(r"\bsafeClose\(", line) and "void safeClose" not in line:
                 safe_closes += 1
             if ".close(" in line:
-                # Allow upstream ClixIndex::close() and return-value-checked out.close().
-                if re.search(r"\bindex\.close\(", line) or "ok = out.close()" in line:
+                # Allow upstream ClixIndex::close() only; HalFile must use x4c::safeClose().
+                if re.search(r"\bindex\.close\(", line):
                     pass
                 else:
                     raw_closes.append(f"{rel}:{idx}")
             for m in _LARGE_BUF_RE.finditer(line):
                 if int(m.group(1)) > 256:
                     large_bufs.append(f"{rel}:{idx} ({m.group(0)})")
+            for m in _LARGE_SYM_BUF_RE.finditer(line):
+                large_bufs.append(f"{rel}:{idx} ({m.group(0)})")
 
     dead_hits: list[str] = []
     for sub in ("src", "lib/inkcards_core", "tests", "tools"):

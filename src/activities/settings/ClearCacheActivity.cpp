@@ -9,6 +9,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
+#include "util/X4cStorage.h"
 
 void ClearCacheActivity::onEnter() {
   Activity::onEnter();
@@ -88,7 +89,7 @@ void ClearCacheActivity::clearCache() {
   auto root = Storage.open("/.crosspoint");
   if (!root || !root.isDirectory()) {
     LOG_DBG("CLEAR_CACHE", "Failed to open cache directory");
-    if (root) root.close();
+    x4c::safeClose(root);
     state = FAILED;
     requestUpdate();
     return;
@@ -108,7 +109,7 @@ void ClearCacheActivity::clearCache() {
       String fullPath = "/.crosspoint/" + itemName;
       LOG_DBG("CLEAR_CACHE", "Removing cache: %s", fullPath.c_str());
 
-      file.close();  // Close before attempting to delete
+      x4c::safeClose(file);  // Close before attempting to delete
 
       if (Storage.removeDir(fullPath.c_str())) {
         clearedCount++;
@@ -117,10 +118,10 @@ void ClearCacheActivity::clearCache() {
         failedCount++;
       }
     } else {
-      file.close();
+      x4c::safeClose(file);
     }
   }
-  root.close();
+  x4c::safeClose(root);
 
   LOG_DBG("CLEAR_CACHE", "Cache cleared: %d removed, %d failed", clearedCount, failedCount);
 

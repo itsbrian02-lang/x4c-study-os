@@ -23,6 +23,7 @@ class XtcReaderActivity final : public ReaderActivity {
   void renderStatusBarOverlay(GfxRenderer& renderer, StatusBarOverlayPosition position) const;
   StatusBarInfo getStatusBarInfo() const;
   void saveProgress() const;
+  void flushProgressIfAllowed() const;
   void loadProgress();
 
   bool loadBook() override;
@@ -43,6 +44,8 @@ class XtcReaderActivity final : public ReaderActivity {
   bool skipPages(int amount) override;
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
+  void onExit() override;
+  void prepareForSleep(bool preserveFrame = false) override;
 
   ScreenshotInfo getScreenshotInfo() const override;
 };
