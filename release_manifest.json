@@ -1,7 +1,7 @@
 {
-  "version": "v2.3.12",
-  "generatedAt": "2026-12-31T11:36:15.461040+00:00",
-  "baseCommit": "14aa0c6",
+  "version": "v2.4.0",
+  "generatedAt": "2026-12-31T17:10:42.422074+00:00",
+  "baseCommit": "02db149",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -17,7 +17,7 @@
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "b649e1fd64104d69604a2f0c23d26d5e280dce185941b2bab54417c492ee54bb"
+    "treeSha256": "faa4edbfc29b1779fbae0a84af07f2c12c6773703b0330cba9fca1c4eb0822b8"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -100,6 +100,10 @@
       "bytes": 7952,
       "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
     },
+    "morning_paper.bin": {
+      "bytes": 34048,
+      "sha256": "2c3069c17b37566dc2caa30dbb5dc5b5477a67b8f36ac58c570412a995db463d"
+    },
     "shelf_book.bin": {
       "bytes": 7904,
       "sha256": "946711cdf70b91fee87cf308938f92d3ce892b1912fc9137137ede15ab1362cf"
@@ -151,6 +155,14 @@
     "spine_5.bin": {
       "bytes": 912,
       "sha256": "79ad913e58cd187d656822bfde085783ad4f59ca36258f8dc0bcd5b985e873a8"
+    },
+    "study_vignette.bin": {
+      "bytes": 2400,
+      "sha256": "15c58aea73a4f562625baac180bb55fa44e7d44d0611e63046cff880e48220d9"
+    },
+    "system_vignette.bin": {
+      "bytes": 2400,
+      "sha256": "9a7d128122b83731c9f6ce4f916db8417a3c87f5f61804281b89a1893aa2f482"
     }
   },
   "sdHomeLeaf": {
@@ -183,8 +195,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 29948,
-      "sha256": "689521d2685886012f0e0f983092214c27d85d10402e80c638a7ceab04001c2a"
+      "bytes": 31268,
+      "sha256": "865511d3e29213b0f518cb0d37104927f8946950fb70a92a11e9a9e5f1bc47c3"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
