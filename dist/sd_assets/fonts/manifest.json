@@ -1,5 +1,5 @@
 {
-  "version": "v2.6.1",
+  "version": "v2.6.2",
   "mountPath": "/Fonts",
   "note": "Verified static TTF/OTF vector font families loaded natively by X4C Classic (CROSSPOINT_VECTOR_FONTS=1). Binaries live on D:\\Fonts\\; verified via `python tools/sync_x4.py --verify --sd-root D:\\`.",
   "fonts": [
