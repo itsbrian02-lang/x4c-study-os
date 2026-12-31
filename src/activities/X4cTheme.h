@@ -135,8 +135,8 @@ void drawVerticalTitleOnSpine(const GfxRenderer& r, const char* title, int cente
 void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t totalParts, int centerX,
                                int centerY, float slope = -0.195f, bool titleInk = false);
 
-// Woodcut book cover emblems packed in /screensavers/book_icons.bin (3,200 B: 16x32x32 + 16x24x24),
-// plus optional per-book bespoke emblems at /inkcards/book_icons/<hash8>[_p<part>].bin (200 B each).
+// Woodcut book cover emblems packed in /screensavers/book_icons.bin (5,248 B: 16x40x40 + 16x32x32),
+// plus optional per-book bespoke emblems at /inkcards/book_icons/<hash8>[_p<part>].bin (328 B each).
 constexpr uint8_t kBookIconCount = 16u;
 struct BookPlateIconSpot {
   int cx;

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Build per-book bespoke 1-bit woodcut emblems from 15 4x2 PGM sprite sheets.
 
-Each output file is exactly 200 bytes (big-endian MSB-first 1bpp, bit=1 for dark ink):
-  - Bytes 0..127:   32x32 icon (Shelf hero)
-  - Bytes 128..199: 24x24 icon (Home hero & Shelf side previews)
+Each output file is exactly 328 bytes (big-endian MSB-first 1bpp, bit=1 for dark ink):
+  - Bytes 0..199:   40x40 icon (Shelf hero)
+  - Bytes 200..327: 32x32 icon (Home hero & Shelf side previews)
 
 Filenames match firmware x4c::warmBookIcon() exactly:
   - Standalone EPUB:    <out>/<fnv1a32_hex8>.bin
@@ -33,7 +33,7 @@ from build_book_icons import (  # noqa: E402
     save_png,
 )
 
-ICON_BLOB_BYTES = SHELF_BYTES + HOME_BYTES  # 200
+ICON_BLOB_BYTES = SHELF_BYTES + HOME_BYTES  # 328
 
 # (sheet_1based, cell_0based, key_kind, sd_path_or_omni_key, display_label)
 # key_kind == "book": hash computed from normalized SD path under D:\Books\
@@ -199,8 +199,8 @@ def write_contact_sheet(
 ) -> None:
     cols = 10
     rows_n = (len(entries) + cols - 1) // cols
-    cell_w = 96
-    cell_h = 96
+    cell_w = 112
+    cell_h = 112
     pw = cols * cell_w
     ph = rows_n * cell_h
     canvas = [bytearray([238, 238, 238] * pw) for _ in range(ph)]
@@ -222,8 +222,8 @@ def write_contact_sheet(
             for x in range(cx0 + 2, cx0 + cell_w - 2):
                 edge = (y == cy0 + 2 or y == cy0 + cell_h - 3 or x == cx0 + 2 or x == cx0 + cell_w - 3)
                 put_px(x, y, (180, 180, 180) if edge else (255, 255, 255))
-        # Draw 32x32 @ 2x (64x64) centered horizontally, near top
-        ox = cx0 + (cell_w - 64) // 2
+        # Draw 40x40 @ 2x (80x80) centered horizontally, near top
+        ox = cx0 + (cell_w - SHELF_SIZE * 2) // 2
         oy = cy0 + 6
         for gy in range(SHELF_SIZE):
             for gx in range(SHELF_SIZE):
@@ -231,7 +231,7 @@ def write_contact_sheet(
                     for sy in range(2):
                         for sx in range(2):
                             put_px(ox + gx * 2 + sx, oy + gy * 2 + sy, (0, 0, 0))
-        # Draw 24x24 @ 1x in bottom-right corner
+        # Draw 32x32 @ 1x in bottom-right corner
         hx = cx0 + cell_w - HOME_SIZE - 6
         hy = cy0 + cell_h - HOME_SIZE - 4
         for gy in range(HOME_SIZE):

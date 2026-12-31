@@ -54,6 +54,10 @@ std::string fold(std::string_view text);
 // number/non-letter. The Library renders 0 as its shared '#' group.
 uint32_t foldedGroupInitial(std::string_view folded);
 
+// Strip leading English article "the " from an already-folded title key for
+// alphabetical sorting and letter-bucket grouping (leaving search intact).
+std::string_view titleSortView(std::string_view folded);
+
 // Tidy a person's name for DISPLAY, without reordering it.
 //
 // Drops bracketed spans ("George Sand [Sand, George]"), everything after a

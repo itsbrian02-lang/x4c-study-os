@@ -1387,8 +1387,9 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
           Storage.remove(folderStagePath.c_str());
           return false;
         }
+        const std::string_view sortKey = titleSortView(std::string_view(r.fold, r.foldLen));
         memset(keys[i].key, 0, sizeof(keys[i].key));
-        memcpy(keys[i].key, r.fold, std::min<size_t>(r.foldLen, sizeof(keys[i].key)));
+        memcpy(keys[i].key, sortKey.data(), std::min<size_t>(sortKey.size(), sizeof(keys[i].key)));
         keys[i].ordinal = i;
       }
       if (!stage.close()) {

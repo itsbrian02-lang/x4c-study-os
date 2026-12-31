@@ -1015,7 +1015,7 @@ uint32_t LibraryListActivity::titleInitialFor(const int entry) {
   const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(rowFor(entry)));
   library::ClixRecord record{};
   if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) return 0;
-  return library::foldedGroupInitial(std::string_view(record.fold, record.foldLen));
+  return library::foldedGroupInitial(library::titleSortView(std::string_view(record.fold, record.foldLen)));
 }
 
 bool LibraryListActivity::buildGroupStarts() {

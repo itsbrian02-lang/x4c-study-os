@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build 1-bit SD atlas dist/sd_assets/screensavers/book_icons.bin (3,200 B) from two 4x2 icon sheets.
+"""Build 1-bit SD atlas dist/sd_assets/screensavers/book_icons.bin (5,248 B) from two 4x2 icon sheets.
 
 Layout (big-endian 1-bit rows, MSB first, bit=1 for dark ink foreground):
-  - Offset 0..2047:    16 icons @ 32x32 (128 B each, Shelf hero)
-  - Offset 2048..3199: 16 icons @ 24x24 (72 B each, Home & Shelf side previews)
+  - Offset 0..3199:    16 icons @ 40x40 (200 B each, Shelf hero)
+  - Offset 3200..5247: 16 icons @ 32x32 (128 B each, Home & Shelf side previews)
 
 Inputs may be binary PGM (P5, zero external dependencies — produced on Windows via
 System.Drawing.Bitmap) or standard image formats if Pillow is installed.
@@ -17,11 +17,11 @@ import struct
 import zlib
 
 ICON_COUNT = 16
-SHELF_SIZE = 32
-HOME_SIZE = 24
-SHELF_BYTES = (SHELF_SIZE * SHELF_SIZE) // 8  # 128
-HOME_BYTES = (HOME_SIZE * HOME_SIZE) // 8     # 72
-ATLAS_BYTES = ICON_COUNT * (SHELF_BYTES + HOME_BYTES)  # 3200
+SHELF_SIZE = 40
+HOME_SIZE = 32
+SHELF_BYTES = (SHELF_SIZE * SHELF_SIZE) // 8  # 200
+HOME_BYTES = (HOME_SIZE * HOME_SIZE) // 8     # 128
+ATLAS_BYTES = ICON_COUNT * (SHELF_BYTES + HOME_BYTES)  # 5248
 
 ICON_NAMES = (
     "rocket", "sword_shield", "compass", "magnifier",
@@ -209,10 +209,10 @@ def write_preview_png(
     home_icons: list[list[list[int]]],
     plates_dir: Path,
 ) -> None:
-    # Top band: 16 icons @ 32x32 scaled 2x (64px) + 24x24 scaled 2x (48px)
+    # Top band: 16 icons @ 40x40 (1x) + 32x32 (1x)
     # Bottom band: 6 shelf_book*.bin plates with tilted icon + medallion
     pw = 208 * 6
-    top_h = 156
+    top_h = 112
     bot_h = 304
     ph = top_h + bot_h
     rows = [bytearray([240, 240, 240] * pw) for _ in range(ph)]
@@ -227,20 +227,16 @@ def write_preview_png(
     # Draw 16 icons in 2 strips at top
     cell_w = pw // 16
     for idx in range(ICON_COUNT):
-        ox = idx * cell_w + (cell_w - 64) // 2
+        ox = idx * cell_w + (cell_w - SHELF_SIZE) // 2
         for y in range(SHELF_SIZE):
             for x in range(SHELF_SIZE):
                 c = (0, 0, 0) if shelf_icons[idx][y][x] else (255, 255, 255)
-                for sy in range(2):
-                    for sx in range(2):
-                        put_px(ox + x * 2 + sx, 12 + y * 2 + sy, c)
-        ox2 = idx * cell_w + (cell_w - 48) // 2
+                put_px(ox + x, 12 + y, c)
+        ox2 = idx * cell_w + (cell_w - HOME_SIZE) // 2
         for y in range(HOME_SIZE):
             for x in range(HOME_SIZE):
                 c = (0, 0, 0) if home_icons[idx][y][x] else (255, 255, 255)
-                for sy in range(2):
-                    for sx in range(2):
-                        put_px(ox2 + x * 2 + sx, 92 + y * 2 + sy, c)
+                put_px(ox2 + x, 64 + y, c)
 
     # Bottom band: all 6 shelf editions with sample icon placement (icons 0..5)
     sample_icons = [0, 4, 2, 7, 10, 8]
@@ -382,7 +378,7 @@ def main() -> int:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(blob)
-    print(f"Wrote {args.out} ({len(blob)} B, {ICON_COUNT} icons @ 32x32 + 24x24)")
+    print(f"Wrote {args.out} ({len(blob)} B, {ICON_COUNT} icons @ {SHELF_SIZE}x{SHELF_SIZE} + {HOME_SIZE}x{HOME_SIZE})")
 
     if args.preview is not None:
         write_preview_png(args.preview, shelf_icons, home_icons, args.plates_dir)

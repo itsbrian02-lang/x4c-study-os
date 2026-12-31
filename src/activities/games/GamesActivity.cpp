@@ -89,6 +89,30 @@ bool titlesMatch(const std::string& a, const std::string& b) {
 
 std::string formatSpineTitle(const std::string& raw) {
   std::string s = raw;
+  // Strip subtitles at first ':', '_', " - ", or " (" (only when >= 2 non-space chars precede it).
+  size_t cutPos = s.size();
+  auto considerCut = [&](size_t pos) {
+    if (pos >= cutPos) return;
+    size_t nonSpace = 0u;
+    for (size_t i = 0u; i < pos; ++i) {
+      if (s[i] != ' ' && s[i] != '\t') ++nonSpace;
+    }
+    if (nonSpace >= 2u) cutPos = pos;
+  };
+  for (size_t i = 0u; i < s.size(); ++i) {
+    if (s[i] == ':' || s[i] == '_') considerCut(i);
+    else if (i + 2u < s.size() && s[i] == ' ' && s[i + 1u] == '-' && s[i + 2u] == ' ') considerCut(i);
+    else if (i + 1u < s.size() && s[i] == ' ' && s[i + 1u] == '(') considerCut(i);
+  }
+  s.resize(cutPos);
+  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == ',' || s.back() == '-' ||
+                        s.back() == ':' || s.back() == ';')) {
+    s.pop_back();
+  }
+  size_t lead = 0u;
+  while (lead < s.size() && (s[lead] == ' ' || s[lead] == '\t')) ++lead;
+  if (lead > 0u) s.erase(0u, lead);
+
   auto startsCi = [&](const char* pref) -> bool {
     size_t k = 0u;
     while (pref[k] != '\0') {
@@ -97,17 +121,13 @@ std::string formatSpineTitle(const std::string& raw) {
       if (c != pref[k]) return false;
       ++k;
     }
-    return true;
+    return s.size() > k;
   };
   if (startsCi("the ")) s.erase(0u, 4u);
   else if (startsCi("an ")) s.erase(0u, 3u);
   else if (startsCi("a ")) s.erase(0u, 2u);
   for (char& ch : s) {
     if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
-  }
-  if (s.size() > 18u) {
-    s = inkcards::utf8Truncate(s, 17u);
-    s.push_back('.');
   }
   return s;
 }
@@ -1636,7 +1656,7 @@ void GamesActivity::render(RenderLock&&) {
         const auto& sp = shelfVisible[static_cast<size_t>(bkIdx)];
         const bool isActive = (bkIdx == shelfSel);
         const uint32_t edHash = editionHashFor(sp);
-        const int spH = 124 + static_cast<int>((edHash >> 4) % 29u);
+        const int spH = 140 + static_cast<int>((edHash >> 4) % 13u);
         const int bottomY = isActive ? (kPlankSeatY - kActiveLift) : kPlankSeatY;
         layouts[sIdx] = SpineLayout{bkIdx, curSpX, kSpineW, spH, bottomY, bottomY - spH, isActive};
         curSpX += kSpineW + kSpineGap;
@@ -1678,8 +1698,8 @@ void GamesActivity::render(RenderLock&&) {
         // Ivory vellum (1) and botanical parchment (5) use black ink; dark editions (0/2/3/4) use white ink.
         const bool textInk = drewPlate ? x4c::bookPlateUsesBlackTitle(edHash) : (isActive ? p.bg : p.ink);
 
-        const int titleTopY = spY + 48;
-        const int titleBottomY = spBot - 48;
+        const int titleTopY = spY + 52;
+        const int titleBottomY = spBot - 52;
         if (titleBottomY - titleTopY >= 14) {
           const std::string& spineSrcTitle = !sp.coverTitle.empty() ? sp.coverTitle : sp.title;
           const std::string spTitle = formatSpineTitle(spineSrcTitle);

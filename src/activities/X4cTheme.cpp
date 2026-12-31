@@ -44,8 +44,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.3.8";
-const char kVersionUpper[] = "V2.3.8";
+const char kVersionStr[] = "v2.3.9";
+const char kVersionUpper[] = "V2.3.9";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -884,7 +884,7 @@ std::vector<CachedPlate>& plateCache() {
   return cache;
 }
 
-constexpr uint32_t kBookIconsAtlasBytes = 3200u;
+constexpr uint32_t kBookIconsAtlasBytes = 5248u;  // 16 * (200 B 40x40 + 128 B 32x32)
 uint8_t* g_bookIconsAtlas = nullptr;
 bool g_bookIconsAtlasTried = false;
 
@@ -907,7 +907,7 @@ void warmBookIconsAtlas() {
   x4c::safeClose(f);
 }
 
-constexpr uint32_t kBookIconBlobBytes = 200u;  // 128 B (32x32) + 72 B (24x24)
+constexpr uint32_t kBookIconBlobBytes = 328u;  // 200 B (40x40) + 128 B (32x32)
 constexpr size_t kMaxCachedBookIcons = 128u;
 
 struct CachedBookIcon {
@@ -1732,61 +1732,166 @@ void drawVerticalTitleOnSpine(const GfxRenderer& r, const char* title, int cente
 
   char cleaned[64] = {};
   plateCleanUpper(title, cleaned, sizeof(cleaned));
+  if (cleaned[0] == '\0') return;
 
-  // Choose the crispest scale/tracking that keeps the full title legible vertically inside the spine label.
-  int scale = 1;
-  int track = 1;
-  if (plateLineWidth(cleaned, 1, 2, 0) <= availH) {
-    track = 2;
-  }
-  char shown[64] = {};
-  std::memcpy(shown, cleaned, sizeof(shown));
-  if (plateLineWidth(shown, scale, track, 0) > availH) {
-    size_t len = std::strlen(shown);
-    while (len > 1u) {
-      char probe[64] = {};
-      std::memcpy(probe, shown, len);
-      if (len + 2u < sizeof(probe)) {
-        probe[len] = '.';
-        probe[len + 1u] = '.';
-        probe[len + 2u] = '\0';
+  auto miniLineLen = [](const char* s, int track) -> int {
+    int total = 0;
+    bool first = true;
+    for (size_t i = 0u; s[i] != '\0'; ++i) {
+      int step = 0;
+      if (s[i] == ' ') {
+        step = 2;
       } else {
-        probe[len] = '\0';
+        int gw = 0;
+        (void)plateMiniGlyphBits(s[i], gw);
+        if (gw <= 0) continue;
+        step = gw;
       }
-      if (plateLineWidth(probe, scale, track, 0) <= availH) {
-        std::memcpy(shown, probe, std::strlen(probe) + 1u);
-        break;
+      if (!first) total += track;
+      total += step;
+      first = false;
+    }
+    return total;
+  };
+
+  auto drawVerticalLarge = [&](const char* text, int track) {
+    const int totalLen = plateLineWidth(text, 1, track, 0);
+    const int startY = botY - std::max(0, (availH - totalLen) / 2);
+    const int leftX = centerX - 3;
+    int cursorY = startY;
+    for (size_t i = 0u; text[i] != '\0'; ++i) {
+      const char ch = text[i];
+      if (ch == ' ') {
+        cursorY -= 3 + track;
+        continue;
       }
-      --len;
+      int gw = 0;
+      const uint32_t bits = plateGlyphBits(ch, gw);
+      if (gw <= 0) continue;
+      for (int ry = 0; ry < 6; ++ry) {
+        for (int rx = 0; rx < gw; ++rx) {
+          const int bitIdx = 29 - (ry * 5 + rx);
+          if (((bits >> bitIdx) & 1u) == 0u) continue;
+          const int px = leftX + ry;
+          const int py = cursorY - rx;
+          if (py >= topY && py <= botY) r.drawPixel(px, py, titleInk);
+        }
+      }
+      cursorY -= gw + track;
+    }
+  };
+
+  auto drawVerticalMini = [&](const char* text, int track) {
+    const int totalLen = miniLineLen(text, track);
+    const int startY = botY - std::max(0, (availH - totalLen) / 2);
+    const int leftX = centerX - 2;
+    int cursorY = startY;
+    for (size_t i = 0u; text[i] != '\0'; ++i) {
+      const char ch = text[i];
+      if (ch == ' ') {
+        cursorY -= 2 + track;
+        continue;
+      }
+      int gw = 0;
+      const uint32_t bits = plateMiniGlyphBits(ch, gw);
+      if (gw <= 0) continue;
+      for (int ry = 0; ry < 5; ++ry) {
+        for (int rx = 0; rx < gw; ++rx) {
+          const int bitIdx = 19 - (ry * 4 + rx);
+          if (((bits >> bitIdx) & 1u) == 0u) continue;
+          const int px = leftX + ry;
+          const int py = cursorY - rx;
+          if (py >= topY && py <= botY) r.drawPixel(px, py, titleInk);
+        }
+      }
+      cursorY -= gw + track;
+    }
+  };
+
+  // Tier 1: Full title in crisp bold 5x6.
+  if (plateLineWidth(cleaned, 1, 2, 0) <= availH) {
+    drawVerticalLarge(cleaned, 2);
+    return;
+  }
+  if (plateLineWidth(cleaned, 1, 1, 0) <= availH) {
+    drawVerticalLarge(cleaned, 1);
+    return;
+  }
+
+  // Tier 2: Full title in compact 3x5 script.
+  if (miniLineLen(cleaned, 1) <= availH) {
+    drawVerticalMini(cleaned, 1);
+    return;
+  }
+
+  // Tier 3: Smart dotted monogram (skipping stop words) or clean single-word prefix.
+  auto isStopWord = [](const char* w, size_t n) -> bool {
+    static const char* const kStops[] = {"THE", "OF", "AND", "IN", "AT", "TO", "FOR", "A",
+                                         "AN", "ON", "FROM", "WITH", "BY", "INTO", "AS"};
+    for (const char* sw : kStops) {
+      if (std::strlen(sw) == n && std::strncmp(w, sw, n) == 0) return true;
+    }
+    return false;
+  };
+
+  char initialsAll[8] = {};
+  size_t cntAll = 0u;
+  char initialsSig[8] = {};
+  size_t cntSig = 0u;
+  size_t wordCount = 0u;
+  for (size_t i = 0u; cleaned[i] != '\0';) {
+    while (cleaned[i] == ' ' || cleaned[i] == '-') ++i;
+    if (cleaned[i] == '\0') break;
+    const size_t start = i;
+    while (cleaned[i] != '\0' && cleaned[i] != ' ' && cleaned[i] != '-') ++i;
+    const size_t wlen = i - start;
+    if (wlen == 0u) continue;
+    ++wordCount;
+    const char c0 = cleaned[start];
+    if ((c0 >= 'A' && c0 <= 'Z') || (c0 >= '0' && c0 <= '9')) {
+      if (cntAll < 5u) initialsAll[cntAll++] = c0;
+      if (!isStopWord(&cleaned[start], wlen) && cntSig < 5u) initialsSig[cntSig++] = c0;
     }
   }
 
-  const int totalLen = plateLineWidth(shown, scale, track, 0);
-  const int startY = botY - std::max(0, (availH - totalLen) / 2);
-  const int leftX = centerX - (6 * scale) / 2;
-
-  // Rotate each 5x6 glyph 90 deg CCW so titles read cleanly bottom-to-top up the spine.
-  int cursorY = startY;
-  for (size_t i = 0u; shown[i] != '\0'; ++i) {
-    const char ch = shown[i];
-    if (ch == ' ') {
-      cursorY -= 3 * scale + track;
-      continue;
+  char abbr[32] = {};
+  if (wordCount >= 2u) {
+    const char* src = (cntSig >= 2u) ? initialsSig : initialsAll;
+    size_t srcN = (cntSig >= 2u) ? cntSig : cntAll;
+    size_t out = 0u;
+    for (size_t k = 0u; k < srcN && out + 2u < sizeof(abbr); ++k) {
+      if (k > 0u) abbr[out++] = '.';
+      abbr[out++] = src[k];
     }
-    int gw = 0;
-    const uint32_t bits = plateGlyphBits(ch, gw);
-    if (gw <= 0) continue;
-    for (int ry = 0; ry < 6; ++ry) {
-      for (int rx = 0; rx < gw; ++rx) {
-        const int bitIdx = 29 - (ry * 5 + rx);
-        if (((bits >> bitIdx) & 1u) == 0u) continue;
-        const int px = leftX + ry * scale;
-        const int py = cursorY - rx * scale;
-        if (py >= topY && py <= botY) r.drawPixel(px, py, titleInk);
+    abbr[out] = '\0';
+    if (abbr[0] != '\0') {
+      if (plateLineWidth(abbr, 1, 1, 0) <= availH) {
+        drawVerticalLarge(abbr, 1);
+        return;
+      }
+      if (miniLineLen(abbr, 1) <= availH) {
+        drawVerticalMini(abbr, 1);
+        return;
       }
     }
-    cursorY -= gw * scale + track;
   }
+
+  // Fallback for single long words (e.g. "OVERTHINKING") or ultra-short spines: longest prefix + "." in 3x5.
+  size_t len = std::strlen(cleaned);
+  while (len > 1u) {
+    std::memcpy(abbr, cleaned, std::min(len, sizeof(abbr) - 2u));
+    const size_t copyN = std::min(len, sizeof(abbr) - 2u);
+    abbr[copyN] = '.';
+    abbr[copyN + 1u] = '\0';
+    if (miniLineLen(abbr, 1) <= availH) {
+      drawVerticalMini(abbr, 1);
+      return;
+    }
+    --len;
+  }
+  abbr[0] = cleaned[0];
+  abbr[1] = '\0';
+  drawVerticalMini(abbr, 1);
 }
 
 void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t totalParts, int centerX,
@@ -2040,7 +2145,7 @@ void blitTiltedBookIcon(const GfxRenderer& r, const uint8_t* bits, int size, int
   const bool bgFill = !titleInk;
   const int halfSize = size / 2;
   if (useMedallion) {
-    const int half = halfSize + (size >= 32 ? 4 : 3);
+    const int half = halfSize + (size >= 40 ? 4 : 3);
     const int bevel = 2 * half - 3;
     for (int dx = -half; dx <= half; ++dx) {
       const int px = centerX + dx;
@@ -2089,12 +2194,12 @@ void blitTiltedBookIcon(const GfxRenderer& r, const uint8_t* bits, int size, int
 void drawIconOnBookPlate(const GfxRenderer& r, uint8_t iconIdx, int centerX, int centerY, bool isShelf, float slope,
                          bool titleInk, bool useMedallion) {
   constexpr uint32_t kShelfOffset = 0u;
-  constexpr uint32_t kHomeOffset = 2048u;
-  constexpr uint32_t kShelfBytes = 128u;  // 32x32 / 8
-  constexpr uint32_t kHomeBytes = 72u;    // 24x24 / 8
+  constexpr uint32_t kHomeOffset = 3200u;
+  constexpr uint32_t kShelfBytes = 200u;  // 40x40 / 8
+  constexpr uint32_t kHomeBytes = 128u;   // 32x32 / 8
 
   const uint8_t idx = static_cast<uint8_t>(iconIdx % kBookIconCount);
-  const int size = isShelf ? 32 : 24;
+  const int size = isShelf ? 40 : 32;
   const uint32_t iconBytes = isShelf ? kShelfBytes : kHomeBytes;
   const uint32_t offset = (isShelf ? kShelfOffset : kHomeOffset) + static_cast<uint32_t>(idx) * iconBytes;
 
@@ -2103,8 +2208,8 @@ void drawIconOnBookPlate(const GfxRenderer& r, uint8_t iconIdx, int centerX, int
   const uint8_t* bits = g_bookIconsAtlas + offset;
   (void)iconBytes;
 #else
-  constexpr uint32_t kAtlasBytes = 3200u;
-  uint8_t iconBuf[128] = {};
+  constexpr uint32_t kAtlasBytes = 5248u;
+  uint8_t iconBuf[200] = {};
   HalFile f;
   if (!Storage.openFileForRead("X4C", "/screensavers/book_icons.bin", f) || !f || f.size() != kAtlasBytes ||
       !f.seek(offset) || f.read(iconBuf, iconBytes) != static_cast<int>(iconBytes)) {
@@ -2121,8 +2226,8 @@ void drawIconOnBookPlate(const GfxRenderer& r, uint8_t iconIdx, int centerX, int
 void drawBookCoverEmblem(const GfxRenderer& r, uint32_t bookHash, uint8_t omniPart, uint8_t fallbackIconIdx,
                          int centerX, int centerY, bool isShelf, float slope, bool titleInk, bool useMedallion) {
   if (const uint8_t* cached = lookupCachedBookIcon(bookHash, omniPart)) {
-    const int size = isShelf ? 32 : 24;
-    const uint32_t offset = isShelf ? 0u : 128u;
+    const int size = isShelf ? 40 : 32;
+    const uint32_t offset = isShelf ? 0u : 200u;
     blitTiltedBookIcon(r, cached + offset, size, centerX, centerY, slope, titleInk, useMedallion);
     return;
   }

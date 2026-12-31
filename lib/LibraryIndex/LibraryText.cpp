@@ -229,6 +229,13 @@ uint32_t foldedGroupInitial(const std::string_view folded) {
   return isUnicodeLetter(cp) ? cp : 0;
 }
 
+std::string_view titleSortView(const std::string_view folded) {
+  if (folded.size() > 4u && folded.compare(0u, 4u, "the ") == 0) {
+    return folded.substr(4u);
+  }
+  return folded;
+}
+
 std::string cleanPersonName(const std::string_view author) {
   std::string out;
   out.reserve(author.size());

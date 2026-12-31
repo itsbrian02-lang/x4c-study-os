@@ -1,6 +1,12 @@
-# X4C Study OS v2.3.8 — Owner's Guide
+# X4C Study OS v2.3.9 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.8** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.9** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.9
+
+- **Alphabetical Library Sort Ignores `"The "`**: The `01 BOOKS` Index (`TITLE` sort and letter-bucket groups) now disregards leading `"The "` (so *The Black Swan* files under **B**, *The Road* under **R**, and *The Wealth of Nations* under **W**), while keeping search matching intact. Bumping `CLIX_FOLD_VERSION` rebuilds the index automatically while preserving arrival history.
+- **Crisp Spine Titles & Smart Abbreviations**: Standing bookshelf spines (`136–152 px` tall for `40–56 px` clean panels) now strip subtitles first, then pick the cleanest vertical script: full bold `5×6` → full compact `3×5` → smart dotted monogram (skipping stop words) or clean single-word prefix.
+- **Larger Cover Emblems (`40×40` / `32×32`)**: Upgraded shelf hero woodcut emblems from `32×32` → `40×40` and Home/side-preview emblems from `24×24` → `32×32` (`/screensavers/book_icons.bin`, `5,248 B`; per-book `/inkcards/book_icons/*.bin`, `328 B` each).
 
 ## What's New in v2.3.8
 
