@@ -1824,7 +1824,7 @@ void testV20StudyFeatures() {
 
   // Session::build() skips suspended cards in standard/flagged/weak modes; suspendCurrent advances queue.
   {
-    auto deckBytes = makeDeckBytes("SuspendDeck", 1u, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}});
+    auto deckBytes = makeDeckBytes("SuspendDeck", 3u, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}});
     inkcards::MemoryReader mr(deckBytes);
     inkcards::DeckReader dr(mr);
     TEST_CHECK(dr.open() && dr.cardCount() == 3u);
