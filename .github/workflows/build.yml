@@ -1,5 +1,9 @@
 name: Build X4 Classic firmware
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -59,30 +63,43 @@ jobs:
           python3 tools/csv2deck.py --verify /tmp/torture.deck
       - name: Run cppcheck, strict sanitizer host tests, fault injection, and BMP gate
         run: |
-          cppcheck --language=c++ --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
+          CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
+          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+          pids=()
+          names=()
+          logs=()
+
+          run_par() {
+            local name="$1"
+            shift
+            local log="/tmp/ht_${name}.log"
+            ( "$@" ) >"$log" 2>&1 &
+            pids+=("$!")
+            names+=("$name")
+            logs+=("$log")
+          }
+
+          run_par cppcheck cppcheck --language=c++ --enable=warning,performance,portability --error-exitcode=1 --std=c++17 \
             --suppress=missingIncludeSystem --suppress=missingInclude --suppress=unknownMacro \
             -Ilib/inkcards_core -Isrc/activities/games -Itools/sim \
             lib/inkcards_core tools/sim src/activities/games/MorningEditionUtil.h \
             src/util/X4cStorage.cpp src/activities/X4cTheme.cpp
-          CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic -Wnull-dereference -Wdouble-promotion -Wformat=2 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
-          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
-          g++ $CXXFLAGS -Ilib/inkcards_core -Isrc/activities/games \
-            lib/inkcards_core/*.cpp tests/test_inkcards_core.cpp \
-            -o /tmp/test_inkcards_core
-          /tmp/test_inkcards_core decks/trivia.deck
-          g++ $CXXFLAGS -Ilib/inkcards_core \
-            lib/inkcards_core/*.cpp tests/test_storage_faults.cpp \
-            -o /tmp/test_storage_faults
-          /tmp/test_storage_faults
-          g++ $CXXFLAGS -Ilib/inkcards_core \
-            lib/inkcards_core/*.cpp tests/test_torture_deck.cpp \
-            -o /tmp/test_torture_deck
-          /tmp/test_torture_deck /tmp/torture.deck
-          g++ $CXXFLAGS -Ilib/inkcards_core -Itools/sim \
-            lib/inkcards_core/*.cpp tools/sim/*.cpp \
-            -o /tmp/x4c_sim
-          /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
-          python3 tools/sim/verify_bmps.py /tmp/sim_out
+          run_par core bash -c "g++ $CXXFLAGS -Ilib/inkcards_core -Isrc/activities/games lib/inkcards_core/*.cpp tests/test_inkcards_core.cpp -o /tmp/test_inkcards_core && /tmp/test_inkcards_core decks/trivia.deck"
+          run_par faults bash -c "g++ $CXXFLAGS -Ilib/inkcards_core lib/inkcards_core/*.cpp tests/test_storage_faults.cpp -o /tmp/test_storage_faults && /tmp/test_storage_faults"
+          run_par torture bash -c "g++ $CXXFLAGS -Ilib/inkcards_core lib/inkcards_core/*.cpp tests/test_torture_deck.cpp -o /tmp/test_torture_deck && /tmp/test_torture_deck /tmp/torture.deck"
+          run_par sim bash -c "g++ $CXXFLAGS -Ilib/inkcards_core -Itools/sim lib/inkcards_core/*.cpp tools/sim/*.cpp -o /tmp/x4c_sim && /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out && python3 tools/sim/verify_bmps.py /tmp/sim_out"
+
+          rc=0
+          for i in "${!pids[@]}"; do
+            if wait "${pids[$i]}"; then
+              echo "=== PASS ${names[$i]} ==="
+            else
+              echo "=== FAIL ${names[$i]} ===" >&2
+              rc=1
+            fi
+            cat "${logs[$i]}"
+          done
+          exit "$rc"
       - name: Compile Python scripts, test pruning, verify manual determinism, and manifest integrity
         run: |
           python3 -m py_compile scripts/*.py tools/*.py tools/sim/*.py
@@ -100,7 +117,6 @@ jobs:
           python3 tools/sync_x4.py --verify
 
   build-x4c:
-    needs: host-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -127,17 +143,23 @@ jobs:
             echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
             echo "CCACHE_NOHASHDIR=true"
           } >> "$GITHUB_ENV"
-      - name: Cache PlatformIO toolchains, packages, and pip wheels
+      - name: Cache PlatformIO venv, packages, and platforms
         uses: actions/cache@v4
         with:
           path: |
+            ~/.pio-venv
             ~/.platformio/packages
             ~/.platformio/platforms
-            ~/.platformio/.cache
-            ~/.cache/pip
-          key: pio-x4c-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          key: pio-env-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
           restore-keys: |
-            pio-x4c-${{ runner.os }}-
+            pio-env-v2-${{ runner.os }}-
+      - name: Cache libdeps (x4c)
+        uses: actions/cache@v4
+        with:
+          path: .pio/libdeps/x4c
+          key: libdeps-x4c-v1-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          restore-keys: |
+            libdeps-x4c-v1-${{ runner.os }}-
       - name: Cache ccache (x4c)
         uses: actions/cache@v4
         with:
@@ -145,11 +167,15 @@ jobs:
           key: ccache-x4c-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             ccache-x4c-${{ runner.os }}-
-      - name: Install PlatformIO
+      - name: Ensure PlatformIO venv
         run: |
-          pip install --prefer-binary \
-            https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
-            "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+          if [ ! -x "$HOME/.pio-venv/bin/pio" ]; then
+            python3 -m venv "$HOME/.pio-venv"
+            "$HOME/.pio-venv/bin/pip" install --no-cache-dir --prefer-binary \
+              https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
+              "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+          fi
+          echo "$HOME/.pio-venv/bin" >> "$GITHUB_PATH"
       - name: Build x4c firmware, enforce Flash/RAM gate, and stage artifact
         run: |
           ccache -z
@@ -235,7 +261,6 @@ jobs:
           if-no-files-found: error
 
   build-x4c-release:
-    needs: host-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -262,17 +287,23 @@ jobs:
             echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
             echo "CCACHE_NOHASHDIR=true"
           } >> "$GITHUB_ENV"
-      - name: Cache PlatformIO toolchains, packages, and pip wheels
+      - name: Cache PlatformIO venv, packages, and platforms
         uses: actions/cache@v4
         with:
           path: |
+            ~/.pio-venv
             ~/.platformio/packages
             ~/.platformio/platforms
-            ~/.platformio/.cache
-            ~/.cache/pip
-          key: pio-x4c-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          key: pio-env-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
           restore-keys: |
-            pio-x4c-${{ runner.os }}-
+            pio-env-v2-${{ runner.os }}-
+      - name: Cache libdeps (x4c-gh_release)
+        uses: actions/cache@v4
+        with:
+          path: .pio/libdeps/x4c-gh_release
+          key: libdeps-x4c-release-v1-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          restore-keys: |
+            libdeps-x4c-release-v1-${{ runner.os }}-
       - name: Cache ccache (x4c-gh_release)
         uses: actions/cache@v4
         with:
@@ -281,11 +312,15 @@ jobs:
           restore-keys: |
             ccache-x4c-release-${{ runner.os }}-
             ccache-x4c-${{ runner.os }}-
-      - name: Install PlatformIO
+      - name: Ensure PlatformIO venv
         run: |
-          pip install --prefer-binary \
-            https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
-            "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+          if [ ! -x "$HOME/.pio-venv/bin/pio" ]; then
+            python3 -m venv "$HOME/.pio-venv"
+            "$HOME/.pio-venv/bin/pip" install --no-cache-dir --prefer-binary \
+              https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
+              "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+          fi
+          echo "$HOME/.pio-venv/bin" >> "$GITHUB_PATH"
       - name: Build x4c-gh_release
         run: |
           ccache -z

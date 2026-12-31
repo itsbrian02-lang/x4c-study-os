@@ -2,7 +2,7 @@
 
 ## 1. Version Bump on Every Change (Always)
 Whenever you make **any** code, asset, or doc change in this repository—even if the user does not ask—bump the patch version (`vX.Y.Z` → `vX.Y.(Z+1)`, unless minor/major is requested):
-1. Update `kVersionStr` (`"vX.Y.Z"`) and `kVersionUpper` (`"VX.Y.Z"`) in `src/activities/X4cTheme.h`.
+1. Update `kVersionStr` (`"vX.Y.Z"`) and `kVersionUpper` (`"VX.Y.Z"`) in `src/activities/X4cTheme.cpp`.
 2. Update version strings in `USER_MANUAL.md` and `docs/QA_CHECKLIST.md`.
 3. Rebuild deterministic `dist/sd_assets/inkcards/docs/user_manual.epub` (`python tools/build_manual_epub.py`) and verify matching SHA-256 across two builds >2 s apart.
 4. Refresh `release_manifest.json` via `python tools/release.py --version vX.Y.Z`.

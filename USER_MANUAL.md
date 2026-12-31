@@ -1,6 +1,11 @@
-# X4C Study OS v2.3.4 — Owner's Guide
+# X4C Study OS v2.3.5 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.4** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.5** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.5
+
+- **Larger Daily Reading Goal Ring (`88px`)**: Enlarged the Home Hero goal ring (`r=44`, `80px` inner diameter) so 3-digit minute counts (`120/60m`, `180/120m`) fit comfortably with an automatic unit-drop fallback for unusually wide counts, while still hugging `14px` immediately after the left-aligned telemetry/omnibus text.
+- **Faster ~2-Minute CI Pipeline**: `host-tests`, `build-x4c`, and `build-x4c-release` now start together in parallel (with parallelized `cppcheck` + host C++ suites inside `host-tests`), `kVersionStr`/`kVersionUpper` moved from `X4cTheme.h` to `X4cTheme.cpp` so version bumps no longer invalidate 20+ translation units in `ccache`, CI caches a slim `~/.pio-venv` and `.pio/libdeps/<env>`, and `push` triggers are scoped to `main` so tagging no longer spawns duplicate runs.
 
 ## What's New in v2.3.4
 

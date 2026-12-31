@@ -275,20 +275,27 @@ void drawHomeGoalRingV2(const GfxRenderer& r, int cx, int cy, int outerR, int st
     }
   }
 
+  const int innerMaxW = std::max(24, (innerR * 2) - 8);
+  auto fitRatio = [&](EpdFontFamily::Style style) -> std::string {
+    std::string withUnit = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
+    if (r.getTextWidth(SMALL_FONT_ID, withUnit.c_str(), style) <= innerMaxW) return withUnit;
+    return std::to_string(curMin) + "/" + std::to_string(goalMin);
+  };
+
   if (met) {
     r.drawLine(cx - 5, cy - 21, cx - 1, cy - 17, 2, p.ink);
     r.drawLine(cx - 1, cy - 17, cx + 6, cy - 25, 2, p.ink);
     const int tw = r.getTextWidth(SMALL_FONT_ID, "DONE", EpdFontFamily::BOLD);
     r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 14, "DONE", p.ink, EpdFontFamily::BOLD);
-    const std::string sub = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
+    const std::string sub = fitRatio(EpdFontFamily::REGULAR);
     const int sw = r.getTextWidth(SMALL_FONT_ID, sub.c_str(), EpdFontFamily::REGULAR);
     r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 3, sub.c_str(), p.ink, EpdFontFamily::REGULAR);
   } else {
-    const std::string txt = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
+    const std::string txt = fitRatio(EpdFontFamily::BOLD);
     const int tw = r.getTextWidth(SMALL_FONT_ID, txt.c_str(), EpdFontFamily::BOLD);
     r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 15, txt.c_str(), p.ink, EpdFontFamily::BOLD);
     const int sw = r.getTextWidth(SMALL_FONT_ID, "GOAL", EpdFontFamily::REGULAR);
-    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 1, "GOAL", p.ink, EpdFontFamily::REGULAR);
+    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 3, "GOAL", p.ink, EpdFontFamily::REGULAR);
   }
 }
 
@@ -1166,10 +1173,10 @@ void HomeActivity::render(RenderLock&&) {
 
     // Daily goal ring hugs 14px immediately to the right of the left-aligned telemetry/omnibus text
     // (clamped inside infoRight); title spans full right-column width above.
-    constexpr int kRingOuterR = 36;
+    constexpr int kRingOuterR = 44;
     constexpr int kRingGap = 14;
-    const int ringCy = barY - 7 - kRingOuterR;                                               // 207 (spans y=171..243)
-    const int ringTop = ringCy - kRingOuterR;                                                // 171
+    const int ringCy = barY - 6 - kRingOuterR;                                               // 200 (spans y=156..244)
+    const int ringTop = ringCy - kRingOuterR;                                                // 156
     const int teleX = infoX;                                                                 // 186 (left-aligned)
     const int teleW = isPortrait ? std::max(80, infoW - (2 * kRingOuterR) - kRingGap) : infoW;
     const int textW = infoW;
