@@ -1,7 +1,7 @@
 {
-  "version": "v2.3.6",
-  "generatedAt": "2026-12-31T07:12:40.417322+00:00",
-  "baseCommit": "f6cece2",
+  "version": "v2.3.7",
+  "generatedAt": "2026-12-31T07:56:37.094489+00:00",
+  "baseCommit": "791d8ce",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -13,11 +13,11 @@
   },
   "sourceAudit": {
     "filesScanned": 54,
-    "safeCloseCalls": 131,
+    "safeCloseCalls": 135,
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "b522ebf52eadbaf501ddd6ba7134fc279354b81ad92d9d9e6018cb78a3eea423"
+    "treeSha256": "88df1d08cdb82cada81b8c6d988c4c1e616cadc18e0b2725067740e1b760678d"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -67,6 +67,10 @@
     "slot12.bin": {
       "bytes": 48000,
       "sha256": "915effcbd17f8899435a45e8d681bc63e6c6dd3f342fbad8154bf8b51fea7208"
+    },
+    "book_icons.bin": {
+      "bytes": 3200,
+      "sha256": "0168c8bc5cce12e72e9b2c8381a0dfa23d23b5005e84946fc01dd0896a1a9dc5"
     },
     "home_book.bin": {
       "bytes": 4256,
@@ -179,8 +183,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 24226,
-      "sha256": "133289244300e3bb5828d2e02fb9e074daa1e0963e4d0c17902c53c9329fae78"
+      "bytes": 25001,
+      "sha256": "e20d8590e260fe0eb029be5f0e27a462a2720defeb27477235897d74598f6905"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",
