@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BookLedger.h>
 #include <SystemPrefs.h>
 
 #include <cstdint>
