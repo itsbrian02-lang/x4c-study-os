@@ -1,6 +1,10 @@
-# X4C Study OS v2.3.3 — Owner's Guide
+# X4C Study OS v2.3.4 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.4** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.4
+
+- **Home Hero Goal Ring Hugs Text**: The daily reading goal ring now sits `14px` immediately to the right of the left-aligned telemetry/omnibus text (clamped within `x<=460`) instead of leaving an empty gap to the right edge.
 
 ## What's New in v2.3.3
 
