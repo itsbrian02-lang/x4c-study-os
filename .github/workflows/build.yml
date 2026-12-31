@@ -125,8 +125,16 @@ jobs:
           ram_pct, ram_used, ram_total = float(ram_m.group(1)), int(ram_m.group(2)), int(ram_m.group(3))
           flash_pct, flash_used, flash_total = float(flash_m.group(1)), int(flash_m.group(2)), int(flash_m.group(3))
           fw = Path(".pio/build/x4c/firmware.bin")
-          fw_bytes = fw.stat().st_size
-          fw_sha = hashlib.sha256(fw.read_bytes()).hexdigest()
+          fw_data = fw.read_bytes()
+          fw_bytes = len(fw_data)
+          fw_sha = hashlib.sha256(fw_data).hexdigest()
+          out_dir = Path("firmware_out")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          staged = out_dir / "firmware.bin"
+          staged.write_bytes(fw_data)
+          if hashlib.sha256(staged.read_bytes()).hexdigest() != fw_sha:
+              print("FAIL: staged firmware_out/firmware.bin SHA-256 mismatch", file=sys.stderr)
+              sys.exit(1)
           sha = os.environ.get("GITHUB_SHA", "unknown")[:12]
 
           summary = [
@@ -155,13 +163,13 @@ jobs:
           PY
       - name: Verify release env compiles cleanly (x4c-gh_release)
         run: pio run -e x4c-gh_release
-      - name: Stage firmware artifact
+      - name: Verify staged firmware artifact
         run: |
-          mkdir -p firmware_out
-          cp .pio/build/x4c/firmware.bin firmware_out/firmware.bin
+          test -s firmware_out/firmware.bin
+          ls -lh firmware_out/firmware.bin
+          sha256sum firmware_out/firmware.bin
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware
           path: firmware_out/firmware.bin
-          include-hidden-files: true
           if-no-files-found: error

@@ -1,6 +1,10 @@
-# X4C Study OS v2.2.2 — Owner's Guide
+# X4C Study OS v2.2.3 — Owner's Guide
 
-Welcome to **X4C Study OS v2.2.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.2.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.2.3
+
+- **CI Firmware Artifact Staging Fix**: GitHub Actions now stages and SHA-256-verifies `firmware_out/firmware.bin` immediately after the `x4c` build so the `inkcards-x4c-firmware` artifact is preserved and uploaded cleanly across the subsequent `x4c-gh_release` verification build.
 
 ## What's New in v2.2.2
 
