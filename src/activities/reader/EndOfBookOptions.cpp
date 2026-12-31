@@ -45,7 +45,7 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
   if (x4c::loadUpNextQueue(queued)) {
     for (const auto& qp : queued) {
       if (names.size() >= MAX_SUGGESTIONS) break;
-      if (qp.empty() || qp == currentBookPath || !Storage.exists(qp)) continue;
+      if (qp.empty() || qp == currentBookPath || !Storage.exists(qp.c_str())) continue;
       const size_t slash = qp.rfind('/');
       const std::string base = (slash == std::string::npos) ? qp : qp.substr(slash + 1u);
       if (base.empty()) continue;
