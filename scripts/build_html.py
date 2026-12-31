@@ -192,30 +192,38 @@ for root, _, files in os.walk(SRC_DIR):
             base_name = sanitize_identifier(f"{os.path.splitext(file)[0]}{suffix}")
             header_path = os.path.join(root, f"{base_name}.generated.h")
 
+            parts = [
+                HEADER_PREAMBLE,
+                HEADER_PRAGMA,
+                HEADER_INCLUDE,
+                f"constexpr char {base_name}[] PROGMEM = {{\n",
+            ]
+            # Write bytes in rows of 16
+            for i in range(0, len(compressed), 16):
+                chunk = compressed[i:i+16]
+                hex_values = ', '.join(f'0x{b:02x}' for b in chunk)
+                parts.append(f"  {hex_values},\n")
+
+            parts.append("};\n\n")
+            parts.append(f"constexpr size_t {base_name}CompressedSize = {len(compressed)};\n")
+            parts.append(f"constexpr size_t {base_name}OriginalSize = {len(processed)};\n")
+
+            # ETag derived from the compressed payload. The content is
+            # immutable at runtime (baked into flash at build time), so a
+            # strong ETag keyed on the bytes is safe and stable. Browsers
+            # echo it back as If-None-Match, enabling 304 responses.
+            etag = hashlib.sha256(compressed).hexdigest()[:16]
+            parts.append(f'constexpr const char* {base_name}ETag = "\\"{etag}\\"";\n')
+
+            rendered = "".join(parts)
+            if os.path.isfile(header_path):
+                with open(header_path, "r", encoding="utf-8") as h:
+                    if h.read() == rendered:
+                        print(f"Unchanged: {header_path}")
+                        continue
+
             with open(header_path, "w", encoding="utf-8") as h:
-                h.write(HEADER_PREAMBLE)
-                h.write(HEADER_PRAGMA)
-                h.write(HEADER_INCLUDE)
-
-                # Write the compressed data as a byte array
-                h.write(f"constexpr char {base_name}[] PROGMEM = {{\n")
-
-                # Write bytes in rows of 16
-                for i in range(0, len(compressed), 16):
-                    chunk = compressed[i:i+16]
-                    hex_values = ', '.join(f'0x{b:02x}' for b in chunk)
-                    h.write(f"  {hex_values},\n")
-
-                h.write("};\n\n")
-                h.write(f"constexpr size_t {base_name}CompressedSize = {len(compressed)};\n")
-                h.write(f"constexpr size_t {base_name}OriginalSize = {len(processed)};\n")
-
-                # ETag derived from the compressed payload. The content is
-                # immutable at runtime (baked into flash at build time), so a
-                # strong ETag keyed on the bytes is safe and stable. Browsers
-                # echo it back as If-None-Match, enabling 304 responses.
-                etag = hashlib.sha256(compressed).hexdigest()[:16]
-                h.write(f'constexpr const char* {base_name}ETag = "\\"{etag}\\"";\n')
+                h.write(rendered)
 
             print(f"Generated: {header_path}")
             print(f"  Original: {len(content)} bytes")

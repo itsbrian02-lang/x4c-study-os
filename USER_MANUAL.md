@@ -1,6 +1,12 @@
-# X4C Study OS v2.2.3 — Owner's Guide
+# X4C Study OS v2.3.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.2.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.0
+
+- **Sub-8-Minute Parallel Cached CI Builds**: GitHub Actions now runs `build-x4c` and `build-x4c-release` in parallel with workflow concurrency cancellation, PlatformIO toolchain/package and pip wheel caching (`actions/cache@v4`), and rolling `ccache` compiler caching (`CCACHE_COMPILERCHECK=content`).
+- **Opt-In `ccache` Hook (`scripts/use_ccache.py`)**: PlatformIO routes X4C compiler calls through `ccache` masquerade symlinks only when `X4C_CCACHE_BIN` is set (keeping local builds unchanged), and propagates `CCACHE_*` variables into SCons environments.
+- **Idempotent Codegen & Patch Writes**: `scripts/build_html.py` and `scripts/patch_wolfssl.py` now skip rewriting unchanged headers so incremental timestamps stay intact.
 
 ## What's New in v2.2.3
 

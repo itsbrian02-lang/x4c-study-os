@@ -29,11 +29,12 @@ OVERRIDES = f"""
 
 
 def patch_user_settings(path: Path) -> None:
-    text = path.read_text()
-    if MARKER in text:
-        text = text.split(MARKER, 1)[0].rstrip()
-    path.write_text(text + OVERRIDES + "\n")
-    print(f"Patched wolfSSL settings: {path.relative_to(PROJECT_DIR)}")
+    orig_text = path.read_text()
+    base = orig_text.split(MARKER, 1)[0].rstrip() if MARKER in orig_text else orig_text
+    new_text = base + OVERRIDES + "\n"
+    if new_text != orig_text:
+        path.write_text(new_text)
+        print(f"Patched wolfSSL settings: {path.relative_to(PROJECT_DIR)}")
 
 
 for settings in PROJECT_DIR.glob(".pio/libdeps/*/Arduino-wolfSSL/src/user_settings.h"):

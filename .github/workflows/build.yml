@@ -1,5 +1,8 @@
 name: Build X4 Classic firmware
 on: [push, pull_request, workflow_dispatch]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   host-tests:
     runs-on: ubuntu-latest
@@ -84,6 +87,7 @@ jobs:
         run: |
           python3 -m py_compile scripts/*.py tools/*.py tools/sim/*.py
           python3 scripts/test_prune_x4c_deps.py
+          python3 scripts/use_ccache.py --self-test
           python3 tools/build_manual_epub.py
           h1=$(sha256sum dist/sd_assets/inkcards/docs/user_manual.epub | awk '{print $1}')
           sleep 3
@@ -95,7 +99,7 @@ jobs:
           python3 tools/test_deck_tools.py
           python3 tools/sync_x4.py --verify
 
-  build:
+  build-x4c:
     needs: host-tests
     runs-on: ubuntu-latest
     steps:
@@ -104,13 +108,57 @@ jobs:
           submodules: recursive
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
-      - name: Build native repo root and enforce Flash/RAM regression gate
+      - name: Setup ccache
         run: |
-          pip install --no-cache-dir \
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
+          mkdir -p /tmp/ccache-bin "$HOME/.ccache"
+          CCACHE_BIN="$(command -v ccache)"
+          for tool in xtensa-esp32s3-elf-gcc xtensa-esp32s3-elf-g++ xtensa-esp32s3-elf-cc xtensa-esp32s3-elf-c++; do
+            ln -sf "$CCACHE_BIN" "/tmp/ccache-bin/$tool"
+          done
+          {
+            echo "X4C_CCACHE_BIN=/tmp/ccache-bin"
+            echo "CCACHE_DIR=$HOME/.ccache"
+            echo "CCACHE_MAXSIZE=500M"
+            echo "CCACHE_COMPRESS=true"
+            echo "CCACHE_COMPRESSLEVEL=6"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=time_macros,file_macro"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=true"
+          } >> "$GITHUB_ENV"
+      - name: Cache PlatformIO toolchains, packages, and pip wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            ~/.cache/pip
+          key: pio-x4c-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          restore-keys: |
+            pio-x4c-${{ runner.os }}-
+      - name: Cache ccache (x4c)
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-x4c-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-x4c-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: |
+          pip install --prefer-binary \
             https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
             "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+      - name: Build x4c firmware, enforce Flash/RAM gate, and stage artifact
+        run: |
+          ccache -z
+          BUILD_START=$(date +%s)
           set -o pipefail
           pio run -e x4c 2>&1 | tee /tmp/pio_build.log
+          BUILD_SECS=$(( $(date +%s) - BUILD_START ))
+          export BUILD_SECS
+          ccache -s | tee /tmp/ccache_stats.txt
           python3 - <<'PY'
           import hashlib, os, re, sys
           from pathlib import Path
@@ -135,6 +183,18 @@ jobs:
           if hashlib.sha256(staged.read_bytes()).hexdigest() != fw_sha:
               print("FAIL: staged firmware_out/firmware.bin SHA-256 mismatch", file=sys.stderr)
               sys.exit(1)
+
+          build_secs = os.environ.get("BUILD_SECS", "?")
+          cc_stats = Path("/tmp/ccache_stats.txt").read_text(encoding="utf-8", errors="replace") if Path("/tmp/ccache_stats.txt").is_file() else ""
+          cc_line = "n/a"
+          hits_m = re.search(r"Hits:\s*(\d+)\s*/\s*(\d+)\s*\(([\d.]+)\s*%\)", cc_stats)
+          if hits_m:
+              cc_line = f"{hits_m.group(1)} / {hits_m.group(2)} ({hits_m.group(3)}%)"
+          else:
+              call_m = re.search(r"Cacheable calls:\s*(\d+)\s*/\s*(\d+)\s*\(([\d.]+)\s*%\)", cc_stats)
+              if call_m:
+                  cc_line = f"cacheable {call_m.group(1)} / {call_m.group(2)} ({call_m.group(3)}%)"
+
           sha = os.environ.get("GITHUB_SHA", "unknown")[:12]
 
           summary = [
@@ -142,6 +202,8 @@ jobs:
               "| Metric | Value | Gate |",
               "|---|---|---|",
               f"| Commit | `{sha}` | native CrossPoint `a7821a2` |",
+              f"| Compile Time | {build_secs}s | target < 480s |",
+              f"| ccache Hits | {cc_line} | `CCACHE_COMPILERCHECK=content` |",
               f"| RAM | {ram_used:,} / {ram_total:,} B (**{ram_pct:.1f}%**) | <= 85.0% |",
               f"| Flash | {flash_used:,} / {flash_total:,} B (**{flash_pct:.1f}%**) | < 75.0% |",
               f"| Artifact Size | {fw_bytes:,} B | `firmware.bin` |",
@@ -161,8 +223,6 @@ jobs:
               print(f"FAIL: Flash usage {flash_pct:.1f}% exceeds <75.0% gate", file=sys.stderr)
               sys.exit(1)
           PY
-      - name: Verify release env compiles cleanly (x4c-gh_release)
-        run: pio run -e x4c-gh_release
       - name: Verify staged firmware artifact
         run: |
           test -s firmware_out/firmware.bin
@@ -173,3 +233,61 @@ jobs:
           name: inkcards-x4c-firmware
           path: firmware_out/firmware.bin
           if-no-files-found: error
+
+  build-x4c-release:
+    needs: host-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Setup ccache
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
+          mkdir -p /tmp/ccache-bin "$HOME/.ccache"
+          CCACHE_BIN="$(command -v ccache)"
+          for tool in xtensa-esp32s3-elf-gcc xtensa-esp32s3-elf-g++ xtensa-esp32s3-elf-cc xtensa-esp32s3-elf-c++; do
+            ln -sf "$CCACHE_BIN" "/tmp/ccache-bin/$tool"
+          done
+          {
+            echo "X4C_CCACHE_BIN=/tmp/ccache-bin"
+            echo "CCACHE_DIR=$HOME/.ccache"
+            echo "CCACHE_MAXSIZE=500M"
+            echo "CCACHE_COMPRESS=true"
+            echo "CCACHE_COMPRESSLEVEL=6"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=time_macros,file_macro"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=true"
+          } >> "$GITHUB_ENV"
+      - name: Cache PlatformIO toolchains, packages, and pip wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/.cache
+            ~/.cache/pip
+          key: pio-x4c-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_*.py') }}
+          restore-keys: |
+            pio-x4c-${{ runner.os }}-
+      - name: Cache ccache (x4c-gh_release)
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-x4c-release-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-x4c-release-${{ runner.os }}-
+            ccache-x4c-${{ runner.os }}-
+      - name: Install PlatformIO
+        run: |
+          pip install --prefer-binary \
+            https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip \
+            "littlefs-python==0.16.0" "fatfs-ng==0.1.14" "pyyaml==6.0.2"
+      - name: Build x4c-gh_release
+        run: |
+          ccache -z
+          pio run -e x4c-gh_release
+          ccache -s
