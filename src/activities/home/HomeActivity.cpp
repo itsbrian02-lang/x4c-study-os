@@ -1260,18 +1260,20 @@ void HomeActivity::render(RenderLock&&) {
   if (!recentBooks.empty()) {
     const auto& bk = recentBooks.front();
 
-    // Daily goal ring sits in the lower-right open space above the progress bar so the title spans full width.
-    constexpr int kRingOuterR = 40;
-    const int ringCx = infoRight - kRingOuterR;             // 420
-    const int ringCy = barY - 8 - kRingOuterR;              // 202 (spans y=162..242)
-    const int ringTop = ringCy - kRingOuterR;               // 162
-    const int leftOfRingW = std::max(80, (ringCx - kRingOuterR - 10) - infoX);
-    const int textW = isPortrait ? infoW : infoW;
+    // Daily goal ring sits roughly screen-central in the open lower void above the progress bar;
+    // title spans full right-column width above, telemetry + omnibus line sit cleanly to its right.
+    constexpr int kRingOuterR = 39;
+    const int ringCx = isPortrait ? (infoX + kRingOuterR + 6) : (infoRight - kRingOuterR);  // 231 (screen center ~240)
+    const int ringCy = barY - 8 - kRingOuterR;                                               // 203 (spans y=164..242)
+    const int ringTop = ringCy - kRingOuterR;                                                // 164
+    const int teleX = isPortrait ? (ringCx + kRingOuterR + 14) : infoX;                      // 284
+    const int teleW = isPortrait ? std::max(80, infoRight - teleX) : infoW;                  // 176
+    const int textW = infoW;
 
     const bool hasOmni = (homeLastBookOmniTotal >= 2u);
-    const int omniY = barY - smallLh - 6;
-    const int teleY = hasOmni ? (omniY - smallLh - 3) : (barY - smallLh - 8);
-    const int teleW = isPortrait ? leftOfRingW : infoW;
+    const int omniY = isPortrait ? (ringCy + 4) : (barY - smallLh - 6);
+    const int teleY = isPortrait ? (hasOmni ? (ringCy - smallLh - 2) : (ringCy - smallLh / 2))
+                                 : (hasOmni ? (omniY - smallLh - 3) : (barY - smallLh - 8));
 
     const std::string& heroTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle : bk.title;
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, heroTitle.c_str(), textW, 2);
@@ -1280,16 +1282,15 @@ void HomeActivity::render(RenderLock&&) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
     }
-    if (!bk.author.empty() && ty + 3 + smallLh <= teleY - 4) {
-      const int authW = (isPortrait && (ty + 3 + smallLh > ringTop - 4)) ? leftOfRingW : infoW;
-      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, authW);
+    if (!bk.author.empty() && ty + 3 + smallLh <= ringTop - 4) {
+      const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
       renderer.drawText(SMALL_FONT_ID, infoX, ty + 3, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
     if (isPortrait) {
       drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 5, homeTodayMinutes, goalMin, p);
     }
 
-    // Lower left telemetry tucked beside the lowered goal ring, directly above the progress bar.
+    // Telemetry + omnibus line balanced right of the central goal circle on portrait.
     const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
                                          ? homeLastBookMinutes
                                          : 0u;
@@ -1299,14 +1300,14 @@ void HomeActivity::render(RenderLock&&) {
     const std::string pctLbl = std::to_string(heroProg) + "%";
     const int pctLblW = renderer.getTextWidth(SMALL_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
     const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, pctLbl + " · " + bookDur, teleW);
-    renderer.drawText(SMALL_FONT_ID, infoX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
+    renderer.drawText(SMALL_FONT_ID, teleX, teleY, teleMain.c_str(), p.ink, EpdFontFamily::BOLD);
     if (hasOmni) {
       const std::string omniLbl = truncateToWidth(
           renderer, SMALL_FONT_ID,
           "Book " + std::to_string(heroOmniPart > 0u ? heroOmniPart : homeLastBookOmniDone) + "/" +
               std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
           teleW);
-      renderer.drawText(SMALL_FONT_ID, infoX, omniY, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, teleX, omniY, omniLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
 
     // Crisp segmented tick progress bar + flush-right percentage.

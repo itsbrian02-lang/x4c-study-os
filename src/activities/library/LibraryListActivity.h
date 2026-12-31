@@ -102,7 +102,8 @@ class LibraryListActivity final : public UiTabListActivity {
   void enterGroup(int groupEntry);
   void exitGroupToSections();
   void stepGroup(int direction);
-  void selectTab(int index, bool toggleIfActive);
+  void selectTab(int index, bool toggleIfActive, bool focusList = false);
+  void showLibraryViewOptions();
   void toggleSortDirection();
   // Sub-screens act on button press, so a button still held when we resume must
   // not also act here. Records what to swallow on the next release.

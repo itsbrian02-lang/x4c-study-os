@@ -1,6 +1,6 @@
-# X4C Study OS v1.1.6 — Owner's Guide
+# X4C Study OS v1.1.7 — Owner's Guide
 
-Welcome to **X4C Study OS v1.1.6** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v1.1.7** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
 ## Hardware Overview
 
@@ -61,7 +61,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 - **Header**: `BOOKS // RECENT (N)`, `BOOKS // TITLE (N)`, `BOOKS // AUTHOR (N)`, `BOOKS // GENRE (N)`, or `BOOKS // READ (N)` with crisp vector search icon. Inside a drilled-in section, the header shows `BOOKS // <TAB>: <SECTION> (N)`.
 - **Auto-Condensed Sections**: `RECENT` shows opened (unfinished) books only. `TITLE` (letters), `AUTHOR`, and `GENRE` auto-condense into section rows with book counts; press `Confirm` to open a section and view its books.
 - **Bottom buttons**:
-  - On book/section rows: `Back` | `Open` | `Shelf` (1-tap switch back to 3D Shelf) | `Search` (filters across all 5 tabs including `READ`).
+  - On book/section rows: `Back` | `Open` | `Filter` (tap to cycle `RECENT`/`TITLE`/`AUTHOR`/`GENRE`/`READ`; hold for **Library View** picker & **3D Bookshelf**) | `Search` (filters across all 5 tabs including `READ`).
   - Inside a drilled-in section: `Sections` (`Back`) | `Open` | `Prev` (`Left`) | `Next` (`Right`) to step between sections without backing out.
   - On the 5-tab strip: `Back` (or `Sections`) | `Sort` (reverses direction) | `< Tab` (`Left`) | `Tab >` (`Right`).
 - **Side keys**: `Page Back` / `Page Forward` move through rows and up to the 5 vector-icon tab strip.
@@ -113,7 +113,7 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — Toggle plates in the 12-bit mask, `PIN` or `CYCLE`, press `Page Forward` to preview full-screen.
 7. **Clock** — Set date and time (`lastKnownEpochDay` continuity).
-8. **Diagnostics** — Firmware version (`V1.1.6`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V1.1.7`), SD asset health, refresh cadence (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.

@@ -930,7 +930,7 @@ void LibraryListActivity::onTabAction(const int index) {
   selectTab(index, true);
 }
 
-void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) {
+void LibraryListActivity::selectTab(const int index, const bool toggleIfActive, const bool focusList) {
 #if FREEINK_CAP_TOUCH
   closeSwipeDelete();
 #endif
@@ -944,11 +944,46 @@ void LibraryListActivity::selectTab(const int index, const bool toggleIfActive) 
   // must be rebuilt.
   refreshOverlap();
   rebuildShelfLists();
-  // Tab changes happen only while the bar owns focus. A tab's remembered row
-  // must not pull focus back into the list after the switch.
   auto& nav = activeNav();
-  nav.selected = 0;
+  nav.selected = (focusList && listCount() > 0) ? 1 : 0;
   nav.top = 0;
+  requestUpdate();
+}
+
+void LibraryListActivity::showLibraryViewOptions() {
+  static const char* const VIEW_OPTS[7] = {
+      "Recent (Opened)", "Title (A-Z)", "Author", "Genre", "Read", "Reverse Sort", "3D Bookshelf",
+  };
+  app.clearTapFlash();
+  optionPopup.show("LIBRARY VIEW", headerSectionName(activeTabIndex), VIEW_OPTS, 7, activeTabIndex,
+                   [this](const int choice) {
+                     swallowHeldReleases();
+                     switch (choice) {
+                       case 0:
+                         selectTab(RECENT_TAB, false, true);
+                         break;
+                       case 1:
+                         selectTab(TITLE_TAB, false, true);
+                         break;
+                       case 2:
+                         selectTab(AUTHOR_TAB, false, true);
+                         break;
+                       case 3:
+                         selectTab(GENRE_TAB, false, true);
+                         break;
+                       case 4:
+                         selectTab(READ_TAB, false, true);
+                         break;
+                       case 5:
+                         if (!degraded && !isReadTab()) toggleSortDirection();
+                         break;
+                       case 6:
+                         activityManager.goToReadShelf();
+                         break;
+                       default:
+                         break;
+                     }
+                   });
   requestUpdate();
 }
 
@@ -1406,15 +1441,24 @@ bool LibraryListActivity::handleButtons() {
     return true;
   }
 
+  if (!degraded && mappedInput.wasLongPressed(MappedInputManager::Button::Left, 650ul)) {
+    if (activeGroupIndex < 0) {
+      showLibraryViewOptions();
+      return true;
+    }
+  }
+
   // Ergonomic buttons-only mapping:
   // - Tab bar focused: Left/Right step tabs directly.
   // - Inside a drilled-in section: Left/Right step Prev/Next section.
-  // - Top-level rows: Left = 3D Shelf, Right = Search.
+  // - Top-level rows: Left cycles Filter view (Hold = Views / Shelf), Right = Search.
   if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
     if (tabsFocused()) {
       if (!degraded) stepTab(-1);
     } else if (activeGroupIndex >= 0) {
       stepGroup(-1);
+    } else if (!degraded) {
+      selectTab((activeTab() + 1) % TAB_SLOTS, false, true);
     } else {
       activityManager.goToReadShelf();
     }
@@ -1717,15 +1761,17 @@ const char* LibraryListActivity::headerTitle() const {
 }
 
 void LibraryListActivity::drawHoldHelp() const {
-  if (mappedInput.hasTouch() || groupsCollapsed) return;
+  if (mappedInput.hasTouch()) return;
   const char* help = nullptr;
   if (tabsFocused() && !degraded)
     help = tr(STR_LIBRARY_HOLD_SORT);
-  else if (!tabsFocused() && (isReadTab() || isRecentSort(sortOrder) || !groupsCollapsed) && listCount() > 0)
+  else if (!tabsFocused() && groupsCollapsed && !degraded)
+    help = "Hold Filter: Views / Shelf";
+  else if (!tabsFocused() && !groupsCollapsed && listCount() > 0)
     help = tr(STR_LIBRARY_HOLD_OPTIONS);  // hold opens Mark as Read / Move to Library menu
-  else if (!tabsFocused() && deleteEligible() && listCount() > 0)
+  else if (!tabsFocused() && !groupsCollapsed && deleteEligible() && listCount() > 0)
     help = tr(STR_HOLD_OPEN_TO_DELETE);
-  else if (!tabsFocused() && groupable())
+  else if (!tabsFocused() && !groupsCollapsed && groupable())
     help = tr(STR_LIBRARY_HOLD_GROUPS);
   if (!help) return;
 
@@ -1778,7 +1824,7 @@ void LibraryListActivity::drawFooter() {
   const int count = listCount();
   const char* backLabel = "Back";
   const char* confirmLabel = "Open";
-  const char* leftLabel = "Shelf";
+  const char* leftLabel = degraded ? "Shelf" : "Filter";
   const char* rightLabel = degraded ? "" : "Search";
   if (tabsFocused()) {
     backLabel = (activeGroupIndex >= 0) ? "Sections" : "Back";

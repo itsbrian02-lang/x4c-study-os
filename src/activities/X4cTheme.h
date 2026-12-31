@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.1.6";
-constexpr char kVersionUpper[] = "V1.1.6";
+constexpr char kVersionStr[] = "v1.1.7";
+constexpr char kVersionUpper[] = "V1.1.7";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -123,6 +123,7 @@ struct BookPlateTitleBed {
   float slope;
 };
 BookPlateTitleBed homeBookTitleBed(uint32_t coverHash);
+BookPlateTitleBed shelfBookTitleBed(uint32_t coverHash);
 // Streams a 48x152 MSB-first 1bpp antique woodcut standing spine (6 B/row stack buffer, zero heap, safeClose only),
 // preserving top arch cap & bottom medallion verbatim while cleanly trimming the flat middle panel to targetH.
 bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int targetH, bool ink,

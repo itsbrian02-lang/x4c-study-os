@@ -1196,18 +1196,69 @@ uint32_t plateGlyphBits(char ch, int& outW) {
   }
 }
 
-int plateGlyphAdvance(char ch, int scale, int boldX) {
-  if (ch == ' ') return 3 * scale;
+// Miniature 3x5 (max 4px wide for N/M/W) uppercase bitmasks (36 glyphs * 4 B = 144 B, zero heap).
+// Bit (19 - (ry * 4 + rx)) is pixel (rx, ry), top-to-bottom, left-to-right.
+uint32_t plateMiniGlyphBits(char ch, int& outW) {
+  static constexpr uint32_t kMini3x5[36] = {
+      0x4AEAAu, 0xCACACu, 0x68886u, 0xCAAACu, 0xE8C8Eu, 0xE8C88u,  // A-F
+      0x68AA6u, 0xAAEAAu, 0x88888u, 0x222A4u, 0xAACAAu, 0x8888Eu,  // G-L
+      0x9F999u, 0x9DB99u, 0x4AAA4u, 0xCAC88u, 0x4AA62u, 0xCACAAu,  // M-R
+      0x6842Cu, 0xE4444u, 0xAAAAEu, 0xAAAA4u, 0x999F9u, 0xAA4AAu,  // S-X
+      0xAA444u, 0xE248Eu,                                          // Y-Z
+      0xEAAAEu, 0x4C444u, 0xE2E8Eu, 0xE262Eu, 0xAAE22u,            // 0-4
+      0xE8E2Eu, 0xE8EAEu, 0xE2222u, 0xEAEAEu, 0xEAE2Eu,            // 5-9
+  };
+  if (ch >= 'A' && ch <= 'Z') {
+    if (ch == 'I') outW = 1;
+    else if (ch == 'M' || ch == 'N' || ch == 'W') outW = 4;
+    else outW = 3;
+    return kMini3x5[static_cast<size_t>(ch - 'A')];
+  }
+  if (ch >= '0' && ch <= '9') {
+    outW = (ch == '1') ? 2 : 3;
+    return kMini3x5[static_cast<size_t>(26 + (ch - '0'))];
+  }
+  switch (ch) {
+    case '-':
+      outW = 3;
+      return 0x00E00u;
+    case '&':
+      outW = 3;
+      return 0x4A4A6u;
+    case '\'':
+      outW = 1;
+      return 0x88000u;
+    case '.':
+      outW = 1;
+      return 0x00008u;
+    case ':':
+      outW = 1;
+      return 0x08080u;
+    case '/':
+      outW = 3;
+      return 0x22488u;
+    default:
+      outW = 0;
+      return 0u;
+  }
+}
+
+int plateGlyphAdvance(char ch, int scale, int boldX, bool mini = false) {
+  if (ch == ' ') return mini ? 2 : (3 * scale);
   int gw = 0;
+  if (mini) {
+    (void)plateMiniGlyphBits(ch, gw);
+    return gw > 0 ? gw : 0;
+  }
   (void)plateGlyphBits(ch, gw);
   return gw > 0 ? (gw * scale + boldX) : 0;
 }
 
-int plateLineWidth(const char* text, int scale, int track, int boldX) {
+int plateLineWidth(const char* text, int scale, int track, int boldX, bool mini = false) {
   if (!text || text[0] == '\0') return 0;
   int total = 0;
   for (size_t i = 0u; text[i] != '\0'; ++i) {
-    total += plateGlyphAdvance(text[i], scale, boldX);
+    total += plateGlyphAdvance(text[i], scale, boldX, mini);
     if (text[i + 1u] != '\0') total += track;
   }
   return total;
@@ -1246,12 +1297,12 @@ void plateCleanUpper(const char* src, char* out, size_t outCap) {
 
 // Wraps space-separated words (and hyphenated words like MOBY-DICK) into up to maxLines.
 // Returns true if every character of cleaned fit untruncated.
-bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int maxLines, int boldX,
-                    char lines[4][32], int& outCount) {
+bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int maxLines, int boldX, bool mini,
+                    char lines[5][32], int& outCount) {
   outCount = 0;
   if (maxLines < 1) return false;
-  if (maxLines > 4) maxLines = 4;
-  for (int i = 0; i < 4; ++i) lines[i][0] = '\0';
+  if (maxLines > 5) maxLines = 5;
+  for (int i = 0; i < 5; ++i) lines[i][0] = '\0';
 
   bool allFit = true;
   size_t pos = 0u;
@@ -1266,7 +1317,7 @@ bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int max
         std::memcpy(cand, lines[outCount - 1], curLen);
         cand[curLen] = ' ';
         std::memcpy(cand + curLen + 1u, t, tokLen + 1u);
-        if (plateLineWidth(cand, scale, track, boldX) <= maxW) {
+        if (plateLineWidth(cand, scale, track, boldX, mini) <= maxW) {
           std::memcpy(lines[outCount - 1], cand, curLen + tokLen + 2u);
           return true;
         }
@@ -1276,7 +1327,7 @@ bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int max
       allFit = false;
       return false;
     }
-    if (plateLineWidth(t, scale, track, boldX) <= maxW) {
+    if (plateLineWidth(t, scale, track, boldX, mini) <= maxW) {
       const size_t tokLen = std::min<size_t>(31u, std::strlen(t));
       std::memcpy(lines[outCount], t, tokLen);
       lines[outCount][tokLen] = '\0';
@@ -1290,7 +1341,7 @@ bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int max
     for (size_t k = 0u; t[k] != '\0' && keep + 1u < 32u; ++k) {
       tmp[keep] = t[k];
       tmp[keep + 1u] = '\0';
-      if (plateLineWidth(tmp, scale, track, boldX) <= maxW) {
+      if (plateLineWidth(tmp, scale, track, boldX, mini) <= maxW) {
         ++keep;
       } else {
         break;
@@ -1321,7 +1372,7 @@ bool plateWrapWords(const char* cleaned, int maxW, int scale, int track, int max
           tok[fullLen++] = cleaned[scan++];
         }
         tok[fullLen] = '\0';
-        if (plateLineWidth(tok, scale, track, boldX) <= maxW) {
+        if (plateLineWidth(tok, scale, track, boldX, mini) <= maxW) {
           pos = scan;
           tLen = fullLen;
         } else {
@@ -1352,28 +1403,47 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
     int track;
     int gapY;
     int boldX;
+    bool mini;
   };
-  static constexpr FitCfg kCfgs2[5] = {{2, 2, 4, 0}, {1, 2, 4, 1}, {1, 1, 3, 1}, {1, 1, 3, 0}, {1, 1, 2, 0}};
-  static constexpr FitCfg kCfgs1[3] = {{1, 2, 4, 1}, {1, 1, 3, 0}, {1, 1, 2, 0}};
+  static constexpr FitCfg kCfgs2[7] = {
+      {2, 2, 4, 0, false},
+      {1, 2, 4, 1, false},
+      {1, 1, 3, 1, false},
+      {1, 1, 3, 0, false},
+      {1, 1, 2, 0, false},
+      {1, 1, 2, 0, true},
+      {1, 1, 1, 0, true},
+  };
+  static constexpr FitCfg kCfgs1[5] = {
+      {1, 2, 4, 1, false},
+      {1, 1, 3, 0, false},
+      {1, 1, 2, 0, false},
+      {1, 1, 2, 0, true},
+      {1, 1, 1, 0, true},
+  };
   const FitCfg* cfgs = allowScale2 ? kCfgs2 : kCfgs1;
-  const int cfgCount = allowScale2 ? 5 : 3;
+  const int cfgCount = allowScale2 ? 7 : 5;
 
-  char lines[4][32] = {};
+  char lines[5][32] = {};
   int lineCount = 0;
-  FitCfg chosen{1, 1, 2, 0};
+  FitCfg chosen{1, 1, 1, 0, true};
   bool foundFit = false;
   for (int ci = 0; ci < cfgCount; ++ci) {
     const FitCfg& c = cfgs[ci];
-    const int maxLines = std::max(1, std::min(4, (usableH + c.gapY) / (6 * c.scale + c.gapY)));
-    if (plateWrapWords(cleaned, usableW, c.scale, c.track, maxLines, c.boldX, lines, lineCount)) {
+    const int gH = c.mini ? 5 : (6 * c.scale);
+    const int maxCap = c.mini ? 5 : 4;
+    const int maxLines = std::max(1, std::min(maxCap, (usableH + c.gapY) / (gH + c.gapY)));
+    if (plateWrapWords(cleaned, usableW, c.scale, c.track, maxLines, c.boldX, c.mini, lines, lineCount)) {
       chosen = c;
       foundFit = true;
       break;
     }
   }
   if (!foundFit) {
-    const int maxLines = std::max(1, std::min(4, (usableH + chosen.gapY) / (6 * chosen.scale + chosen.gapY)));
-    (void)plateWrapWords(cleaned, usableW, chosen.scale, chosen.track, maxLines, chosen.boldX, lines, lineCount);
+    const int gH = chosen.mini ? 5 : (6 * chosen.scale);
+    const int maxLines = std::max(1, std::min(5, (usableH + chosen.gapY) / (gH + chosen.gapY)));
+    (void)plateWrapWords(cleaned, usableW, chosen.scale, chosen.track, maxLines, chosen.boldX, chosen.mini, lines,
+                         lineCount);
     if (lineCount > 0) {
       char* last = lines[lineCount - 1];
       size_t len = std::strlen(last);
@@ -1387,7 +1457,7 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
         } else {
           probe[len] = '\0';
         }
-        if (plateLineWidth(probe, chosen.scale, chosen.track, chosen.boldX) <= usableW) {
+        if (plateLineWidth(probe, chosen.scale, chosen.track, chosen.boldX, chosen.mini) <= usableW) {
           std::memcpy(last, probe, std::strlen(probe) + 1u);
           break;
         }
@@ -1397,41 +1467,54 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
   }
   if (lineCount <= 0) return;
 
-  const int charH = 6 * chosen.scale;
+  const int charH = chosen.mini ? 5 : (6 * chosen.scale);
   const int totalH = lineCount * charH + (lineCount - 1) * chosen.gapY;
   const int topY = centerY - (totalH / 2);
 
-  // Physical polarity in GfxRenderer: false = white ink (dark editions 0/2/3), true = black ink (ivory edition 1).
+  // Physical polarity in GfxRenderer: false = white ink (dark editions 0/2/3/4), true = black ink (ivory/botanical 1/5).
   const bool glyphInk = titleInk;
   for (int li = 0; li < lineCount; ++li) {
     const char* text = lines[li];
-    const int lw = plateLineWidth(text, chosen.scale, chosen.track, chosen.boldX);
+    const int lw = plateLineWidth(text, chosen.scale, chosen.track, chosen.boldX, chosen.mini);
     int cursorX = centerX - (lw / 2);
     const int lyBase = topY + li * (charH + chosen.gapY);
     for (size_t i = 0u; text[i] != '\0'; ++i) {
       const char ch = text[i];
       if (ch == ' ') {
-        cursorX += 3 * chosen.scale + chosen.track;
+        cursorX += (chosen.mini ? 2 : (3 * chosen.scale)) + chosen.track;
         continue;
       }
       int gw = 0;
-      const uint32_t bits = plateGlyphBits(ch, gw);
+      const uint32_t bits = chosen.mini ? plateMiniGlyphBits(ch, gw) : plateGlyphBits(ch, gw);
       if (gw <= 0) continue;
-      for (int ry = 0; ry < 6; ++ry) {
-        for (int rx = 0; rx < gw; ++rx) {
-          const int bitIdx = 29 - (ry * 5 + rx);
-          if (((bits >> bitIdx) & 1u) == 0u) continue;
-          for (int sy = 0; sy < chosen.scale; ++sy) {
-            for (int sx = 0; sx < chosen.scale + chosen.boldX; ++sx) {
-              const int px = cursorX + rx * chosen.scale + sx;
-              const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
-              const int py = lyBase + ry * chosen.scale + sy + tiltDy;
-              r.drawPixel(px, py, glyphInk);
+      if (chosen.mini) {
+        for (int ry = 0; ry < 5; ++ry) {
+          for (int rx = 0; rx < gw; ++rx) {
+            const int bitIdx = 19 - (ry * 4 + rx);
+            if (((bits >> bitIdx) & 1u) == 0u) continue;
+            const int px = cursorX + rx;
+            const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
+            r.drawPixel(px, lyBase + ry + tiltDy, glyphInk);
+          }
+        }
+        cursorX += gw + chosen.track;
+      } else {
+        for (int ry = 0; ry < 6; ++ry) {
+          for (int rx = 0; rx < gw; ++rx) {
+            const int bitIdx = 29 - (ry * 5 + rx);
+            if (((bits >> bitIdx) & 1u) == 0u) continue;
+            for (int sy = 0; sy < chosen.scale; ++sy) {
+              for (int sx = 0; sx < chosen.scale + chosen.boldX; ++sx) {
+                const int px = cursorX + rx * chosen.scale + sx;
+                const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(px - centerX) * slope));
+                const int py = lyBase + ry * chosen.scale + sy + tiltDy;
+                r.drawPixel(px, py, glyphInk);
+              }
             }
           }
         }
+        cursorX += gw * chosen.scale + chosen.boldX + chosen.track;
       }
-      cursorX += gw * chosen.scale + chosen.boldX + chosen.track;
     }
   }
 }
@@ -1555,6 +1638,23 @@ BookPlateTitleBed homeBookTitleBed(uint32_t coverHash) {
       return BookPlateTitleBed{84, 100, 60, 38, -0.167f};
     default:
       return BookPlateTitleBed{84, 97, 66, 44, -0.195f};
+  }
+}
+
+BookPlateTitleBed shelfBookTitleBed(uint32_t coverHash) {
+  switch (coverHash % kBookEditionCount) {
+    case 1u:
+      return BookPlateTitleBed{116, 139, 82, 56, -0.171f};
+    case 2u:
+      return BookPlateTitleBed{125, 128, 76, 42, -0.156f};
+    case 3u:
+      return BookPlateTitleBed{116, 140, 80, 52, -0.138f};
+    case 4u:
+      return BookPlateTitleBed{118, 142, 72, 46, -0.151f};
+    case 5u:
+      return BookPlateTitleBed{115, 135, 82, 52, -0.159f};
+    default:
+      return BookPlateTitleBed{115, 132, 90, 60, -0.189f};
   }
 }
 

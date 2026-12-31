@@ -1361,26 +1361,28 @@ void GamesActivity::render(RenderLock&&) {
         const char* basePath = isHero
                                    ? (p.night ? "/screensavers/shelf_book.bin" : "/screensavers/light/shelf_book.bin")
                                    : (p.night ? "/screensavers/home_book.bin" : "/screensavers/light/home_book.bin");
-        const int tCx = isHero ? (px + 116) : (px + 85);
-        const int tCy = isHero ? (py + 131) : (py + 97);
-        const int tW = isHero ? 96 : 70;
-        const int tH = isHero ? 60 : 44;
+        const x4c::BookPlateTitleBed bed =
+            isHero ? x4c::shelfBookTitleBed(coverHash) : x4c::homeBookTitleBed(coverHash);
+        const x4c::BookPlateTitleBed bed0 =
+            isHero ? x4c::shelfBookTitleBed(0u) : x4c::homeBookTitleBed(0u);
         const int tagCy = isHero ? (py + 206) : (py + 152);
 
         const std::string& plateTitle = !bkItem.coverTitle.empty() ? bkItem.coverTitle : bkItem.title;
         if (x4c::streamPlateBin(renderer, varPath, px, py, plateW, plateH, p.ink, p.night)) {
           const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
-          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), tCx, tCy, tW, tH, -0.195f, true, tInk);
+          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), px + bed.cx, py + bed.cy, bed.w, bed.h, bed.slope,
+                                    true, tInk);
           if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
-            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, tInk);
+            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, px + bed.cx, tagCy, bed.slope, tInk);
           }
           return;
         }
         if ((coverHash % x4c::kBookEditionCount) != 0u &&
             x4c::streamPlateBin(renderer, basePath, px, py, plateW, plateH, p.ink, p.night)) {
-          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), tCx, tCy, tW, tH, -0.195f, true, false);
+          x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), px + bed0.cx, py + bed0.cy, bed0.w, bed0.h,
+                                    bed0.slope, true, false);
           if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
-            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, tCx, tagCy, -0.195f, false);
+            x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, px + bed0.cx, tagCy, bed0.slope, false);
           }
           return;
         }
