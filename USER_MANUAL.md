@@ -1,8 +1,15 @@
-# X4C Study OS v2.0.0 — Owner's Guide
+# X4C Study OS v2.1.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.0.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.1.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
-## What's New in v2.0.0
+## What's New in v2.1.0
+
+- **Auto-Suspend Leeches (Optional Toggle)**: In **DECK // SETTINGS**, hold `Page Forward` (`650ms`) to toggle **Auto-Suspend Leeches** (`autoSuspendLeeches` in `/inkcards/config.ini`). When enabled, grading a card `Again` that hits `8+` lapses suspends it immediately (and `Page Back` undo cleanly restores it).
+- **Live Queue Counts**: `DECK // MODE` shows live `flag`, `weak`, and `susp` counts, and `DECK // OPTIONS -> 2. Cram Weak Cards` displays the exact weak-card count.
+- **Sortable `04 STATS -> BOOKS` Ledger**: Hold `Confirm` / `Next` on the `BOOKS` tab to cycle sort order across **TIME**, **RATE**, and **RECENT** (displayed in the header badge).
+- **Offline Desktop Study & Reading Dashboard**: Run `python tools/study_dashboard.py` or `python tools/sync_x4.py --dashboard` to generate a single self-contained HTML5 report (`sync/dashboard.html`) with inline SVG charts (`30-day reading`, `30-day flashcard reviews`, `12-month reading`, and `A/H/G/E` grade bar), Paper/Night theme toggle, and sortable/searchable Book Ledger.
+
+## Highlights from v2.0.0
 
 - **Real 30-Day Study Analytics (`STLG v1`)**: Flashcard reviews now log exact daily counts, `Again / Hard / Good / Easy` grade distributions, study duration (capped at 5 min/card), streaks, and best streaks into CRC32-guarded `/inkcards/state/study_log.rev` (`176 B`, `.tmp`/`.bak` atomic writes). `04 STATS -> CARDS` displays genuine retention, study time, grade distribution, and 7-day activity (falling back gracefully to deck `.rev` history prior to your first v2.0 review).
 - **Study Engine v2.0 (Multi-Cloze, Leech Detection & Card Suspend)**:
@@ -107,7 +114,7 @@ Eight built-in decks are included in `decks/` (`World Trivia`, `Science Foundati
 - **Tap `Page Forward`**: toggle flag on current card.
 - **Hold `Page Forward` (`650ms`)**: suspend current card out of normal/flagged/weak study queues.
 - **Tap `Page Back`**: undo the previous grade (restores both `.rev` schedule and `study_log.rev` telemetry).
-- **DECK // OPTIONS (6 rows)**: `Cram Flagged Cards`, `Cram Weak Cards`, `Timed Mock Exam`, `Deck Settings`, `Reset .rev Progress`, `Unsuspend Cards`.
+- **DECK // OPTIONS (6 rows)**: `Cram Flagged Cards`, `Cram Weak Cards` (with live weak count), `Timed Mock Exam`, `Deck Settings` (including **Auto-Suspend Leeches** via Hold `Page Forward`), `Reset .rev Progress`, `Unsuspend Cards`.
 
 ## 04 STATS — Unified 5-Tab Analytics
 
@@ -115,7 +122,7 @@ Cycle across all 5 tabs with `Next` / `Prev` / `Page Forward`:
 1. **WEEK (1/5)**: Sun–Sat calendar week bar chart.
 2. **30D (2/5)**: Rolling 30-day pages & minutes and pages/hour velocity.
 3. **YEAR (3/5)**: 12-month bar chart preserving >30-day history.
-4. **BOOKS (4/5)**: Full `BookLedger` breakdown with finished count, total time/pages, average star rating, omnibus progress, and top books.
+4. **BOOKS (4/5)**: Full `BookLedger` breakdown with finished count, total time/pages, average star rating, omnibus progress, and top books. Hold `Next` / `Confirm` to cycle sort order (**TIME** / **RATE** / **RECENT**).
 5. **CARDS (5/5)**: Dual `STUDY` / `READ` 7-day pulse bars, real `STLG v1` streak, retention %, total reviews, study time, `A/H/G/E` grade bar, deck/card counts, and 7-day study activity chart.
 
 Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or to **Decks** when launched from `03 STUDY`.
@@ -129,7 +136,7 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Set date and time with hold-to-repeat (`420ms`/`120ms`) and `lastKnownEpochDay` continuity.
-8. **Diagnostics** — Firmware version (`V2.0.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V2.1.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
@@ -145,10 +152,12 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 ## Wi-Fi Sync & Desktop Tools
 
 ```powershell
-python tools/sync_x4.py --ip <DEVICE_IP> --all --snapshot --sync-ratings
+python tools/sync_x4.py --ip <DEVICE_IP> --all --snapshot --sync-ratings --dashboard
+python tools/sync_x4.py --summarize-local --dashboard
+python tools/study_dashboard.py --status sync/study_status.json --out sync/dashboard.html
 python tools/sync_x4.py --ip <DEVICE_IP> --decks --books "C:\path\to\books"
 python tools/sync_x4.py --verify --sd-root D:\
 python tools/build_omni_covers.py --books-dir D:\Books --out-dir D:\inkcards\omni_covers
 ```
 
-`sync_x4.py` validates `INKR v2`, `RDST v3`, `BKLD v2`, `X4PR v1`, and `STLG v1` (`study_log.rev`) in memory with IEEE CRC32 checks and includes the parsed 30-day study log inside `sync/study_status.json`.
+`sync_x4.py` validates `INKR v2`, `RDST v3`, `BKLD v2`, `X4PR v1`, and `STLG v1` (`study_log.rev`) in memory with IEEE CRC32 checks, includes the parsed 30-day study log inside `sync/study_status.json`, and builds an offline HTML dashboard when `--dashboard` is passed.

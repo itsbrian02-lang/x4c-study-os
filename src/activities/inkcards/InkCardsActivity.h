@@ -41,6 +41,7 @@ class InkCardsActivity final : public Activity {
     uint16_t dailyNewCap = 20;
     uint16_t fullRefreshEvery = 12;
     int flipDirection = 0;  // 0=Front->Back, 1=Back->Front, 2=Random
+    bool autoSuspendLeeches = false;
     uint32_t clocklessDay = 1;
   };
 
@@ -95,7 +96,9 @@ class InkCardsActivity final : public Activity {
   bool statsFromHome = false;
   bool globalStatsLoaded = false;
   uint8_t statsTab = 0u;  // 0=WEEK, 1=30D, 2=YEAR, 3=BOOKS, 4=CARDS
+  uint8_t statsBookSort = 0u;  // 0=TIME, 1=RATE, 2=RECENT
   int statsBookSel = 0;
+  bool suppressStatsConfirmRelease = false;
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
   bool savedDeckShuffle = false;
@@ -119,6 +122,7 @@ class InkCardsActivity final : public Activity {
   uint32_t lastGradeDay = 0;
   inkcards::Grade lastGrade = inkcards::GRADE_AGAIN;
   bool hasUndo = false;
+  bool lastGradeAutoSuspended = false;
   uint32_t dayOverride = 0;
   inkcards::DeckCard card;
   inkcards::ClozeResult cloze;
@@ -134,6 +138,7 @@ class InkCardsActivity final : public Activity {
   uint32_t modeDueCount = 0;
   uint32_t modeNewCount = 0;
   uint32_t modeFlaggedCount = 0;
+  uint32_t modeWeakCount = 0;
   uint32_t modeSuspendedCount = 0;
   uint8_t modeReadiness = 0;
   bool suppressPageFwdRelease = false;

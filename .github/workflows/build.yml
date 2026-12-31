@@ -91,6 +91,7 @@ jobs:
           h2=$(sha256sum dist/sd_assets/inkcards/docs/user_manual.epub | awk '{print $1}')
           test "$h1" = "$h2"
           python3 tools/sync_x4.py --self-test
+          python3 tools/study_dashboard.py --self-test
           python3 tools/sync_x4.py --verify
 
   build:

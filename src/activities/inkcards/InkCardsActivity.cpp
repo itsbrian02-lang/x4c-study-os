@@ -166,6 +166,7 @@ void InkCardsActivity::loadConfig() {
     if (k == "dailyNewCap" && n >= 1 && n <= 200) config.dailyNewCap = static_cast<uint16_t>(n);
     else if (k == "fullRefreshEvery" && n >= 1 && n <= 100) config.fullRefreshEvery = static_cast<uint16_t>(n);
     else if (k == "flipDirection" && n >= 0 && n <= 2) config.flipDirection = static_cast<int>(n);
+    else if (k == "autoSuspendLeeches") config.autoSuspendLeeches = (n != 0);
     else if (k == "clocklessDay" && n >= 1) config.clocklessDay = static_cast<uint32_t>(n);
   }
 }
@@ -176,6 +177,7 @@ bool InkCardsActivity::saveConfig() {
   out += "dailyNewCap=" + std::to_string(config.dailyNewCap) + "\n";
   out += "fullRefreshEvery=" + std::to_string(config.fullRefreshEvery) + "\n";
   out += "flipDirection=" + std::to_string(config.flipDirection) + "\n";
+  out += "autoSuspendLeeches=" + std::string(config.autoSuspendLeeches ? "1" : "0") + "\n";
   out += "clocklessDay=" + std::to_string(config.clocklessDay) + "\n";
 
   const std::string temp = std::string(kConfigPath) + ".tmp";
@@ -245,7 +247,10 @@ void InkCardsActivity::onEnter() {
   flipsSinceFullRefresh = 0;
   dayOverride = 0;
   hasUndo = false;
+  lastGradeAutoSuspended = false;
   suppressPageFwdRelease = false;
+  suppressStatsConfirmRelease = false;
+  statsBookSort = 0u;
   statsFromHome = false;
   (void)x4c::loadStudyLog(studyLog);
   uiThemeId = 1u;
@@ -703,6 +708,7 @@ void InkCardsActivity::refreshModeStats() {
   modeDueCount = 0;
   modeNewCount = 0;
   modeFlaggedCount = store.flaggedCount();
+  modeWeakCount = 0;
   modeSuspendedCount = store.suspendedCount();
   if (!deck || !deck->isOpen()) return;
   const uint32_t day = effectiveDay();
@@ -714,8 +720,11 @@ void InkCardsActivity::refreshModeStats() {
     const auto* sched = store.find(cid);
     if (!sched) {
       ++unseen;
-    } else if (inkcards::isDue(*sched, day)) {
-      ++modeDueCount;
+    } else {
+      if (inkcards::isDue(*sched, day)) ++modeDueCount;
+      if (inkcards::isStudied(*sched) && (sched->lapses > 0u || sched->lastGrade <= inkcards::GRADE_HARD)) {
+        ++modeWeakCount;
+      }
     }
   }
   const uint16_t introduced = (store.lastReviewDay != 0 && day <= store.lastReviewDay) ? store.newIntroduced : 0;
@@ -812,6 +821,9 @@ void InkCardsActivity::startExam() {
 }
 
 void InkCardsActivity::loadStudyCard() {
+  while (session->hasCurrent() && store.isSuspended(session->currentCardId())) {
+    session->suspendCurrent();
+  }
   if (!session->hasCurrent()) {
     refreshModeStats();
     if (sessionReviewed > 0u) return show(Screen::SessionSummary);
@@ -979,6 +991,11 @@ void InkCardsActivity::loop() {
     refreshModeStats();
     return loadStudyCard();
   }
+  if (screen == Screen::Settings && mappedInput.wasLongPressed(MappedInputManager::Button::PageForward, 650)) {
+    suppressPageFwdRelease = true;
+    config.autoSuspendLeeches = !config.autoSuspendLeeches;
+    return requestUpdate();
+  }
   if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
     if (suppressPageFwdRelease) {
       suppressPageFwdRelease = false;
@@ -1032,13 +1049,20 @@ void InkCardsActivity::loop() {
     if ((screen == Screen::Front || screen == Screen::Back) && hasUndo && session) {
       RenderLock lock(*this);
       session->restore(lastSnap);
+      if (lastGradeAutoSuspended) {
+        store.setSuspended(lastSnap.id, false);
+      }
       if (!saveState()) {
+        if (lastGradeAutoSuspended) {
+          store.setSuspended(lastSnap.id, true);
+        }
         session->grade(lastGrade, lastGradeDay);
         return fail("Could not undo last grade");
       }
       studyLog = lastStudyLog;
       (void)x4c::saveStudyLog(studyLog);
       hasUndo = false;
+      lastGradeAutoSuspended = false;
       sessionReviewed = lastSessionReviewed;
       sessionGoodCount = lastSessionGoodCount;
       return loadStudyCard();
@@ -1066,6 +1090,17 @@ void InkCardsActivity::loop() {
     }
     refreshModeStats();
     return show(Screen::Modes);
+  }
+  if (screen == Screen::Stats && statsTab == 3u &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
+    suppressStatsConfirmRelease = true;
+    statsBookSort = static_cast<uint8_t>((statsBookSort + 1u) % 3u);
+    statsBookSel = 0;
+    return requestUpdate();
+  }
+  if (suppressStatsConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    suppressStatsConfirmRelease = false;
+    return;
   }
   if (screen == Screen::Decks && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
     deckSortMode = static_cast<uint8_t>((deckSortMode + 1u) % 2u);
@@ -1209,8 +1244,19 @@ void InkCardsActivity::loop() {
       const auto snap = session->snapshot();
       if (!practiceMode) {
         const uint32_t day = effectiveDay();
+        const uint32_t gradedCid = session->currentCardId();
+        const bool wasSuspended = store.isSuspended(gradedCid);
         session->grade(static_cast<inkcards::Grade>(slot), day);
+        bool autoSuspendedNow = false;
+        if (config.autoSuspendLeeches && slot == 0 && !wasSuspended) {
+          const auto* upd = store.find(gradedCid);
+          if (upd != nullptr && inkcards::ReviewStore::isLeech(*upd)) {
+            store.setSuspended(gradedCid, true);
+            autoSuspendedNow = true;
+          }
+        }
         if (!saveState()) {
+          if (autoSuspendedNow) store.setSuspended(gradedCid, false);
           session->restore(snap);
           return fail("Could not save progress");
         }
@@ -1221,7 +1267,10 @@ void InkCardsActivity::loop() {
         (void)x4c::saveStudyLog(studyLog);
         lastGradeDay = day;
         lastGrade = static_cast<inkcards::Grade>(slot);
+        lastGradeAutoSuspended = autoSuspendedNow;
+        if (autoSuspendedNow) statusNotice = "Leech auto-suspended";
       } else {
+        lastGradeAutoSuspended = false;
         session->practiceNext();
       }
       lastSessionReviewed = sessionReviewed;
@@ -1396,7 +1445,8 @@ void InkCardsActivity::render(RenderLock&&) {
       const int pulseH = 66;
       if (statsTab == 3u) {
         // BOOKS tab: full Book Ledger breakdown from books_stats.rev (BKLD v2)
-        x4c::drawStatusBar(renderer, screenW, "STATS", "// BOOKS", nullptr, "4/5", false, 0u, p,
+        const char* sortTag = (statsBookSort == 1u) ? "RATE" : (statsBookSort == 2u ? "RECENT" : "TIME");
+        x4c::drawStatusBar(renderer, screenW, "STATS", "// BOOKS", sortTag, "4/5", false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
         uint32_t ratedCount = 0u;
         uint32_t ratingSum = 0u;
@@ -1433,7 +1483,16 @@ void InkCardsActivity::render(RenderLock&&) {
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 48, bSub1.c_str(), p.ink);
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 70, bSub2.c_str(), p.ink);
         y += 110;
-        const auto allBooks = bookLedger.topBooks(bookLedger.recordCount());
+        auto allBooks = bookLedger.topBooks(bookLedger.recordCount());
+        if (statsBookSort != 0u && allBooks.size() > 1u) {
+          std::sort(allBooks.begin(), allBooks.end(),
+                    [this](const inkcards::BookLedgerRecord& a, const inkcards::BookLedgerRecord& b) {
+                      if (statsBookSort == 1u && a.rating != b.rating) return a.rating > b.rating;
+                      if (statsBookSort == 2u && a.lastReadDay != b.lastReadDay) return a.lastReadDay > b.lastReadDay;
+                      if (a.totalSeconds != b.totalSeconds) return a.totalSeconds > b.totalSeconds;
+                      return std::strcmp(a.title, b.title) < 0;
+                    });
+        }
         if (allBooks.empty()) {
           renderer.drawText(SMALL_FONT_ID, pad, y + 12, "Read a book session to populate ledger.", p.ink);
         } else {
@@ -1458,6 +1517,9 @@ void InkCardsActivity::render(RenderLock&&) {
                               br.title[0] != '\0' ? br.title : "Book", badge.c_str(), i == statsBookSel, p,
                               UI_10_FONT_ID, SMALL_FONT_ID);
             y += 46;
+          }
+          if (y + 20 <= maxBottomY) {
+            renderer.drawText(SMALL_FONT_ID, pad, y + 4, "Hold Next: Sort (Time / Rate / Recent)", p.ink);
           }
         }
         set("Back", "Next", "Prev", "Cards");
@@ -1784,8 +1846,11 @@ void InkCardsActivity::render(RenderLock&&) {
                         SMALL_FONT_ID);
       y += 68;
       if (y + 20 < maxBottomY) {
-        renderer.drawText(SMALL_FONT_ID, pad, y,
-                          ("Side Next: Options  (" + std::to_string(modeFlaggedCount) + " flagged)").c_str(), p.ink);
+        std::string optLine = "Side Next: Options (" + std::to_string(modeFlaggedCount) + " flag, " +
+                              std::to_string(modeWeakCount) + " weak";
+        if (modeSuspendedCount > 0u) optLine += ", " + std::to_string(modeSuspendedCount) + " susp";
+        optLine += ")";
+        renderer.drawText(SMALL_FONT_ID, pad, y, optLine.c_str(), p.ink);
       }
       set("Back", "Study", "Quiz", "T/F");
       break;
@@ -1796,8 +1861,8 @@ void InkCardsActivity::render(RenderLock&&) {
       x4c::drawIndexRow(renderer, pad, y, innerW, 48, 1, "Cram Flagged Cards",
                         std::to_string(modeFlaggedCount).c_str(), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 2, "Cram Weak Cards", "WEAK", toolsSel == 1, p, UI_10_FONT_ID,
-                        SMALL_FONT_ID);
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 2, "Cram Weak Cards",
+                        std::to_string(modeWeakCount).c_str(), toolsSel == 1, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 50;
       x4c::drawIndexRow(renderer, pad, y, innerW, 48, 3, "Timed Mock Exam", "EXAM", toolsSel == 2, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
@@ -1841,6 +1906,9 @@ void InkCardsActivity::render(RenderLock&&) {
       y += 56;
       x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Shuffle (Side Next)",
                         deckShuffle ? "ON" : "OFF", false, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += 56;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, "Auto-Suspend Leeches (Hold Side Dn)",
+                        config.autoSuspendLeeches ? "ON" : "OFF", false, p, UI_10_FONT_ID, SMALL_FONT_ID);
       set("Save", "New+", "Refr+", "Flip");
       break;
     }

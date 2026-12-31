@@ -1770,6 +1770,7 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test")
     parser.add_argument("--full", action="store_true", help="With --sync, also provision sleep slots, refsheets, and decks")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev")
+    parser.add_argument("--dashboard", action="store_true", help="Generate offline HTML dashboard -> sync/dashboard.html")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
     parser.add_argument("--force", action="store_true", help="Allow --pull-state to overwrite newer local state")
@@ -1836,7 +1837,18 @@ def main() -> int:
         write_text_digest(Path("sync/highlights.md"), Path("sync/highlights_digest.json"), "highlights")
         write_text_digest(Path("sync/inbox_notes.txt"), Path("sync/inbox_digest.json"), "inbox_notes")
         print(f"Wrote sync/study_status.json ({summary['deckStateCount']} deck(s), streak={summary['maxStreakDays']}d)")
+        if args.dashboard:
+            import study_dashboard
+            dash_out = study_dashboard.generate_dashboard(Path("sync/study_status.json"), args.state_dir, Path("sync/dashboard.html"))
+            print(f"Wrote {dash_out} ({dash_out.stat().st_size:,} B)")
         if not (args.ip or args.sync_ratings):
+            return 0
+
+    if args.dashboard and not args.ip:
+        import study_dashboard
+        dash_out = study_dashboard.generate_dashboard(Path("sync/study_status.json"), args.state_dir, Path("sync/dashboard.html"))
+        print(f"Wrote {dash_out} ({dash_out.stat().st_size:,} B)")
+        if not args.sync_ratings:
             return 0
 
     if args.all:
@@ -1859,7 +1871,7 @@ def main() -> int:
         return 0
 
     if not args.ip:
-        parser.error("--ip is required unless using --self-test, --verify, --sync, --summarize-local, or --sync-ratings")
+        parser.error("--ip is required unless using --self-test, --verify, --sync, --summarize-local, --dashboard, or --sync-ratings")
 
     if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or
             args.pull_inbox or args.pull_highlights or args.sync_ratings):
@@ -1918,6 +1930,10 @@ def main() -> int:
 
     if args.all:
         print(f"SYNC SUMMARY: +{notes_added} notes, +{hl_added} highlights, {rev_updated} rev updated")
+    if args.dashboard and not args.dry_run:
+        import study_dashboard
+        dash_out = study_dashboard.generate_dashboard(sync_root / "study_status.json", args.state_dir, sync_root / "dashboard.html")
+        print(f"Wrote {dash_out} ({dash_out.stat().st_size:,} B)")
     print(f"\nSummary: uploaded={total_up} ({total_bytes:,} B), skipped={total_skip}, failed={total_fail}")
     return 1 if total_fail > 0 else 0
 
