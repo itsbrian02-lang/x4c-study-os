@@ -29,7 +29,7 @@ Whenever you make **any** code, asset, or doc change in this repository—even i
 - When changing C++ code, also run local C++ gates:
   - `cppcheck --language=c++ --enable=warning,performance,portability --error-exitcode=1 --std=c++17 --suppress=missingIncludeSystem --suppress=missingInclude --suppress=unknownMacro -Ilib/inkcards_core -Isrc/activities/games -Itools/sim lib/inkcards_core tools/sim src/activities/games/MorningEditionUtil.h src/util/X4cStorage.cpp src/activities/X4cTheme.cpp`
   - MSYS2 `g++` `-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic` host suites (`test_inkcards_core`, `test_storage_faults`, `test_torture_deck`, and `x4c_sim` + `tools/sim/verify_bmps.py`) using a temp scratch folder outside the repo.
-  - Local `pio run -e x4c` (with `PLATFORMIO_CORE_DIR=C:\pio`) when changing firmware C++; first check `Get-Process pio -ErrorAction SilentlyContinue` so concurrent builds never collide on `.pio/build/x4c`.
+  - Skip local `pio run -e x4c` during routine C++ changes (Windows LDF + Defender takes 13–25 min locally vs ~2–4 min on GitHub Actions Linux with warm `ccache`); rely on the fast (~30 s) local `cppcheck` + MSYS2 `g++ -Werror` host suites + simulator gates and only run local `pio run -e x4c` (with `PLATFORMIO_CORE_DIR=C:\pio` after checking `Get-Process pio -ErrorAction SilentlyContinue`) when the user explicitly requests a local firmware build or direct USB flash.
 - On Windows PowerShell 5.1, use `;` and `$LASTEXITCODE` (never `&&`/`||` or POSIX utilities).
 - After pushing, do **not** watch, poll, or wait for GitHub Actions.
 

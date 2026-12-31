@@ -1,6 +1,10 @@
-# X4C Study OS v2.3.7 — Owner's Guide
+# X4C Study OS v2.3.8 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.7** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.8** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.8
+
+- **Idempotent i18n Codegen & Faster Workflow**: `scripts/gen_i18n.py` now skips rewriting generated `lib/I18n` files when their contents are unchanged, preventing unnecessary downstream C++ recompiles on incremental builds. Routine local verification skips slow Windows `pio run` (13–25 min) in favor of the ~30 s `cppcheck` + MSYS2 `-Werror` host suites + simulator gates, leaving full ESP32-S3 builds to GitHub Actions warm `ccache` (~2–4 min).
 
 ## What's New in v2.3.7
 
