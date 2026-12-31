@@ -52,13 +52,13 @@ ARABIC_INTERVALS=(
 
 for size in ${UI_FONT_SIZES[@]}; do
   for style in ${UI_FONT_STYLES[@]}; do
-    font_name="ubuntu_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
-    # UI text is heavy (SemiBold = 650, ExtraBold = 800, cut from the variable
-    # fonts) so its strokes stay solid at the 1-bit cutoff in fontconvert.py.
-    # The Noto fallbacks use the same weights so Hebrew, Arabic and other
-    # scripts match the Latin text.
+    font_name="bitter_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
+    # UI text uses Bitter slab-serif (SemiBold = 600, ExtraBold = 800, cut from
+    # the variable font) so its strokes stay solid at the 1-bit cutoff in
+    # fontconvert.py. The Noto fallbacks use the same weights so Hebrew, Arabic
+    # and other scripts match the Latin text.
     ui_style=$([ "$style" = "Bold" ] && echo ExtraBold || echo SemiBold)
-    font_path="../builtinFonts/source/Ubuntu/UbuntuSans-${ui_style}.ttf"
+    font_path="../builtinFonts/source/Bitter/Bitter-${ui_style}.ttf"
     latin_fallback_path="../builtinFonts/source/NotoSans/NotoSans-${ui_style}.ttf"
     hebrew_path="../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-${ui_style}.ttf"
     arabic_path="../builtinFonts/source/NotoSansArabic/NotoSansArabic-${ui_style}.ttf"
@@ -74,18 +74,15 @@ for size in ${UI_FONT_SIZES[@]}; do
   done
 done
 
-# The small UI face is Ubuntu Sans SemiBold too, so UI text stays in one family.
-# At this size the stem of "1" sits across a pixel boundary and comes out 3 px
-# wide next to the 2 px strokes of the other digits; a quarter-pixel nudge
-# lands it on two pixels.
-python fontconvert.py ubuntu_8_regular 8 \
-  ../builtinFonts/source/Ubuntu/UbuntuSans-SemiBold.ttf \
+# The small UI face is Bitter SemiBold too, so UI text stays in one family.
+python fontconvert.py bitter_8_regular 8 \
+  ../builtinFonts/source/Bitter/Bitter-SemiBold.ttf \
   ../builtinFonts/source/NotoSans/NotoSans-SemiBold.ttf \
   ../builtinFonts/source/NotoSansHebrew/NotoSansHebrew-SemiBold.ttf \
   ../builtinFonts/source/NotoSansArabic/NotoSansArabic-SemiBold.ttf \
   ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-Regular.ttf \
   --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" \
-  --glyph-x-nudge 0x31,16 --force-autohint > ../builtinFonts/ubuntu_8_regular.h
+  --force-autohint > ../builtinFonts/bitter_8_regular.h
 
 echo ""
 echo "Running compression verification..."

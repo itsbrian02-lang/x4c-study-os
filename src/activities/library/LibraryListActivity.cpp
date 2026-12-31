@@ -67,7 +67,7 @@ constexpr char GENRE_CACHE_BAK[] = "/.crosspoint/library_genres.bak";
 constexpr char SORT_CFG_PATH[] = "/.crosspoint/library_sort.cfg";
 constexpr char SORT_CFG_BAK[] = "/.crosspoint/library_sort.bak";
 constexpr char GENRE_MAGIC[4] = {'G', 'R', 'N', '1'};
-constexpr uint16_t GENRE_VERSION = 1;
+constexpr uint16_t GENRE_VERSION = 2;
 constexpr char UNCATEGORIZED_GENRE[] = "Uncategorized";
 
 inline void safeClose(HalFile& f) { x4c::safeClose(f); }
@@ -91,12 +91,35 @@ bool writeGenreCacheAtomic(const std::vector<RecordT>& records) {
   return x4c::writeAtomicVerified("LIB", GENRE_CACHE_PATH, GENRE_CACHE_BAK, full.data(), full.size(), nullptr, true);
 }
 
-std::string normalizeGenre(const std::string& raw) {
+std::string folderGenreFromPath(const std::string& path) {
+  if (path.empty()) return "";
+  std::string low;
+  low.reserve(path.size());
+  for (char c : path) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  const size_t pos = low.find("/books/");
+  if (pos == std::string::npos) return "";
+  const size_t start = pos + 7u;
+  const size_t slash = path.find('/', start);
+  if (slash == std::string::npos || slash <= start) return "";
+  std::string folder = path.substr(start, slash - start);
+  while (!folder.empty() && std::isspace(static_cast<unsigned char>(folder.back()))) folder.pop_back();
+  return folder;
+}
+
+std::string normalizeGenre(const std::string& raw, const std::string& bookPath = "") {
+  auto fallbackGenre = [&]() -> std::string {
+    const std::string f = folderGenreFromPath(bookPath);
+    if (!f.empty()) {
+      const std::string truncated = inkcards::utf8Truncate(f, 23u);
+      if (!truncated.empty()) return truncated;
+    }
+    return UNCATEGORIZED_GENRE;
+  };
   size_t s = 0;
   while (s < raw.size() && std::isspace(static_cast<unsigned char>(raw[s]))) ++s;
   size_t e = raw.size();
   while (e > s && std::isspace(static_cast<unsigned char>(raw[e - 1]))) --e;
-  if (s >= e) return UNCATEGORIZED_GENRE;
+  if (s >= e) return fallbackGenre();
   std::string out;
   out.reserve(23);
   bool prevSpace = false;
@@ -112,7 +135,52 @@ std::string normalizeGenre(const std::string& raw) {
     }
   }
   while (!out.empty() && out.back() == ' ') out.pop_back();
-  return out.empty() ? std::string(UNCATEGORIZED_GENRE) : out;
+  if (out.empty()) return fallbackGenre();
+
+  std::string low;
+  low.reserve(out.size());
+  for (char c : out) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+
+  static const char* const kJunkTags[] = {
+      "epub",      "epub2",     "epub3",      "epub 3",    "ebook",       "e-book",
+      "calibre",   "general",   "unknown",    "uncategorized", "none",    "n/a",
+      "misc",      "other",     "books",      "nonfiction", "non-fiction", "non fiction",
+      "sci_culture",
+  };
+  for (const char* jt : kJunkTags) {
+    if (low == jt) return fallbackGenre();
+  }
+  if (low == "sci_history") {
+    const std::string f = folderGenreFromPath(bookPath);
+    return f.empty() ? std::string("History") : inkcards::utf8Truncate(f, 23u);
+  }
+  struct CanonGenre {
+    const char* lower;
+    const char* display;
+  };
+  static const CanonGenre kCanon[] = {
+      {"sci-fi", "Sci-Fi"},
+      {"scifi", "Sci-Fi"},
+      {"science fiction", "Sci-Fi"},
+      {"self-improvement", "Self-Improvement"},
+      {"history", "History"},
+      {"economics", "Economics"},
+      {"finance", "Finance"},
+      {"fiction", "Fiction"},
+      {"philosophy", "Philosophy"},
+      {"writing", "Writing"},
+      {"war", "War"},
+      {"science", "Science"},
+      {"classic", "Classic"},
+      {"classics", "Classic"},
+      {"mystery", "Mystery"},
+      {"fantasy", "Fantasy"},
+      {"reference", "Reference"},
+  };
+  for (const auto& cg : kCanon) {
+    if (low == cg.lower) return cg.display;
+  }
+  return out;
 }
 
 std::string lowerGenre(const std::string& s) {
@@ -299,8 +367,9 @@ void LibraryListActivity::onEnter() {
     GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
     rebuildIndex();
     rebuildGenreCache();
+  } else if (!loadGenreCache()) {
+    rebuildGenreCache();
   } else {
-    (void)loadGenreCache();
     library::LibraryIndexFile probe;
     if (probe.open(library::libraryIndexPath()) && !probe.ranksDegraded()) {
       const uint16_t n = probe.bookCount();
@@ -328,12 +397,12 @@ void LibraryListActivity::onEnter() {
         } else if (parsedCount < kMaxSyncGenreParses) {
           ++parsedCount;
           dirty = true;
-          std::string g = UNCATEGORIZED_GENRE;
+          std::string subj;
           if (FsHelpers::hasEpubExtension(lb.second)) {
-            std::string subj;
             Epub epub(lb.second, "/.crosspoint");
-            if (epub.loadSubject(subj)) g = normalizeGenre(subj);
+            (void)epub.loadSubject(subj);
           }
+          const std::string g = normalizeGenre(subj, lb.second);
           GenreRecord gr{};
           gr.pathHash = lb.first;
           const std::string gTrunc = inkcards::utf8Truncate(g, sizeof(gr.genre) - 1u);
@@ -1869,12 +1938,12 @@ bool LibraryListActivity::rebuildGenreCache() {
 
   genreCache.reserve(entries.size());
   for (const auto& e : entries) {
-    std::string g = UNCATEGORIZED_GENRE;
+    std::string subj;
     if (FsHelpers::hasEpubExtension(e.path)) {
-      std::string subj;
       Epub epub(e.path, "/.crosspoint");
-      if (epub.loadSubject(subj)) g = normalizeGenre(subj);
+      (void)epub.loadSubject(subj);
     }
+    const std::string g = normalizeGenre(subj, e.path);
     GenreRecord gr{};
     gr.pathHash = e.pathHash;
     const std::string gTrunc = inkcards::utf8Truncate(g, sizeof(gr.genre) - 1u);
@@ -1970,7 +2039,8 @@ void LibraryListActivity::rebuildGenreOrder() {
       g = UNCATEGORIZED_GENRE;
       gl = "uncategorized";
     }
-    items.push_back({i, uncat, std::move(gl), std::move(g), std::string(rec.fold, rec.foldLen)});
+    const std::string_view sv = library::titleSortView(std::string_view(rec.fold, rec.foldLen));
+    items.push_back({i, uncat, std::move(gl), std::move(g), std::string(sv)});
   }
   const bool desc = isDescendingTab(GENRE_TAB, descendingTabs);
   std::sort(items.begin(), items.end(), [desc](const SortItem& a, const SortItem& b) {

@@ -1389,7 +1389,7 @@ void HomeActivity::render(RenderLock&&) {
 
   // Quick-Command Overlay (hold Select) — 5 instant actions only.
   if (quickCmdOpen) {
-    const int ow = std::min(340, innerW - 12);
+    const int ow = std::min(376, innerW - 8);
     const int rowH = 44;
     const int oh = 44 + 5 * rowH + 14;
     const int ox = (pageWidth - ow) / 2;

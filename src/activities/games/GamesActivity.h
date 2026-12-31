@@ -122,6 +122,11 @@ class GamesActivity final : public Activity {
   int morningSel = 0;
   std::string cachedEdPath;
   uint32_t cachedEdSize = 0u;
+  std::string cachedEdDateline;
+  std::string cachedEdWeather;
+  std::string cachedEdStoic;
+  std::vector<std::string> cachedEdSections;
+  int cachedEdStoryCount = 0;
   std::vector<std::string> cachedHeadlines;
 
   void savePrefs();

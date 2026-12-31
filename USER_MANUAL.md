@@ -1,6 +1,12 @@
-# X4C Study OS v2.3.9 — Owner's Guide
+# X4C Study OS v2.3.10 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.9** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.10** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.10
+
+- **Bitter Slab-Serif Built-In UI Font**: Replaced Ubuntu Sans across the built-in `8/10/12pt` UI faces with **Bitter SemiBold (`600`)** and **Bitter ExtraBold (`800`)**, keeping exact 1:1 vertical line metrics, Noto fallback scripts, and glyph compaction (`+13 KB` net), and widened the Home Quick Command overlay (`340 -> 376 px`) so `TOGGLE NIGHT INK` has clean breathing room.
+- **Library Genre & Metadata Audit**: Added `tools/audit_library_metadata.py` (repaired 19 EPUBs on `D:\Books\`), bumped `CLIX_FOLD_VERSION` to `7` and `GENRE_VERSION` to `2`, filtered junk OPF subject tags (`Epub3`, `sci_history`, `sci_culture`, `Non-Fiction`), canonicalized genre/title/author casing, and added `/Books/<Folder>` fallback so valid books never fall into `Uncategorized`.
+- **Morning Edition Broadsheet Preview**: Upgraded **02 NEWS** with a compact 3-row issue strip and stacked multi-sheet broadsheet front page featuring Oxford top rules, `TUCSON, AZ` / `FINAL ED.` ears, Bitter masthead centered on the front sheet, live dateline & Tucson weather ticker from `OEBPS/front.xhtml`, `[ LEAD STORY ]` banner, and a 2-column `THE BRIEFING` + framed `DAILY STOIC` + `INSIDE` sections index.
 
 ## What's New in v2.3.9
 

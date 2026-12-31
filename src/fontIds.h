@@ -5,9 +5,9 @@
 #define NOTOSANS_14_FONT_ID (-1413326613)
 #define NOTOSANS_16_FONT_ID (116566294)
 #define NOTOSANS_18_FONT_ID (-348426591)
-#define UI_10_FONT_ID (1322569422)
-#define UI_12_FONT_ID (1831230762)
-#define SMALL_FONT_ID (-1769521860)
+#define UI_10_FONT_ID (-1456746489)
+#define UI_12_FONT_ID (-1598112299)
+#define SMALL_FONT_ID (-387590327)
 
 // Font ID 0 is reserved as the "not found" sentinel.
 // Guard against any hash accidentally producing 0.

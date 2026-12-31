@@ -2,6 +2,7 @@
 // Shared across HomeActivity, GamesActivity (MorningEdition), and host unit tests.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -65,7 +66,155 @@ inline bool isMorningEditionBoilerplate(const std::string& rawTitle) {
     const size_t rpLen = std::strlen(rp);
     if (low.size() >= rpLen && low.compare(0u, rpLen, rp) == 0) return true;
   }
+  if (low.size() >= 12u && low.compare(0u, 12u, "daily stoic:") == 0) return true;
+  if (low.size() >= 14u && low.compare(0u, 14u, "daily stoic - ") == 0) return true;
   return false;
+}
+
+inline void trimMorningText(std::string& s) {
+  size_t a = 0u;
+  size_t b = s.size();
+  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+  while (b > a && (s[b - 1u] == ' ' || s[b - 1u] == '\t' || s[b - 1u] == '\r' || s[b - 1u] == '\n')) --b;
+  if (a > 0u || b < s.size()) s = s.substr(a, b - a);
+}
+
+// Extracts the meditation title from a TOC line like "Daily Stoic: Taking the Bite Out of It".
+inline bool extractDailyStoicTitle(const std::string& rawTitle, std::string& outTitle) {
+  std::string s = rawTitle;
+  trimMorningText(s);
+  std::string low;
+  low.reserve(s.size());
+  for (char c : s) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    low.push_back(static_cast<char>((u >= 'A' && u <= 'Z') ? (u - 'A' + 'a') : u));
+  }
+  size_t off = 0u;
+  if (low.size() > 12u && low.compare(0u, 12u, "daily stoic:") == 0) {
+    off = 12u;
+  } else if (low.size() > 13u && low.compare(0u, 13u, "daily stoic -") == 0) {
+    off = 13u;
+  } else {
+    return false;
+  }
+  outTitle = s.substr(off);
+  trimMorningText(outTitle);
+  return !outTitle.empty();
+}
+
+// Extracts the section label from Roman-numeral TOC headers like "II. Tucson & AZ".
+inline bool extractRomanSectionTitle(const std::string& rawTitle, std::string& outTitle) {
+  std::string s = rawTitle;
+  trimMorningText(s);
+  std::string low;
+  low.reserve(s.size());
+  for (char c : s) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    low.push_back(static_cast<char>((u >= 'A' && u <= 'Z') ? (u - 'A' + 'a') : u));
+  }
+  static constexpr const char* kRomanPrefixes[] = {
+      "i. ", "ii. ", "iii. ", "iv. ", "v. ", "vi. ", "vii. ", "viii. ", "ix. ", "x. ",
+  };
+  for (const char* rp : kRomanPrefixes) {
+    const size_t rpLen = std::strlen(rp);
+    if (low.size() > rpLen && low.compare(0u, rpLen, rp) == 0) {
+      outTitle = s.substr(rpLen);
+      trimMorningText(outTitle);
+      return !outTitle.empty();
+    }
+  }
+  return false;
+}
+
+// Lightweight single-pass HTML tag-stripper + entity decoder for OEBPS/front.xhtml metadata.
+inline void extractFrontXhtmlMeta(const std::string& html, std::string& outDateline, std::string& outWeather) {
+  outDateline.clear();
+  outWeather.clear();
+  std::string flat;
+  flat.reserve(std::min<size_t>(html.size(), 1536u));
+  bool inTag = false;
+  bool inSkip = false;
+  bool prevSpace = true;
+  auto appendClean = [&](char c) {
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      if (!prevSpace && !flat.empty()) flat.push_back(' ');
+      prevSpace = true;
+    } else {
+      flat.push_back(c);
+      prevSpace = false;
+    }
+  };
+  for (size_t i = 0u; i < html.size() && flat.size() < 1200u; ++i) {
+    const char c = html[i];
+    if (c == '<') {
+      inTag = true;
+      if (i + 6u < html.size() && (html.compare(i, 6u, "<style") == 0 || html.compare(i, 6u, "<title") == 0 ||
+                                   html.compare(i, 7u, "<script") == 0)) {
+        inSkip = true;
+      } else if (i + 7u < html.size() &&
+                 (html.compare(i, 8u, "</style>") == 0 || html.compare(i, 8u, "</title>") == 0 ||
+                  html.compare(i, 9u, "</script>") == 0)) {
+        inSkip = false;
+      }
+      continue;
+    }
+    if (c == '>') {
+      inTag = false;
+      appendClean(' ');
+      continue;
+    }
+    if (inTag || inSkip) continue;
+    if (c == '&') {
+      const size_t semi = html.find(';', i + 1u);
+      if (semi != std::string::npos && semi - i <= 8u) {
+        const std::string ent = html.substr(i, semi - i + 1u);
+        if (ent == "&#183;" || ent == "&middot;") {
+          flat.append("\xC2\xB7");
+          prevSpace = false;
+        } else if (ent == "&#160;" || ent == "&nbsp;") {
+          appendClean(' ');
+        } else if (ent == "&amp;") {
+          appendClean('&');
+        } else if (ent == "&#8212;" || ent == "&mdash;") {
+          appendClean('-');
+        } else if (ent == "&deg;" || ent == "&#176;") {
+          flat.append("\xC2\xB0");
+          prevSpace = false;
+        }
+        i = semi;
+        continue;
+      }
+    }
+    appendClean(c);
+  }
+  trimMorningText(flat);
+
+  // Locate dateline right after "THE MORNING EDITION".
+  std::string upper;
+  upper.reserve(flat.size());
+  for (char c : flat) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    upper.push_back(static_cast<char>((u >= 'a' && u <= 'z') ? (u - 'a' + 'A') : u));
+  }
+  const size_t mePos = upper.find("THE MORNING EDITION");
+  if (mePos != std::string::npos) {
+    size_t start = mePos + 19u;
+    while (start < flat.size() && flat[start] == ' ') ++start;
+    const size_t minPos = upper.find("MIN", start);
+    if (minPos != std::string::npos && minPos - start <= 72u) {
+      outDateline = flat.substr(start, (minPos + 3u) - start);
+      trimMorningText(outDateline);
+      start = minPos + 3u;
+      while (start < flat.size() && flat[start] == ' ') ++start;
+    }
+    const size_t tucPos = upper.find("TUCSON", start);
+    if (tucPos != std::string::npos && tucPos - start <= 32u) {
+      size_t end = upper.find("LEAD STORY", tucPos);
+      if (end == std::string::npos || end - tucPos > 64u) end = std::min(flat.size(), tucPos + 48u);
+      outWeather = flat.substr(tucPos, end - tucPos);
+      trimMorningText(outWeather);
+    }
+  }
 }
 
 // Strict match for Morning_Edition_YYYY-MM-DD.epub (case-insensitive .epub, real calendar date).
