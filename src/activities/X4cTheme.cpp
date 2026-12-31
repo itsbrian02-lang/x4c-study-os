@@ -44,8 +44,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.3.6";
-const char kVersionUpper[] = "V2.3.6";
+const char kVersionStr[] = "v2.3.7";
+const char kVersionUpper[] = "V2.3.7";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -711,6 +711,11 @@ void drawHardcoverBook(const GfxRenderer& r, int x, int y, int w, int h, const c
       const std::string aStr = truncateToWidthUtf8(r, fontSmall, author, twAvail, EpdFontFamily::REGULAR);
       const int aw = r.getTextWidth(fontSmall, aStr.c_str(), EpdFontFamily::REGULAR);
       r.drawText(fontSmall, plX + std::max(4, (plW - aw) / 2), curY, aStr.c_str(), p.ink, EpdFontFamily::REGULAR);
+      curY += sLh + 6;
+    }
+    if (h >= 120 && curY + 34 <= plY + plH - 8) {
+      const uint8_t iconIdx = selectBookIconIndex(safeTitle, author, bookHash);
+      drawBookCoverEmblem(r, bookHash, 0u, iconIdx, plX + plW / 2, curY + 16, plW >= 96, 0.0f, p.ink, false);
     }
   }
 
@@ -873,10 +878,55 @@ struct CachedPlate {
   uint32_t size = 0u;
 };
 
-constexpr size_t kMaxCachedPlates = 20u;
+constexpr size_t kMaxCachedPlates = 28u;
 std::vector<CachedPlate>& plateCache() {
   static std::vector<CachedPlate> cache;
   return cache;
+}
+
+constexpr uint32_t kBookIconsAtlasBytes = 3200u;
+uint8_t* g_bookIconsAtlas = nullptr;
+bool g_bookIconsAtlasTried = false;
+
+void warmBookIconsAtlas() {
+  if (g_bookIconsAtlasTried) return;
+  g_bookIconsAtlasTried = true;
+  HalFile f;
+  if (Storage.openFileForRead("X4C", "/screensavers/book_icons.bin", f) && f &&
+      f.size() == kBookIconsAtlasBytes) {
+    auto* buf = static_cast<uint8_t*>(
+        heap_caps_malloc(kBookIconsAtlasBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf != nullptr) {
+      if (f.read(buf, kBookIconsAtlasBytes) == static_cast<int>(kBookIconsAtlasBytes)) {
+        g_bookIconsAtlas = buf;
+      } else {
+        heap_caps_free(buf);
+      }
+    }
+  }
+  x4c::safeClose(f);
+}
+
+constexpr uint32_t kBookIconBlobBytes = 200u;  // 128 B (32x32) + 72 B (24x24)
+constexpr size_t kMaxCachedBookIcons = 128u;
+
+struct CachedBookIcon {
+  uint32_t bookHash = 0u;
+  uint8_t omniPart = 0u;
+  uint8_t* data = nullptr;  // nullptr => negative-cached (absent on SD)
+};
+
+std::vector<CachedBookIcon>& bookIconCache() {
+  static std::vector<CachedBookIcon> cache;
+  return cache;
+}
+
+const CachedBookIcon* findCachedBookIcon(uint32_t bookHash, uint8_t omniPart) {
+  const auto& cache = bookIconCache();
+  for (const auto& entry : cache) {
+    if (entry.bookHash == bookHash && entry.omniPart == omniPart) return &entry;
+  }
+  return nullptr;
 }
 
 bool isLightPlatePath(const char* path) {
@@ -1104,6 +1154,7 @@ void warmUiPlates(bool isNight) {
   const char* woodPath = isNight ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
   (void)fetchCachedPlate(leafPath, 28u * 284u);
   (void)fetchCachedPlate(woodPath, 60u * 80u);
+  warmBookIconsAtlas();
   for (uint32_t i = 0u; i < kBookEditionCount; ++i) {
     (void)fetchCachedPlate(bookPlatePath(isNight, false, i), 19u * 224u);
     (void)fetchCachedPlate(bookPlatePath(isNight, true, i), 26u * 304u);
@@ -1787,6 +1838,295 @@ void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t
     }
     cursorX += gw + track;
   }
+}
+
+BookPlateIconSpot homeBookIconSpot(uint32_t coverHash) {
+  switch (coverHash % kBookEditionCount) {
+    case 1u:
+      return BookPlateIconSpot{85, 156, -0.167f, false};
+    case 2u:
+      return BookPlateIconSpot{92, 150, -0.161f, true};
+    case 3u:
+      return BookPlateIconSpot{85, 159, -0.138f, false};
+    case 4u:
+      return BookPlateIconSpot{86, 159, -0.151f, false};
+    case 5u:
+      return BookPlateIconSpot{84, 153, -0.167f, false};
+    default:
+      return BookPlateIconSpot{84, 158, -0.195f, true};
+  }
+}
+
+BookPlateIconSpot shelfBookIconSpot(uint32_t coverHash) {
+  switch (coverHash % kBookEditionCount) {
+    case 1u:
+      return BookPlateIconSpot{116, 212, -0.171f, false};
+    case 2u:
+      return BookPlateIconSpot{125, 204, -0.156f, true};
+    case 3u:
+      return BookPlateIconSpot{116, 216, -0.138f, false};
+    case 4u:
+      return BookPlateIconSpot{118, 216, -0.151f, false};
+    case 5u:
+      return BookPlateIconSpot{115, 208, -0.159f, false};
+    default:
+      return BookPlateIconSpot{115, 214, -0.189f, true};
+  }
+}
+
+uint8_t selectBookIconIndex(const char* title, const char* author, uint32_t bookHash) {
+  char low[192] = {};
+  size_t w = 0u;
+  auto appendLower = [&](const char* s) {
+    if (!s) return;
+    for (size_t i = 0u; s[i] != '\0' && w + 1u < sizeof(low); ++i) {
+      unsigned char c = static_cast<unsigned char>(s[i]);
+      if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+      low[w++] = static_cast<char>(c);
+    }
+  };
+  appendLower(title);
+  if (w > 0u && w + 1u < sizeof(low)) low[w++] = ' ';
+  appendLower(author);
+  low[w] = '\0';
+
+  auto has = [&](const char* kw) -> bool { return std::strstr(low, kw) != nullptr; };
+
+  // Check specific iconic phrases first so subtitles like "Restaurant at the End of the Universe" match well.
+  if (has("restaurant") || has("cafe") || has("tea") || has("coffee") || has("cook") || has("kitchen") ||
+      has("recipe") || has("bake") || has("bread") || has("food")) {
+    return 13u;  // teacup
+  }
+  if (has("fish") || has("whale") || has("moby") || has("sea") || has("ocean") || has("pirate") ||
+      has("island") || has("odyssey") || has("sail") || has("ship") || has("compass") || has("voyage") ||
+      has("map") || has("atlas") || has("travel") || has("adventure") || has("journey") || has("treasure")) {
+    return 2u;  // compass
+  }
+  if (has("galaxy") || has("hitchhiker") || has("universe") || has("space") || has("dune") || has("mars") ||
+      has("star") || has("planet") || has("cosmic") || has("rocket") || has("orbit") || has("astro") ||
+      has("alien") || has("expanse") || has("foundation") || has("hyperion") || has("ender") ||
+      has("solaris") || has("asimov") || has("herbert") || has("adams") || has("sci-fi") || has("scifi") ||
+      has("martian") || has("hail mary")) {
+    return 0u;  // rocket
+  }
+  if (has("dragon") || has("hobbit") || has("ring") || has("wizard") || has("tolkien") || has("sanderson") ||
+      has("sword") || has("throne") || has("magic") || has("witch") || has("witcher") || has("kingdom") ||
+      has("empire") || has("mistborn") || has("stormlight") || has("narnia") || has("earthsea") ||
+      has("elf") || has("knight") || has("quest") || has("war")) {
+    return 1u;  // sword & shield
+  }
+  if (has("sherlock") || has("holmes") || has("poirot") || has("christie") || has("detective") ||
+      has("murder") || has("mystery") || has("crime") || has("clue") || has("thriller") || has("noir") ||
+      has("killer") || has("investigation") || has("spy") || has("secret") || has("missing")) {
+    return 3u;  // magnifier
+  }
+  if (has("raven") || has("poe") || has("ghost") || has("dracula") || has("frankenstein") || has("horror") ||
+      has("shadow") || has("gothic") || has("haunt") || has("vampire") || has("king") || has("lovecraft") ||
+      has("crow") || has("blood") || has("dark")) {
+    return 7u;  // raven
+  }
+  if (has("atom") || has("quantum") || has("physics") || has("chemistry") || has("biology") ||
+      has("science") || has("math") || has("calculus") || has("algebra") || has("logic") ||
+      has("evolution") || has("darwin") || has("einstein") || has("feynman") || has("gene") ||
+      has("cosmos") || has("scientific") || has("economics") || has("econ")) {
+    return 5u;  // atom
+  }
+  if (has("clock") || has("time") || has("history") || has("century") || has("ancient") || has("rome") ||
+      has("greek") || has("chronicle") || has("past") || has("era") || has("memoir") || has("biography") ||
+      has("age of") || has("sapiens") || has("dynasty") || has("fall of")) {
+    return 10u;  // hourglass
+  }
+  if (has("moon") || has("night") || has("dream") || has("sleep") || has("myth") || has("legend") ||
+      has("folklore") || has("fairy") || has("midnight") || has("twilight") || has("eclipse") ||
+      has("astronom") || has("dusk")) {
+    return 11u;  // moon & star
+  }
+  if (has("chess") || has("game") || has("strategy") || has("art of war") || has("machiavelli") ||
+      has("prince") || has("sun tzu") || has("poker") || has("gambit") || has("play") || has("tactic") ||
+      has("compete") || has("negotiation")) {
+    return 12u;  // chess knight
+  }
+  if (has("robot") || has("machine") || has("electric") || has("code") || has("design") ||
+      has("software") || has("engineer") || has("system") || has("algorithm") || has("cyber") ||
+      has("neuromancer") || has("tesla") || has("power") || has("work") || has("build") || has("craft") ||
+      has("atomic habits") || has("habit")) {
+    return 14u;  // gear & bolt
+  }
+  if (has("tree") || has("forest") || has("mountain") || has("wild") || has("nature") || has("walden") ||
+      has("thoreau") || has("river") || has("wood") || has("camp") || has("trail") || has("outdoor") ||
+      has("earth") || has("peak") || has("desert") || has("garden") || has("botan")) {
+    return 9u;  // pine & mountain
+  }
+  if (has("rose") || has("love") || has("pride") || has("austen") || has("bronte") || has("sonnet") ||
+      has("poem") || has("poetry") || has("romance") || has("heart") || has("jane") || has("emma") ||
+      has("flower") || has("beauty") || has("bloom") || has("letter")) {
+    return 8u;  // rose
+  }
+  if (has("fox") || has("prince") || has("fable") || has("tale") || has("story") || has("stories") ||
+      has("animal") || has("wolf") || has("dog") || has("cat") || has("bird") || has("pet") ||
+      has("clever") || has("trick") || has("rabbit") || has("bear")) {
+    return 15u;  // fox
+  }
+  if (has("philosophy") || has("stoic") || has("seneca") || has("marcus") || has("plato") ||
+      has("aristotle") || has("meditation") || has("wisdom") || has("ethics") || has("mind") ||
+      has("psych") || has("brain") || has("think") || has("reason") || has("essay") || has("truth")) {
+    return 6u;  // owl
+  }
+  if (has("manual") || has("guide") || has("book") || has("novel") || has("write") || has("writing") ||
+      has("words") || has("grammar") || has("english") || has("literature") || has("classic") ||
+      has("journal") || has("diary") || has("notes")) {
+    return 4u;  // quill & book
+  }
+
+  return static_cast<uint8_t>((bookHash ^ (bookHash >> 8)) % kBookIconCount);
+}
+
+void warmBookIcon(uint32_t bookHash, uint8_t omniPart) {
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+  if (bookHash == 0u) return;
+  if (findCachedBookIcon(bookHash, omniPart) != nullptr) return;
+  char path[64] = {};
+  const int pn = (omniPart >= 1u)
+                     ? std::snprintf(path, sizeof(path), "/inkcards/book_icons/%08lx_p%u.bin",
+                                     static_cast<unsigned long>(bookHash), static_cast<unsigned>(omniPart))
+                     : std::snprintf(path, sizeof(path), "/inkcards/book_icons/%08lx.bin",
+                                     static_cast<unsigned long>(bookHash));
+  if (pn <= 0 || static_cast<size_t>(pn) >= sizeof(path)) return;
+
+  uint8_t* buf = nullptr;
+  HalFile f;
+  if (Storage.openFileForRead("X4C", path, f) && f && f.size() == kBookIconBlobBytes) {
+    buf = static_cast<uint8_t*>(heap_caps_malloc(kBookIconBlobBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buf != nullptr) {
+      const int got = f.read(buf, kBookIconBlobBytes);
+      if (got != static_cast<int>(kBookIconBlobBytes)) {
+        heap_caps_free(buf);
+        buf = nullptr;
+      }
+    }
+  }
+  x4c::safeClose(f);
+
+  auto& cache = bookIconCache();
+  if (cache.size() >= kMaxCachedBookIcons) {
+    if (cache.front().data != nullptr) heap_caps_free(cache.front().data);
+    cache.erase(cache.begin());
+  }
+  cache.push_back(CachedBookIcon{bookHash, omniPart, buf});
+#else
+  (void)bookHash;
+  (void)omniPart;
+#endif
+}
+
+namespace {
+
+const uint8_t* lookupCachedBookIcon(uint32_t bookHash, uint8_t omniPart) {
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+  if (bookHash == 0u) return nullptr;
+  const CachedBookIcon* entry = findCachedBookIcon(bookHash, omniPart);
+  return (entry != nullptr) ? entry->data : nullptr;
+#else
+  (void)bookHash;
+  (void)omniPart;
+  return nullptr;
+#endif
+}
+
+void blitTiltedBookIcon(const GfxRenderer& r, const uint8_t* bits, int size, int centerX, int centerY, float slope,
+                        bool titleInk, bool useMedallion) {
+  if (!bits) return;
+  const uint32_t rowBytes = static_cast<uint32_t>(size / 8);
+  const bool bgFill = !titleInk;
+  const int halfSize = size / 2;
+  if (useMedallion) {
+    const int half = halfSize + (size >= 32 ? 4 : 3);
+    const int bevel = 2 * half - 3;
+    for (int dx = -half; dx <= half; ++dx) {
+      const int px = centerX + dx;
+      const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(dx) * slope));
+      for (int dy = -half; dy <= half; ++dy) {
+        const int adx = (dx < 0) ? -dx : dx;
+        const int ady = (dy < 0) ? -dy : dy;
+        if (adx + ady > bevel) continue;
+        const bool onEdge = (adx == half || ady == half || (adx + ady) == bevel);
+        r.drawPixel(px, centerY + dy + tiltDy, onEdge ? titleInk : bgFill);
+      }
+    }
+  } else {
+    // 1px 4-neighbor halo clears stray stipple/ornament pixels behind unboxed woodcuts.
+    for (int gy = 0; gy < size; ++gy) {
+      const uint8_t* rowPtr = bits + static_cast<size_t>(gy) * rowBytes;
+      for (int gx = 0; gx < size; ++gx) {
+        if (((rowPtr[gx >> 3] >> (7 - (gx & 7))) & 1u) == 0u) continue;
+        const int dx = gx - halfSize;
+        const int dy = gy - halfSize;
+        const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(dx) * slope));
+        const int px = centerX + dx;
+        const int py = centerY + dy + tiltDy;
+        r.drawPixel(px - 1, py, bgFill);
+        r.drawPixel(px + 1, py, bgFill);
+        r.drawPixel(px, py - 1, bgFill);
+        r.drawPixel(px, py + 1, bgFill);
+      }
+    }
+  }
+
+  for (int gy = 0; gy < size; ++gy) {
+    const uint8_t* rowPtr = bits + static_cast<size_t>(gy) * rowBytes;
+    for (int gx = 0; gx < size; ++gx) {
+      if (((rowPtr[gx >> 3] >> (7 - (gx & 7))) & 1u) == 0u) continue;
+      const int dx = gx - halfSize;
+      const int dy = gy - halfSize;
+      const int tiltDy = static_cast<int>(std::lroundf(static_cast<float>(dx) * slope));
+      r.drawPixel(centerX + dx, centerY + dy + tiltDy, titleInk);
+    }
+  }
+}
+
+}  // namespace
+
+void drawIconOnBookPlate(const GfxRenderer& r, uint8_t iconIdx, int centerX, int centerY, bool isShelf, float slope,
+                         bool titleInk, bool useMedallion) {
+  constexpr uint32_t kShelfOffset = 0u;
+  constexpr uint32_t kHomeOffset = 2048u;
+  constexpr uint32_t kShelfBytes = 128u;  // 32x32 / 8
+  constexpr uint32_t kHomeBytes = 72u;    // 24x24 / 8
+
+  const uint8_t idx = static_cast<uint8_t>(iconIdx % kBookIconCount);
+  const int size = isShelf ? 32 : 24;
+  const uint32_t iconBytes = isShelf ? kShelfBytes : kHomeBytes;
+  const uint32_t offset = (isShelf ? kShelfOffset : kHomeOffset) + static_cast<uint32_t>(idx) * iconBytes;
+
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+  if (g_bookIconsAtlas == nullptr) return;
+  const uint8_t* bits = g_bookIconsAtlas + offset;
+  (void)iconBytes;
+#else
+  constexpr uint32_t kAtlasBytes = 3200u;
+  uint8_t iconBuf[128] = {};
+  HalFile f;
+  if (!Storage.openFileForRead("X4C", "/screensavers/book_icons.bin", f) || !f || f.size() != kAtlasBytes ||
+      !f.seek(offset) || f.read(iconBuf, iconBytes) != static_cast<int>(iconBytes)) {
+    x4c::safeClose(f);
+    return;
+  }
+  x4c::safeClose(f);
+  const uint8_t* bits = iconBuf;
+#endif
+
+  blitTiltedBookIcon(r, bits, size, centerX, centerY, slope, titleInk, useMedallion);
+}
+
+void drawBookCoverEmblem(const GfxRenderer& r, uint32_t bookHash, uint8_t omniPart, uint8_t fallbackIconIdx,
+                         int centerX, int centerY, bool isShelf, float slope, bool titleInk, bool useMedallion) {
+  if (const uint8_t* cached = lookupCachedBookIcon(bookHash, omniPart)) {
+    const int size = isShelf ? 32 : 24;
+    const uint32_t offset = isShelf ? 0u : 128u;
+    blitTiltedBookIcon(r, cached + offset, size, centerX, centerY, slope, titleInk, useMedallion);
+    return;
+  }
+  drawIconOnBookPlate(r, fallbackIconIdx, centerX, centerY, isShelf, slope, titleInk, useMedallion);
 }
 
 }  // namespace x4c

@@ -1,6 +1,10 @@
-# X4C Study OS v2.3.6 — Owner's Guide
+# X4C Study OS v2.3.7 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.6** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.7** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.7
+
+- **Bespoke Per-Book Woodcut Cover Emblems**: Every book cover on Home, the 3D Bookshelf hero, and the Shelf side previews now displays a perspective-tilted vintage woodcut emblem under the title. Individual per-book emblems live at `/inkcards/book_icons/<hash8>.bin` (and `<hash8>_p<part>.bin` for omnibus volumes, `200 B` each: `32×32` + `24×24`, PSRAM-cached with negative caching for `0` SD reads in `render()`), with a 16-icon keyword-matched atlas at `/screensavers/book_icons.bin` (`3,200 B`) serving as automatic fallback for newly added books.
 
 ## What's New in v2.3.6
 

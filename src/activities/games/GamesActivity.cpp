@@ -520,11 +520,12 @@ void GamesActivity::loadReadShelf() {
       const uint8_t sc = x4c::loadOmnibusMeta(it.bookHash, 0u, unused);
       if (sc >= 2u) it.omniTotal = sc;
     }
+    uint8_t actPart = 0u;
     if (it.omniTotal >= 2u) {
-      const uint8_t actPart =
-          x4c::computeActiveOmnibusPart(it.omniDone, it.omniTotal, static_cast<uint8_t>(it.progress));
+      actPart = x4c::computeActiveOmnibusPart(it.omniDone, it.omniTotal, static_cast<uint8_t>(it.progress));
       (void)x4c::loadOmnibusMeta(it.bookHash, actPart, it.coverTitle);
     }
+    x4c::warmBookIcon(it.bookHash, it.omniTotal >= 2u ? actPart : 0u);
     shelfItems.push_back(std::move(it));
   }
 
@@ -1462,12 +1463,20 @@ void GamesActivity::render(RenderLock&&) {
         const int tagCy = isHero ? (py + 206) : (py + 152);
 
         const std::string& plateTitle = !bkItem.coverTitle.empty() ? bkItem.coverTitle : bkItem.title;
+        const uint8_t iconIdx = x4c::selectBookIconIndex(plateTitle.c_str(), bkItem.author.c_str(), coverHash);
+        const x4c::BookPlateIconSpot spot =
+            isHero ? x4c::shelfBookIconSpot(coverHash) : x4c::homeBookIconSpot(coverHash);
+        const x4c::BookPlateIconSpot spot0 =
+            isHero ? x4c::shelfBookIconSpot(0u) : x4c::homeBookIconSpot(0u);
         if (x4c::streamPlateBin(renderer, varPath, px, py, plateW, plateH, p.ink, p.night)) {
           const bool tInk = x4c::bookPlateUsesBlackTitle(coverHash);
           x4c::drawTitleOnBookPlate(renderer, plateTitle.c_str(), px + bed.cx, py + bed.cy, bed.w, bed.h, bed.slope,
                                     true, tInk);
           if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
             x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, px + bed.cx, tagCy, bed.slope, tInk);
+          } else {
+            x4c::drawBookCoverEmblem(renderer, bkItem.bookHash, bkItem.omniTotal >= 2u ? actPart : 0u, iconIdx,
+                                     px + spot.cx, py + spot.cy, isHero, spot.slope, tInk, spot.useMedallion);
           }
           return;
         }
@@ -1477,6 +1486,9 @@ void GamesActivity::render(RenderLock&&) {
                                     bed0.slope, true, false);
           if (bkItem.coverTitle.empty() && bkItem.omniTotal >= 2u && actPart > 0u) {
             x4c::drawOmnibusTagOnBookPlate(renderer, actPart, bkItem.omniTotal, px + bed0.cx, tagCy, bed0.slope, false);
+          } else {
+            x4c::drawBookCoverEmblem(renderer, bkItem.bookHash, bkItem.omniTotal >= 2u ? actPart : 0u, iconIdx,
+                                     px + spot0.cx, py + spot0.cy, isHero, spot0.slope, false, spot0.useMedallion);
           }
           return;
         }

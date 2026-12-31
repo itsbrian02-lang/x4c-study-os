@@ -350,6 +350,8 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
                              : inkcards::BookLedger::computeBookHash(bkOrNull->path, bkOrNull->title);
   const uint32_t coverHash =
       (omniTotal >= 2u && activeOmniPart > 0u) ? (fHash + static_cast<uint32_t>(activeOmniPart - 1u)) : fHash;
+  const char* fAuth = (bkOrNull == nullptr || bkOrNull->author.empty()) ? nullptr : bkOrNull->author.c_str();
+  const uint8_t iconIdx = x4c::selectBookIconIndex(fallbackTitle, fAuth, coverHash);
   constexpr int kPlateW = 152;
   constexpr int kPlateH = 224;
   if (maxW >= kPlateW && maxH >= kPlateH) {
@@ -363,6 +365,11 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
       x4c::drawTitleOnBookPlate(r, fallbackTitle, x + bed.cx, y + bed.cy, bed.w, bed.h, bed.slope, true, tInk);
       if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
         x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + bed.cx, y + 152, bed.slope, tInk);
+      } else {
+        const x4c::BookPlateIconSpot spot = x4c::homeBookIconSpot(coverHash);
+        const uint8_t iconPart = (omniTotal >= 2u) ? activeOmniPart : 0u;
+        x4c::drawBookCoverEmblem(r, fHash, iconPart, iconIdx, x + spot.cx, y + spot.cy, false, spot.slope, tInk,
+                                 spot.useMedallion);
       }
       return;
     }
@@ -371,11 +378,15 @@ void drawHomeBookPlateOrFallback(const GfxRenderer& r, const RecentBook* bkOrNul
       x4c::drawTitleOnBookPlate(r, fallbackTitle, x + bed0.cx, y + bed0.cy, bed0.w, bed0.h, bed0.slope, true, false);
       if (showOmniTag && omniTotal >= 2u && activeOmniPart > 0u) {
         x4c::drawOmnibusTagOnBookPlate(r, activeOmniPart, omniTotal, x + bed0.cx, y + 152, bed0.slope, false);
+      } else {
+        const x4c::BookPlateIconSpot spot0 = x4c::homeBookIconSpot(0u);
+        const uint8_t iconPart = (omniTotal >= 2u) ? activeOmniPart : 0u;
+        x4c::drawBookCoverEmblem(r, fHash, iconPart, iconIdx, x + spot0.cx, y + spot0.cy, false, spot0.slope, false,
+                                 spot0.useMedallion);
       }
       return;
     }
   }
-  const char* fAuth = (bkOrNull == nullptr || bkOrNull->author.empty()) ? nullptr : bkOrNull->author.c_str();
   x4c::drawHardcoverBook(r, x, y, maxW, maxH, fallbackTitle, fAuth, nullptr, coverHash, p, SMALL_FONT_ID,
                          SMALL_FONT_ID, true, heroProg);
 }
@@ -726,12 +737,14 @@ void HomeActivity::onEnter() {
         const uint8_t sc = x4c::loadOmnibusMeta(bh, 0u, unused);
         if (sc >= 2u) homeLastBookOmniTotal = sc;
       }
+      uint8_t actPart = 0u;
       if (homeLastBookOmniTotal >= 2u) {
         const int prog = (continueReadingProgress >= 0) ? std::min(100, continueReadingProgress) : 0;
-        const uint8_t actPart = x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal,
-                                                                static_cast<uint8_t>(prog));
+        actPart = x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal,
+                                                static_cast<uint8_t>(prog));
         (void)x4c::loadOmnibusMeta(bh, actPart, homeLastBookPartTitle);
       }
+      x4c::warmBookIcon(bh, homeLastBookOmniTotal >= 2u ? actPart : 0u);
     }
   }
 

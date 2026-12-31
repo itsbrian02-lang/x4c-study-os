@@ -135,4 +135,24 @@ void drawVerticalTitleOnSpine(const GfxRenderer& r, const char* title, int cente
 void drawOmnibusTagOnBookPlate(const GfxRenderer& r, uint8_t activePart, uint8_t totalParts, int centerX,
                                int centerY, float slope = -0.195f, bool titleInk = false);
 
+// Woodcut book cover emblems packed in /screensavers/book_icons.bin (3,200 B: 16x32x32 + 16x24x24),
+// plus optional per-book bespoke emblems at /inkcards/book_icons/<hash8>[_p<part>].bin (200 B each).
+constexpr uint8_t kBookIconCount = 16u;
+struct BookPlateIconSpot {
+  int cx;
+  int cy;
+  float slope;
+  bool useMedallion;
+};
+BookPlateIconSpot homeBookIconSpot(uint32_t coverHash);
+BookPlateIconSpot shelfBookIconSpot(uint32_t coverHash);
+uint8_t selectBookIconIndex(const char* title, const char* author, uint32_t bookHash);
+// Preloads a per-book 200 B woodcut icon into PSRAM (negative-cached if absent; 0 SD reads in render()).
+void warmBookIcon(uint32_t bookHash, uint8_t omniPart = 0u);
+void drawIconOnBookPlate(const GfxRenderer& r, uint8_t iconIdx, int centerX, int centerY, bool isShelf, float slope,
+                         bool titleInk, bool useMedallion);
+// Draws cached bespoke per-book emblem if warmed, else falls back to the 16-icon atlas.
+void drawBookCoverEmblem(const GfxRenderer& r, uint32_t bookHash, uint8_t omniPart, uint8_t fallbackIconIdx,
+                         int centerX, int centerY, bool isShelf, float slope, bool titleInk, bool useMedallion);
+
 }  // namespace x4c
