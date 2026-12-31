@@ -14,48 +14,6 @@
 #include "fontIds.h"
 #include "util/X4cStorage.h"
 
-namespace {
-
-void streamBootLeafBin(const GfxRenderer& r, const char* path, int destX, int destY, bool ink, bool drawBit) {
-  constexpr uint32_t kRowBytes = 28u;
-  constexpr uint32_t kWidth = 224u;
-  constexpr uint32_t kHeight = 284u;
-  constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;
-  if (!Storage.exists(path)) return;
-  HalFile f;
-  if (!Storage.openFileForRead("BOOT", path, f) || !f) {
-    x4c::safeClose(f);
-    return;
-  }
-  if (f.size() != kExpectedBytes) {
-    x4c::safeClose(f);
-    return;
-  }
-  uint8_t rowBuf[kRowBytes] = {};
-  const int maxCols = std::max(0, std::min(static_cast<int>(kWidth), r.getScreenWidth() - destX));
-  const int maxRows = std::max(0, std::min(static_cast<int>(kHeight), r.getScreenHeight() - destY));
-  for (int row = 0; row < maxRows; ++row) {
-    if (f.read(rowBuf, kRowBytes) != static_cast<int>(kRowBytes)) break;
-    const int dy = destY + row;
-    int runStart = -1;
-    for (int x = 0; x < maxCols; ++x) {
-      const bool bitOn = ((rowBuf[x >> 3] >> (7 - (x & 7))) & 1u) != 0u;
-      if (bitOn == drawBit) {
-        if (runStart < 0) runStart = x;
-      } else if (runStart >= 0) {
-        r.fillRect(destX + runStart, dy, x - runStart, 1, ink);
-        runStart = -1;
-      }
-    }
-    if (runStart >= 0) {
-      r.fillRect(destX + runStart, dy, maxCols - runStart, 1, ink);
-    }
-  }
-  x4c::safeClose(f);
-}
-
-}  // namespace
-
 void BootActivity::onEnter() {
   Activity::onEnter();
 
@@ -74,7 +32,13 @@ void BootActivity::onEnter() {
   const char* leafPath = p.night ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
   const int leafX = (w - 224) / 2;
   const int leafY = (h >= 720) ? 136 : std::max(16, (h - 284) / 5);
-  streamBootLeafBin(renderer, leafPath, leafX, leafY, p.ink, p.night);
+  if (!x4c::streamPlateBin(renderer, leafPath, leafX, leafY, 224, 284, p.ink, p.night)) {
+    // Minimal Swiss-brutalist fallback emblem when SD plate is missing/unmounted.
+    x4c::drawCardFrame(renderer, cx - 72, leafY + 48, 144, 180, p, false);
+    renderer.drawCenteredText(UI_12_FONT_ID, leafY + 110, "X4C", p.ink, EpdFontFamily::BOLD);
+    renderer.fillRect(cx - 32, leafY + 148, 64, 2, p.ink);
+    renderer.drawCenteredText(SMALL_FONT_ID, leafY + 162, "STUDY OS", p.ink, EpdFontFamily::BOLD);
+  }
 
   const int titleY = (h >= 720) ? 476 : (leafY + 300);
   const int ruleY = titleY + 60;

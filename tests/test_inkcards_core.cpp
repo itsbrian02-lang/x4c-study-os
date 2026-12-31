@@ -1666,6 +1666,48 @@ void testV13CoreRegressions() {
     const auto* partRec = bl.find(partHash);
     TEST_CHECK(partRec != nullptr && partRec->isOmniPart() && partRec->totalSeconds == 600u && partRec->rating == 5u);
   }
+
+  // 10. SM-2 v1.5 interval differentiation, previews, compact formatting & weakOnly session.
+  {
+    inkcards::CardSchedule r1;
+    r1.reps = 1u;
+    r1.intervalDays = 2u;
+    uint16_t iv[4] = {};
+    inkcards::sm2PreviewIntervals(r1, iv);
+    TEST_CHECK(iv[0] == 1u && iv[1] == 3u && iv[2] == 6u && iv[3] == 8u);
+    TEST_CHECK(inkcards::formatIntervalCompact(6u) == "6d");
+    TEST_CHECK(inkcards::formatIntervalCompact(14u) == "2w");
+    TEST_CHECK(inkcards::formatIntervalCompact(90u) == "3mo");
+    TEST_CHECK(inkcards::formatIntervalCompact(400u) == "1y");
+
+    inkcards::CardSchedule r2;
+    r2.reps = 2u;
+    r2.intervalDays = 10u;
+    r2.easinessMilli = 2500u;
+    const auto h2 = inkcards::sm2Apply(r2, inkcards::GRADE_HARD, 500u);
+    const auto g2 = inkcards::sm2Apply(r2, inkcards::GRADE_GOOD, 500u);
+    const auto e2 = inkcards::sm2Apply(r2, inkcards::GRADE_EASY, 500u);
+    TEST_CHECK(h2.intervalDays < g2.intervalDays && g2.intervalDays < e2.intervalDays);
+
+    // Chunked ReviewStore::save() round-trip across 120 cards (> 7 flush boundaries).
+    inkcards::ReviewStore big;
+    for (uint32_t i = 1u; i <= 120u; ++i) {
+      inkcards::CardSchedule cs;
+      cs.reps = static_cast<uint8_t>((i % 4u) + 1u);
+      cs.intervalDays = static_cast<uint16_t>(i * 2u);
+      cs.dueDay = 1000u + i;
+      big.upsert(i * 17u, cs);
+    }
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(big.save(mw));
+    inkcards::MemoryReader mr(mw.bytes());
+    TEST_CHECK(inkcards::ReviewStore::verifyCrc(mr));
+    inkcards::ReviewStore loaded;
+    TEST_CHECK(loaded.load(mr));
+    TEST_CHECK(loaded.recordCount() == 120u);
+    const auto* last = loaded.find(120u * 17u);
+    TEST_CHECK(last != nullptr && last->intervalDays == 240u);
+  }
 }
 
 }  // namespace

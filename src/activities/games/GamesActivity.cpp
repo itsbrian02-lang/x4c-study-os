@@ -686,6 +686,7 @@ void GamesActivity::onEnter() {
       return;
     case LaunchMode::ReadShelf:
     default:
+      x4c::warmUiPlates(prefs.themeId == 1u);
       loadReadShelf();
       show(Screen::ReadShelf);
       return;

@@ -16,6 +16,7 @@ struct SessionConfig {
   uint16_t newCardsPerDay = 20;
   uint16_t maxReviews = 0;
   bool flaggedOnly = false;
+  bool weakOnly = false;
   bool includeAll = false;
   uint32_t shuffleSeed = 0u;
 };
@@ -42,6 +43,7 @@ class Session {
   uint32_t currentCardId() const { return hasCurrent() ? queue_[pos_].cardId : 0u; }
   bool currentIsNew() const { return hasCurrent() && queue_[pos_].isNew; }
   bool isFlaggedOnly() const { return config_.flaggedOnly; }
+  bool isWeakOnly() const { return config_.weakOnly; }
 
   void grade(Grade g, uint32_t todayDay);
   void practiceNext() {

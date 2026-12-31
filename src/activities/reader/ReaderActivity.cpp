@@ -496,6 +496,9 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
     }
     const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
     const int px = renderer.getScreenWidth() - pw - 8;
+    if (s_focusMode && (showFocusAck || showHlAck)) {
+      renderer.fillRect(std::max(0, px - 2), 2, pw + 4, renderer.getLineHeight(SMALL_FONT_ID) + 6, false);
+    }
     x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 4, pill.c_str(), true, false, 6, 1);
   }
   // Theme-coupled dark mode reading: invert the full 1-bit framebuffer in-place for Night Ink

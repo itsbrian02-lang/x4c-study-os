@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.2.0";
-constexpr char kVersionUpper[] = "V1.2.0";
+constexpr char kVersionStr[] = "v1.3.0";
+constexpr char kVersionUpper[] = "V1.3.0";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -97,6 +97,11 @@ struct PlateQuadPt {
 // Returns false cleanly if missing or wrong size so callers can render a procedural fallback.
 bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,
                     bool ink, bool drawBit);
+// Streams/blits a byte-aligned MSB-first 1bpp SD plate scaled into (boxLeft, bandY, boxW, bandH).
+bool streamPlateScaledBin(const GfxRenderer& r, const char* path, int srcW, int srcH, int winY, int winH,
+                          int boxLeft, int boxW, int bandY, int bandH, bool ink, bool drawBit);
+// Preloads active-theme UI engraving plates into PSRAM (no-op without BOARD_HAS_PSRAM) for 0 SD reads in render().
+void warmUiPlates(bool isNight);
 void fillPlateQuad(const GfxRenderer& r, const PlateQuadPt pts[4], bool ink);
 // Projects a real EPUB cover Bitmap onto the exact 4 corner points (tl, tr, br, bl) of a 3D plate's front board.
 bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const PlateQuadPt quad[4], const Palette& p);

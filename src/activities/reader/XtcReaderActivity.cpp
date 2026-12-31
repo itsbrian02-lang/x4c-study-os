@@ -279,6 +279,8 @@ void XtcReaderActivity::renderPage() {
     markPageRendered();
     return;
   } else {
+    // Keep 1-bit comic/manga artwork in natural positive polarity under Night Ink (matches 2-bit XTC).
+    display.setInverted(false);
     const size_t srcRowBytes = (pageWidth + 7) / 8;
 
     for (uint16_t srcY = 0; srcY < maxSrcY; srcY++) {

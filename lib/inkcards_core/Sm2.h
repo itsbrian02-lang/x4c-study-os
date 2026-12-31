@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "InkCardsFormat.h"
 
@@ -22,6 +23,12 @@ constexpr uint16_t kDefaultEasinessMilli = 2500u;
 constexpr uint16_t kMaxEasinessMilli = 5000u;
 
 CardSchedule sm2Apply(const CardSchedule& prev, Grade grade, uint32_t todayDay);
+
+// Computes predicted next intervals (days) for [Again, Hard, Good, Easy].
+void sm2PreviewIntervals(const CardSchedule& prev, uint16_t outDays[4]);
+
+// Compact human label for a review interval in days (e.g. "1d", "6d", "2w", "3mo", "1y").
+std::string formatIntervalCompact(uint16_t days);
 
 // True only for a card that has actually been reviewed (reps > 0 or lapses > 0) and is due.
 // Prevents flagged-but-unstudied records (reps == 0, lapses == 0, dueDay == 0) from masquerading as due.

@@ -270,7 +270,8 @@ void InkCardsActivity::onEnter() {
     statsFromHome = s_openReadingStatsFromHome;
     s_openReadingStatsFromHome = false;
     statsTab = 0u;  // default to WEEK on unified 5-tab STATS
-    computeGlobalStats();
+    statsBookSel = 0;
+    globalStatsLoaded = false;
     show(Screen::Stats);
   } else {
     show(Screen::Decks);
@@ -770,7 +771,7 @@ bool InkCardsActivity::saveState() {
   return true;
 }
 
-void InkCardsActivity::startStudy(bool flaggedOnly, bool practice) {
+void InkCardsActivity::startStudy(bool flaggedOnly, bool practice, bool weakOnly) {
   hasUndo = false;
   practiceMode = practice;
   sessionReviewed = 0u;
@@ -779,11 +780,13 @@ void InkCardsActivity::startStudy(bool flaggedOnly, bool practice) {
   inkcards::SessionConfig cfg;
   cfg.newCardsPerDay = config.dailyNewCap;
   cfg.flaggedOnly = flaggedOnly;
+  cfg.weakOnly = weakOnly;
   cfg.includeAll = practice;
   cfg.shuffleSeed = deckShuffle ? (effectiveDay() ^ 0xA5A55A5Au) : 0u;
   session = std::make_unique<inkcards::Session>(*deck, store, cfg);
   if (!session->build(effectiveDay())) return fail("Could not start session");
   if (flaggedOnly && !session->hasCurrent()) return fail("No flagged cards yet. Use Side Next while studying.");
+  if (weakOnly && !session->hasCurrent()) return fail("No weak cards yet. Missed cards appear here.");
   loadStudyCard();
 }
 
@@ -954,11 +957,19 @@ void InkCardsActivity::loop() {
     if (screen == Screen::Decks) {
       statsFromHome = false;
       statsTab = 4u;  // CARDS tab when opened from 03 STUDY
-      computeGlobalStats();
+      statsBookSel = 0;
+      if (!globalStatsLoaded) {
+        computeGlobalStats();
+        globalStatsLoaded = true;
+      }
       return show(Screen::Stats);
     }
     if (screen == Screen::Stats) {
       statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
+      if (statsTab == 4u && !globalStatsLoaded) {
+        computeGlobalStats();
+        globalStatsLoaded = true;
+      }
       return requestUpdate();
     }
     if (screen == Screen::Tools) {
@@ -1052,11 +1063,29 @@ void InkCardsActivity::loop() {
         return show(Screen::Decks);
       }
       if (slot == 1) {
+        if (statsTab == 3u) {
+          const int totalBooks = static_cast<int>(bookLedger.recordCount());
+          if (totalBooks > 0) {
+            statsBookSel = (statsBookSel + 1) % totalBooks;
+            return requestUpdate();
+          }
+        }
         statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
       } else if (slot == 2) {
+        if (statsTab == 3u) {
+          const int totalBooks = static_cast<int>(bookLedger.recordCount());
+          if (totalBooks > 0) {
+            statsBookSel = (statsBookSel + totalBooks - 1) % totalBooks;
+            return requestUpdate();
+          }
+        }
         statsTab = static_cast<uint8_t>((statsTab + 4u) % 5u);
       } else {
         statsTab = (statsTab == 4u) ? 0u : 4u;
+      }
+      if (statsTab == 4u && !globalStatsLoaded) {
+        computeGlobalStats();
+        globalStatsLoaded = true;
       }
       return requestUpdate();
     case Screen::Modes: {
@@ -1075,16 +1104,17 @@ void InkCardsActivity::loop() {
         return show(Screen::Modes);
       }
       if (slot == 2) {
-        toolsSel = (toolsSel + 3) % 4;
+        toolsSel = (toolsSel + 4) % 5;
         return requestUpdate();
       }
       if (slot == 3) {
-        toolsSel = (toolsSel + 1) % 4;
+        toolsSel = (toolsSel + 1) % 5;
         return requestUpdate();
       }
-      if (toolsSel == 0) return startStudy(true, false);
-      if (toolsSel == 1) return startExam();
-      if (toolsSel == 2) {
+      if (toolsSel == 0) return startStudy(true, false, false);
+      if (toolsSel == 1) return startStudy(false, false, true);
+      if (toolsSel == 2) return startExam();
+      if (toolsSel == 3) {
         savedConfig = config;
         savedRefreshCadenceIdx = refreshCadenceIdx;
         savedDeckShuffle = deckShuffle;
@@ -1110,7 +1140,7 @@ void InkCardsActivity::loop() {
           return fail("Could not save config");
         }
         refreshModeStats();
-        return show(Screen::Modes);
+        return show(Screen::Tools);
       }
       if (slot == 1) config.dailyNewCap = nextValue(config.dailyNewCap, kNewCaps, 7);
       if (slot == 2) {
@@ -1294,11 +1324,19 @@ void InkCardsActivity::render(RenderLock&&) {
         const int rowH = 54;
         for (int i = first; i < total && i < first + 10 && y + rowH <= maxBottomY; ++i) {
           const auto& d = decks[i];
-          std::string rightTag = d.cardCount > 0 ? std::to_string(d.cardCount) : "";
+          std::string rightTag;
+          if (d.dueCount > 0u) {
+            rightTag = std::to_string(d.dueCount) + " DUE";
+          } else if (d.cardCount > 0u) {
+            rightTag = std::to_string(d.cardCount) + " OK";
+          }
           x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, d.title.c_str(),
                             rightTag.empty() ? nullptr : rightTag.c_str(), i == deckSel, p, UI_10_FONT_ID,
                             SMALL_FONT_ID);
           y += rowH;
+        }
+        if (y + 24 <= maxBottomY) {
+          renderer.drawText(SMALL_FONT_ID, pad, y + 6, "Hold Select: Sort A-Z / Recent · Side Dn: Stats", p.ink);
         }
       }
       set("Home", "Open", "Up", "Down");
@@ -1306,7 +1344,8 @@ void InkCardsActivity::render(RenderLock&&) {
     }
     case Screen::Stats: {
       uint32_t readPulse[7];
-      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay[d];
+      // Rolling 7-day read pulse aligned with STUDY pulse ([6] = today).
+      for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay30[static_cast<size_t>(23 + d)];
       const int pulseH = 66;
       if (statsTab == 3u) {
         // BOOKS tab: full Book Ledger breakdown from books_stats.rev (BKLD v2)
@@ -1347,13 +1386,17 @@ void InkCardsActivity::render(RenderLock&&) {
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 48, bSub1.c_str(), p.ink);
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 70, bSub2.c_str(), p.ink);
         y += 110;
-        const auto top = bookLedger.topBooks(9u);
-        if (top.empty()) {
+        const auto allBooks = bookLedger.topBooks(bookLedger.recordCount());
+        if (allBooks.empty()) {
           renderer.drawText(SMALL_FONT_ID, pad, y + 12, "Read a book session to populate ledger.", p.ink);
         } else {
-          for (size_t i = 0u; i < top.size(); ++i) {
+          const int bCount = static_cast<int>(allBooks.size());
+          if (statsBookSel >= bCount) statsBookSel = bCount - 1;
+          if (statsBookSel < 0) statsBookSel = 0;
+          const int firstB = std::max(0, std::min(statsBookSel - 4, std::max(0, bCount - 9)));
+          for (int i = firstB; i < bCount && i < firstB + 9; ++i) {
             if (y + 46 > maxBottomY) break;
-            const auto& br = top[i];
+            const auto& br = allBooks[static_cast<size_t>(i)];
             const std::string dur = br.totalMinutes() == 0u ? std::string("<1m")
                                                             : inkcards::ReadingStats::formatDuration(br.totalMinutes());
             std::string badge;
@@ -1364,13 +1407,13 @@ void InkCardsActivity::render(RenderLock&&) {
               badge += "DONE ";
             }
             badge += dur;
-            x4c::drawIndexRow(renderer, pad, y, innerW, 44, static_cast<int>(i + 1),
-                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), false, p, UI_10_FONT_ID,
-                              SMALL_FONT_ID);
+            x4c::drawIndexRow(renderer, pad, y, innerW, 44, i + 1,
+                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), i == statsBookSel, p,
+                              UI_10_FONT_ID, SMALL_FONT_ID);
             y += 46;
           }
         }
-        set("Back", "Cards", "Prev", "Cards");
+        set("Back", "Next", "Prev", "Cards");
         break;
       }
       if (statsTab <= 2u) {
@@ -1557,9 +1600,10 @@ void InkCardsActivity::render(RenderLock&&) {
         renderer.drawText(SMALL_FONT_ID, col2X, y + 14, s2.c_str(), p.ink, EpdFontFamily::BOLD);
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 40, s3.c_str(), p.ink);
         renderer.drawText(SMALL_FONT_ID, col2X, y + 40, s4.c_str(), p.ink);
+        const uint32_t avg30Min = roll30Mins / 30u;
         const std::string s5 = "OMNIBUS PARTS: " + std::to_string(omnibusDoneTotal) +
-                               "   BEST: " + std::to_string(bestStreak) + "d" +
-                               "   RATE: " + avgRatingStr;
+                               "   GOAL: " + std::to_string(effGoal) + "m/d" +
+                               "   PACE: " + std::to_string(avg30Min) + "m/d";
         renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, s5.c_str(), p.ink);
         y += 106;
 
@@ -1586,7 +1630,7 @@ void InkCardsActivity::render(RenderLock&&) {
             }
             badge += dur;
             x4c::drawIndexRow(renderer, pad, y, innerW, 40, static_cast<int>(i + 1),
-                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), i == 0u, p, UI_10_FONT_ID,
+                              br.title[0] != '\0' ? br.title : "Book", badge.c_str(), false, p, UI_10_FONT_ID,
                               SMALL_FONT_ID);
             y += 42;
           }
@@ -1691,13 +1735,16 @@ void InkCardsActivity::render(RenderLock&&) {
       x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Cram Flagged Cards",
                         std::to_string(modeFlaggedCount).c_str(), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Timed Mock Exam", "EXAM", toolsSel == 1, p, UI_10_FONT_ID,
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Cram Weak Cards", "WEAK", toolsSel == 1, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
       y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Deck Settings",
-                        std::to_string(config.dailyNewCap).c_str(), toolsSel == 2, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Timed Mock Exam", "EXAM", toolsSel == 2, p, UI_10_FONT_ID,
+                        SMALL_FONT_ID);
       y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Reset .rev Progress", "WARN", toolsSel == 3, p, UI_10_FONT_ID,
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Settings",
+                        std::to_string(config.dailyNewCap).c_str(), toolsSel == 3, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += 56;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, "Reset .rev Progress", "WARN", toolsSel == 4, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
       renderer.drawText(SMALL_FONT_ID, pad, y + 62, "Side Next: Practice / Offline Day", p.ink);
       set("Back", "Open", "Up", "Down");
@@ -1730,11 +1777,6 @@ void InkCardsActivity::render(RenderLock&&) {
       y += 56;
       x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Shuffle (Side Next)",
                         deckShuffle ? "ON" : "OFF", false, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5,
-                        ("Sleep Art (" + std::to_string(SleepActivity::artCount()) + " Slots)").c_str(),
-                        SleepActivity::artName(SleepActivity::currentArtIndex()), false, p, UI_10_FONT_ID,
-                        SMALL_FONT_ID);
       set("Save", "New+", "Refr+", "Flip");
       break;
     }
@@ -1756,7 +1798,11 @@ void InkCardsActivity::render(RenderLock&&) {
     }
     case Screen::Front:
     case Screen::Back: {
-      std::string pill = session && session->isFlaggedOnly() ? "CRAM" : (session && session->currentIsNew() ? "NEW" : "STUDY");
+      std::string pill = session && session->isFlaggedOnly()
+                             ? "CRAM"
+                             : (session && session->isWeakOnly()
+                                    ? "WEAK"
+                                    : (session && session->currentIsNew() ? "NEW" : "STUDY"));
       std::string rightTxt;
       if (session) {
         const auto st = session->stats();
@@ -1810,7 +1856,20 @@ void InkCardsActivity::render(RenderLock&&) {
         }
         ay += 6;
       }
-      set("Again", "Hard", "Good", "Easy");
+      static std::string gradeLbl[4];
+      if (!practiceMode && session && session->hasCurrent()) {
+        const auto* curSched = store.find(session->currentCardId());
+        const inkcards::CardSchedule baseSched = curSched ? *curSched : inkcards::CardSchedule{};
+        uint16_t iv[4] = {};
+        inkcards::sm2PreviewIntervals(baseSched, iv);
+        gradeLbl[0] = "Ag " + inkcards::formatIntervalCompact(iv[0]);
+        gradeLbl[1] = "Hd " + inkcards::formatIntervalCompact(iv[1]);
+        gradeLbl[2] = "Gd " + inkcards::formatIntervalCompact(iv[2]);
+        gradeLbl[3] = "Es " + inkcards::formatIntervalCompact(iv[3]);
+        set(gradeLbl[0].c_str(), gradeLbl[1].c_str(), gradeLbl[2].c_str(), gradeLbl[3].c_str());
+      } else {
+        set("Again", "Hard", "Good", "Easy");
+      }
       break;
     }
     case Screen::Question:

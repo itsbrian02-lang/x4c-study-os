@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "StudyEngine.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -46,6 +47,29 @@ bool Session::build(uint32_t todayDay) {
         queue_.push_back(QueueItem{i, cardId, 0u, 0u});
         ++dueReviews_;
       }
+    }
+    shuffleQueue();
+    return true;
+  }
+
+  if (config_.weakOnly) {
+    std::vector<uint32_t> allIds;
+    allIds.reserve(total);
+    for (uint32_t i = 0u; i < total; ++i) {
+      uint32_t cardId = 0u;
+      if (!deck_.readCardId(i, cardId)) {
+        allIds.push_back(0u);
+        continue;
+      }
+      allIds.push_back(cardId);
+    }
+    std::vector<uint32_t> weakIndices;
+    filterWeakCardIndices(allIds, store_, weakIndices);
+    for (uint32_t idx : weakIndices) {
+      const uint32_t cid = (idx < allIds.size()) ? allIds[idx] : 0u;
+      if (cid == 0u) continue;
+      queue_.push_back(QueueItem{idx, cid, 0u, 0u});
+      ++dueReviews_;
     }
     shuffleQueue();
     return true;

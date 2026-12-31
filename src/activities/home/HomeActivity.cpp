@@ -97,106 +97,6 @@ std::string formatWithCommas(uint32_t v) {
   return out;
 }
 
-void streamHomeLeafBin(const GfxRenderer& r, const char* path, int boxLeft, int boxW, int bandY, int bandH, bool ink,
-                       bool drawBit) {
-  if (bandH <= 0 || boxW <= 0) return;
-  constexpr uint32_t kRowBytes = 28u;    // 224 px / 8 (exact byte-aligned)
-  constexpr uint32_t kWidth = 224u;
-  constexpr uint32_t kHeight = 284u;
-  constexpr uint32_t kExpectedBytes = kRowBytes * kHeight;  // 7,952 B
-  HalFile f;
-  if (!Storage.openFileForRead("HOME", path, f) || !f) {
-    x4c::safeClose(f);
-    return;
-  }
-  if (f.size() != kExpectedBytes) {
-    x4c::safeClose(f);
-    return;
-  }
-  // Fit full botanical silhouette (active ink bbox y=9..274 inside 224x284) without cropping.
-  constexpr int kWinY = 6;
-  constexpr int kWinW = static_cast<int>(kWidth);
-  constexpr int kWinH = 272;
-  const int padY = (bandH >= 180) ? 10 : 4;
-  const int availW = std::max(16, boxW);
-  const int availH = std::max(16, bandH - 2 * padY);
-  int drawW = 0;
-  int drawH = 0;
-  if (availW * kWinH <= availH * kWinW) {
-    drawW = availW;
-    drawH = std::max(1, (availW * kWinH + (kWinW / 2)) / kWinW);
-  } else {
-    drawH = availH;
-    drawW = std::max(1, (availH * kWinW + (kWinH / 2)) / kWinH);
-  }
-  const int destX = boxLeft + (boxW - drawW) / 2;
-  const int destY = bandY + (bandH - drawH) / 2;
-
-  // Single-pass 2-row streaming cache (56 B on stack, zero heap, zero backward seeks).
-  uint8_t rowBuf[2][kRowBytes] = {};
-  int cachedSy[2] = {-1, -1};
-  int nextReadSy = 0;
-  auto loadRow = [&](int targetSy) -> const uint8_t* {
-    if (targetSy < 0 || targetSy >= static_cast<int>(kHeight)) return nullptr;
-    if (cachedSy[0] == targetSy) return rowBuf[0];
-    if (cachedSy[1] == targetSy) return rowBuf[1];
-    if (targetSy < nextReadSy) return nullptr;
-    const int slot = (cachedSy[0] <= cachedSy[1]) ? 0 : 1;
-    while (nextReadSy <= targetSy) {
-      if (f.read(rowBuf[slot], kRowBytes) != static_cast<int>(kRowBytes)) {
-        x4c::safeClose(f);
-        return nullptr;
-      }
-      cachedSy[slot] = nextReadSy;
-      ++nextReadSy;
-    }
-    return rowBuf[slot];
-  };
-
-  for (int dy = 0; dy < drawH; ++dy) {
-    const int sy0 = kWinY + (dy * kWinH) / drawH;
-    const int sy1Raw = kWinY + ((dy + 1) * kWinH) / drawH;
-    const int syEnd = std::min(static_cast<int>(kHeight), std::max(sy0 + 1, sy1Raw));
-    const int rowSpan = std::min(2, syEnd - sy0);
-    const uint8_t* src0 = loadRow(sy0);
-    if (!src0) break;
-    const uint8_t* src1 = (rowSpan >= 2) ? loadRow(sy0 + 1) : nullptr;
-    if (rowSpan >= 2 && !src1) break;
-
-    const int outY = destY + dy;
-    int runStart = -1;
-    for (int dx = 0; dx < drawW; ++dx) {
-      const int sx0 = (dx * kWinW) / drawW;
-      const int sx1Raw = ((dx + 1) * kWinW) / drawW;
-      const int sxEnd = std::min(static_cast<int>(kWidth), std::max(sx0 + 1, sx1Raw));
-      int hits = 0;
-      int cnt = 0;
-      for (int sx = sx0; sx < sxEnd; ++sx) {
-        const bool b0 = ((src0[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
-        hits += (b0 == drawBit) ? 1 : 0;
-        ++cnt;
-        if (src1) {
-          const bool b1 = ((src1[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
-          hits += (b1 == drawBit) ? 1 : 0;
-          ++cnt;
-        }
-      }
-      // 45% threshold preserves fine woodcut tips/stem without thickening diagonal hatching.
-      const bool on = (hits * 100) >= (cnt * 45);
-      if (on) {
-        if (runStart < 0) runStart = dx;
-      } else if (runStart >= 0) {
-        r.fillRect(destX + runStart, outY, dx - runStart, 1, ink);
-        runStart = -1;
-      }
-    }
-    if (runStart >= 0) {
-      r.fillRect(destX + runStart, outY, drawW - runStart, 1, ink);
-    }
-  }
-  x4c::safeClose(f);
-}
-
 std::string truncateToWidth(const GfxRenderer& r, int fontId, const std::string& text, int maxW) {
   if (maxW <= 12 || r.getTextWidth(fontId, text.c_str()) <= maxW) return text;
   std::string out = text;
@@ -374,19 +274,19 @@ void drawHomeGoalRingV2(const GfxRenderer& r, int cx, int cy, int outerR, int st
   }
 
   if (met) {
-    r.drawLine(cx - 5, cy - 22, cx - 1, cy - 18, 2, p.ink);
-    r.drawLine(cx - 1, cy - 18, cx + 6, cy - 26, 2, p.ink);
+    r.drawLine(cx - 5, cy - 21, cx - 1, cy - 17, 2, p.ink);
+    r.drawLine(cx - 1, cy - 17, cx + 6, cy - 25, 2, p.ink);
     const int tw = r.getTextWidth(SMALL_FONT_ID, "DONE", EpdFontFamily::BOLD);
-    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 15, "DONE", p.ink, EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 14, "DONE", p.ink, EpdFontFamily::BOLD);
     const std::string sub = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
     const int sw = r.getTextWidth(SMALL_FONT_ID, sub.c_str(), EpdFontFamily::REGULAR);
-    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 2, sub.c_str(), p.ink, EpdFontFamily::REGULAR);
+    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 3, sub.c_str(), p.ink, EpdFontFamily::REGULAR);
   } else {
     const std::string txt = std::to_string(curMin) + "/" + std::to_string(goalMin) + "m";
     const int tw = r.getTextWidth(SMALL_FONT_ID, txt.c_str(), EpdFontFamily::BOLD);
-    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 17, txt.c_str(), p.ink, EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, cx - tw / 2, cy - 15, txt.c_str(), p.ink, EpdFontFamily::BOLD);
     const int sw = r.getTextWidth(SMALL_FONT_ID, "GOAL", EpdFontFamily::REGULAR);
-    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy - 1, "GOAL", p.ink, EpdFontFamily::REGULAR);
+    r.drawText(SMALL_FONT_ID, cx - sw / 2, cy + 1, "GOAL", p.ink, EpdFontFamily::REGULAR);
   }
 }
 
@@ -828,6 +728,7 @@ void HomeActivity::onEnter() {
   const auto base = static_cast<int>(recentBooks.size());
   selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
   lastRenderedClockMinute = -1;
+  x4c::warmUiPlates(homeThemeId == 1u);
 
   // Trigger first update
   requestUpdate();
@@ -958,6 +859,7 @@ void HomeActivity::loop() {
       if (pick == 0) {
         homeThemeId = (homeThemeId == 1u) ? 0u : 1u;
         saveHomeOsSettings(homeThemeId, homeSleepPolarityMode);
+        x4c::warmUiPlates(homeThemeId == 1u);
         quickCmdOpen = false;
         requestUpdate();
         return;
@@ -1244,7 +1146,7 @@ void HomeActivity::render(RenderLock&&) {
   const int infoW = isPortrait ? kHeroRightW : std::max(80, infoRight - infoX);
 
   // Eyebrow: [ RESUME ] > (solid inverted when hero focused, bracketed outline when idle)
-  const int eyY = isPortrait ? 58 : coverY;
+  const int eyY = isPortrait ? 54 : coverY;
   const char* resumeTxt = recentBooks.empty() ? "READING" : "RESUME";
   const int pillW = drawHomeBracketPill(renderer, infoX, eyY, resumeTxt, cardSelected, p.ink, p.bg);
   if (!recentBooks.empty()) {
@@ -1261,13 +1163,13 @@ void HomeActivity::render(RenderLock&&) {
     const auto& bk = recentBooks.front();
 
     // Daily goal ring sits roughly screen-central in the open lower void above the progress bar;
-    // title spans full right-column width above, telemetry + omnibus line sit cleanly to its right.
-    constexpr int kRingOuterR = 39;
-    const int ringCx = isPortrait ? (infoX + kRingOuterR + 6) : (infoRight - kRingOuterR);  // 231 (screen center ~240)
-    const int ringCy = barY - 8 - kRingOuterR;                                               // 203 (spans y=164..242)
-    const int ringTop = ringCy - kRingOuterR;                                                // 164
-    const int teleX = isPortrait ? (ringCx + kRingOuterR + 14) : infoX;                      // 284
-    const int teleW = isPortrait ? std::max(80, infoRight - teleX) : infoW;                  // 176
+    // title spans full right-column width above, author sits beneath even on 2-line titles.
+    constexpr int kRingOuterR = 36;
+    const int ringCx = isPortrait ? (infoX + kRingOuterR + 8) : (infoRight - kRingOuterR);  // 230
+    const int ringCy = barY - 7 - kRingOuterR;                                               // 207 (spans y=171..243)
+    const int ringTop = ringCy - kRingOuterR;                                                // 171
+    const int teleX = isPortrait ? (ringCx + kRingOuterR + 14) : infoX;                      // 280
+    const int teleW = isPortrait ? std::max(80, infoRight - teleX) : infoW;                  // 180
     const int textW = infoW;
 
     const bool hasOmni = (homeLastBookOmniTotal >= 2u);
@@ -1277,17 +1179,17 @@ void HomeActivity::render(RenderLock&&) {
 
     const std::string& heroTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle : bk.title;
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, heroTitle.c_str(), textW, 2);
-    int ty = eyY + smallLh + (isPortrait ? 10 : 6);
+    int ty = eyY + smallLh + 6;
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
     }
-    if (!bk.author.empty() && ty + 3 + smallLh <= ringTop - 4) {
+    if (!bk.author.empty() && ty + 2 + smallLh <= ringTop - 4) {
       const std::string auth = truncateToWidth(renderer, SMALL_FONT_ID, bk.author, infoW);
-      renderer.drawText(SMALL_FONT_ID, infoX, ty + 3, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
+      renderer.drawText(SMALL_FONT_ID, infoX, ty + 2, auth.c_str(), p.ink, EpdFontFamily::REGULAR);
     }
     if (isPortrait) {
-      drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 5, homeTodayMinutes, goalMin, p);
+      drawHomeGoalRingV2(renderer, ringCx, ringCy, kRingOuterR, 4, homeTodayMinutes, goalMin, p);
     }
 
     // Telemetry + omnibus line balanced right of the central goal circle on portrait.
@@ -1416,7 +1318,8 @@ void HomeActivity::render(RenderLock&&) {
 
     const bool isNight = (homeThemeId == 1u);
     const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-    streamHomeLeafBin(renderer, leafPath, leafBoxX, leafBoxW, bandY, bandH, p.ink, isNight);
+    (void)x4c::streamPlateScaledBin(renderer, leafPath, 224, 284, 6, 272, leafBoxX, leafBoxW, bandY, bandH, p.ink,
+                                    isNight);
   }
 
   // Quick-Command Overlay (hold Select) — 5 instant actions only.

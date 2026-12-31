@@ -14,6 +14,11 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <vector>
+
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+#include <esp_heap_caps.h>
+#endif
 
 #include "util/X4cStorage.h"
 
@@ -912,11 +917,101 @@ uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part) {
   return inkcards::BookLedger::computeBookHash(key, "");
 }
 
+namespace {
+
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+struct CachedPlate {
+  std::string path;
+  uint8_t* data = nullptr;
+  uint32_t size = 0u;
+};
+
+constexpr size_t kMaxCachedPlates = 20u;
+std::vector<CachedPlate>& plateCache() {
+  static std::vector<CachedPlate> cache;
+  return cache;
+}
+
+bool isLightPlatePath(const char* path) {
+  return path != nullptr && std::strstr(path, "/light/") != nullptr;
+}
+
+const uint8_t* fetchCachedPlate(const char* path, uint32_t expectedBytes) {
+  if (!path || expectedBytes == 0u) return nullptr;
+  auto& cache = plateCache();
+  for (const auto& entry : cache) {
+    if (entry.size == expectedBytes && entry.path == path) {
+      return entry.data;
+    }
+  }
+  HalFile f;
+  if (!Storage.openFileForRead("X4C", path, f) || !f) {
+    x4c::safeClose(f);
+    return nullptr;
+  }
+  if (f.size() != expectedBytes) {
+    x4c::safeClose(f);
+    return nullptr;
+  }
+  auto* buf = static_cast<uint8_t*>(heap_caps_malloc(expectedBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buf) {
+    x4c::safeClose(f);
+    return nullptr;
+  }
+  const int got = f.read(buf, expectedBytes);
+  x4c::safeClose(f);
+  if (got != static_cast<int>(expectedBytes)) {
+    heap_caps_free(buf);
+    return nullptr;
+  }
+  if (cache.size() >= kMaxCachedPlates) {
+    const bool wantLight = isLightPlatePath(path);
+    size_t evictIdx = 0u;
+    for (size_t i = 0u; i < cache.size(); ++i) {
+      if (isLightPlatePath(cache[i].path.c_str()) != wantLight) {
+        evictIdx = i;
+        break;
+      }
+    }
+    if (cache[evictIdx].data) heap_caps_free(cache[evictIdx].data);
+    cache.erase(cache.begin() + static_cast<std::ptrdiff_t>(evictIdx));
+  }
+  cache.push_back(CachedPlate{std::string(path), buf, expectedBytes});
+  return buf;
+}
+#else
+const uint8_t* fetchCachedPlate(const char*, uint32_t) { return nullptr; }
+#endif
+
+void blit1bppRow(const GfxRenderer& r, const uint8_t* rowBuf, int width, int destX, int dy, bool ink, bool drawBit) {
+  int runStart = -1;
+  for (int col = 0; col < width; ++col) {
+    const bool bitOn = ((rowBuf[col >> 3] >> (7 - (col & 7))) & 1u) != 0u;
+    if (bitOn == drawBit) {
+      if (runStart < 0) runStart = col;
+    } else if (runStart >= 0) {
+      r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
+      runStart = -1;
+    }
+  }
+  if (runStart >= 0) {
+    r.fillRect(destX + runStart, dy, width - runStart, 1, ink);
+  }
+}
+
+}  // namespace
+
 bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY, int width, int height,
                     bool ink, bool drawBit) {
   if (!path || width <= 0 || height <= 0 || (width & 7) != 0 || width > 480) return false;
   const uint32_t rowBytes = static_cast<uint32_t>(width / 8);
   const uint32_t expectedBytes = rowBytes * static_cast<uint32_t>(height);
+  if (const uint8_t* cached = fetchCachedPlate(path, expectedBytes)) {
+    for (int row = 0; row < height; ++row) {
+      blit1bppRow(r, cached + static_cast<size_t>(row) * rowBytes, width, destX, destY + row, ink, drawBit);
+    }
+    return true;
+  }
   HalFile f;
   if (!Storage.openFileForRead("X4C", path, f) || !f) {
     x4c::safeClose(f);
@@ -932,23 +1027,144 @@ bool streamPlateBin(const GfxRenderer& r, const char* path, int destX, int destY
       x4c::safeClose(f);
       return false;
     }
-    const int dy = destY + row;
-    int runStart = -1;
-    for (int col = 0; col < width; ++col) {
-      const bool bitOn = ((rowBuf[col >> 3] >> (7 - (col & 7))) & 1u) != 0u;
-      if (bitOn == drawBit) {
-        if (runStart < 0) runStart = col;
-      } else if (runStart >= 0) {
-        r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
-        runStart = -1;
-      }
-    }
-    if (runStart >= 0) {
-      r.fillRect(destX + runStart, dy, width - runStart, 1, ink);
-    }
+    blit1bppRow(r, rowBuf, width, destX, destY + row, ink, drawBit);
   }
   x4c::safeClose(f);
   return true;
+}
+
+bool streamPlateScaledBin(const GfxRenderer& r, const char* path, int srcW, int srcH, int winY, int winH,
+                          int boxLeft, int boxW, int bandY, int bandH, bool ink, bool drawBit) {
+  if (!path || srcW <= 0 || srcH <= 0 || (srcW & 7) != 0 || srcW > 480 || bandH <= 0 || boxW <= 0 || winH <= 0) {
+    return false;
+  }
+  const uint32_t rowBytes = static_cast<uint32_t>(srcW / 8);
+  const uint32_t expectedBytes = rowBytes * static_cast<uint32_t>(srcH);
+  const int padY = (bandH >= 180) ? 10 : 4;
+  const int availW = std::max(16, boxW);
+  const int availH = std::max(16, bandH - 2 * padY);
+  int drawW = 0;
+  int drawH = 0;
+  if (availW * winH <= availH * srcW) {
+    drawW = availW;
+    drawH = std::max(1, (availW * winH + (srcW / 2)) / srcW);
+  } else {
+    drawH = availH;
+    drawW = std::max(1, (availH * srcW + (winH / 2)) / winH);
+  }
+  const int destX = boxLeft + (boxW - drawW) / 2;
+  const int destY = bandY + (bandH - drawH) / 2;
+
+  if (const uint8_t* cached = fetchCachedPlate(path, expectedBytes)) {
+    for (int dy = 0; dy < drawH; ++dy) {
+      const int sy0 = winY + (dy * winH) / drawH;
+      const int sy1 = std::min(srcH, std::max(sy0 + 1, winY + ((dy + 1) * winH) / drawH));
+      const int outY = destY + dy;
+      int runStart = -1;
+      for (int dx = 0; dx < drawW; ++dx) {
+        const int sx0 = (dx * srcW) / drawW;
+        const int sx1 = std::min(srcW, std::max(sx0 + 1, ((dx + 1) * srcW) / drawW));
+        int hits = 0;
+        int cnt = 0;
+        for (int sy = sy0; sy < sy1; ++sy) {
+          const uint8_t* srow = cached + static_cast<size_t>(sy) * rowBytes;
+          for (int sx = sx0; sx < sx1; ++sx) {
+            const bool b = ((srow[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
+            hits += (b == drawBit) ? 1 : 0;
+            ++cnt;
+          }
+        }
+        const bool on = (hits * 100) >= (cnt * 45);
+        if (on) {
+          if (runStart < 0) runStart = dx;
+        } else if (runStart >= 0) {
+          r.fillRect(destX + runStart, outY, dx - runStart, 1, ink);
+          runStart = -1;
+        }
+      }
+      if (runStart >= 0) {
+        r.fillRect(destX + runStart, outY, drawW - runStart, 1, ink);
+      }
+    }
+    return true;
+  }
+
+  // Uncached fallback: single-pass 2-row streaming cache (<= 120 B on stack, zero heap).
+  HalFile f;
+  if (!Storage.openFileForRead("X4C", path, f) || !f || f.size() != expectedBytes) {
+    x4c::safeClose(f);
+    return false;
+  }
+  uint8_t rowBuf[2][60] = {};
+  int cachedSy[2] = {-1, -1};
+  int nextReadSy = 0;
+  auto loadRow = [&](int targetSy) -> const uint8_t* {
+    if (targetSy < 0 || targetSy >= srcH) return nullptr;
+    if (cachedSy[0] == targetSy) return rowBuf[0];
+    if (cachedSy[1] == targetSy) return rowBuf[1];
+    if (targetSy < nextReadSy) return nullptr;
+    const int slot = (cachedSy[0] <= cachedSy[1]) ? 0 : 1;
+    while (nextReadSy <= targetSy) {
+      if (f.read(rowBuf[slot], rowBytes) != static_cast<int>(rowBytes)) {
+        x4c::safeClose(f);
+        return nullptr;
+      }
+      cachedSy[slot] = nextReadSy;
+      ++nextReadSy;
+    }
+    return rowBuf[slot];
+  };
+  for (int dy = 0; dy < drawH; ++dy) {
+    const int sy0 = winY + (dy * winH) / drawH;
+    const int syEnd = std::min(srcH, std::max(sy0 + 1, winY + ((dy + 1) * winH) / drawH));
+    const uint8_t* src0 = loadRow(sy0);
+    if (!src0) break;
+    const uint8_t* src1 = (syEnd - sy0 >= 2) ? loadRow(sy0 + 1) : nullptr;
+    const int outY = destY + dy;
+    int runStart = -1;
+    for (int dx = 0; dx < drawW; ++dx) {
+      const int sx0 = (dx * srcW) / drawW;
+      const int sxEnd = std::min(srcW, std::max(sx0 + 1, ((dx + 1) * srcW) / drawW));
+      int hits = 0;
+      int cnt = 0;
+      for (int sx = sx0; sx < sxEnd; ++sx) {
+        const bool b0 = ((src0[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
+        hits += (b0 == drawBit) ? 1 : 0;
+        ++cnt;
+        if (src1) {
+          const bool b1 = ((src1[sx >> 3] >> (7 - (sx & 7))) & 1u) != 0u;
+          hits += (b1 == drawBit) ? 1 : 0;
+          ++cnt;
+        }
+      }
+      const bool on = (hits * 100) >= (cnt * 45);
+      if (on) {
+        if (runStart < 0) runStart = dx;
+      } else if (runStart >= 0) {
+        r.fillRect(destX + runStart, outY, dx - runStart, 1, ink);
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) r.fillRect(destX + runStart, outY, drawW - runStart, 1, ink);
+  }
+  x4c::safeClose(f);
+  return true;
+}
+
+void warmUiPlates(bool isNight) {
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+  const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
+  const char* woodPath = isNight ? "/screensavers/shelf_wood.bin" : "/screensavers/light/shelf_wood.bin";
+  (void)fetchCachedPlate(leafPath, 28u * 284u);
+  (void)fetchCachedPlate(woodPath, 60u * 80u);
+  for (uint32_t i = 0u; i < kBookEditionCount; ++i) {
+    (void)fetchCachedPlate(bookPlatePath(isNight, false, i), 19u * 224u);
+    (void)fetchCachedPlate(bookPlatePath(isNight, true, i), 26u * 304u);
+    (void)fetchCachedPlate(spinePlatePath(isNight, i), 6u * 152u);
+  }
+#else
+  (void)isNight;
+#endif
 }
 
 void fillPlateQuad(const GfxRenderer& r, const PlateQuadPt pts[4], bool ink) {
@@ -1667,6 +1883,24 @@ bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int 
   if (!path || targetH < 104) return false;
   if (targetH > kSrcH) targetH = kSrcH;
 
+  constexpr int kTopKeep = 48;
+  constexpr int kBotStart = 104;
+  constexpr int kBotKeep = kSrcH - kBotStart;  // 52
+  const int midKeep = targetH - kTopKeep - kBotKeep;
+  const int midSkip = (kBotStart - kTopKeep) - midKeep;
+  const int skipStart = kTopKeep + (midKeep / 2);
+  const int skipEnd = skipStart + midSkip;
+
+  if (const uint8_t* cached = fetchCachedPlate(path, kExpectedBytes)) {
+    int outRow = 0;
+    for (int srcRow = 0; srcRow < kSrcH; ++srcRow) {
+      if (srcRow >= skipStart && srcRow < skipEnd) continue;
+      blit1bppRow(r, cached + static_cast<size_t>(srcRow) * kRowBytes, kWidth, destX, destY + outRow, ink, drawBit);
+      ++outRow;
+    }
+    return true;
+  }
+
   HalFile f;
   if (!Storage.openFileForRead("X4C", path, f) || !f) {
     x4c::safeClose(f);
@@ -1677,16 +1911,6 @@ bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int 
     return false;
   }
 
-  // Keep ornate woodcut crown (rows 0..47) and foot/medallion/laurels (rows 104..151) intact;
-  // trim only from the uniform middle title panel (rows 48..103) for crisp varied heights.
-  constexpr int kTopKeep = 48;
-  constexpr int kBotStart = 104;
-  constexpr int kBotKeep = kSrcH - kBotStart;  // 52
-  const int midKeep = targetH - kTopKeep - kBotKeep;
-  const int midSkip = (kBotStart - kTopKeep) - midKeep;
-  const int skipStart = kTopKeep + (midKeep / 2);
-  const int skipEnd = skipStart + midSkip;
-
   uint8_t rowBuf[kRowBytes] = {};
   int outRow = 0;
   for (int srcRow = 0; srcRow < kSrcH; ++srcRow) {
@@ -1695,21 +1919,8 @@ bool streamSpinePlateBin(const GfxRenderer& r, const char* path, int destX, int 
       return false;
     }
     if (srcRow >= skipStart && srcRow < skipEnd) continue;
-    const int dy = destY + outRow;
+    blit1bppRow(r, rowBuf, kWidth, destX, destY + outRow, ink, drawBit);
     ++outRow;
-    int runStart = -1;
-    for (int col = 0; col < kWidth; ++col) {
-      const bool bitOn = ((rowBuf[col >> 3] >> (7 - (col & 7))) & 1u) != 0u;
-      if (bitOn == drawBit) {
-        if (runStart < 0) runStart = col;
-      } else if (runStart >= 0) {
-        r.fillRect(destX + runStart, dy, col - runStart, 1, ink);
-        runStart = -1;
-      }
-    }
-    if (runStart >= 0) {
-      r.fillRect(destX + runStart, dy, kWidth - runStart, 1, ink);
-    }
   }
   x4c::safeClose(f);
   return true;

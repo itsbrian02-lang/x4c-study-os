@@ -1,6 +1,7 @@
 #include "ReviewState.h"
 
 #include <cstddef>
+#include <cstring>
 
 #include "InkCardsFormat.h"
 #include "InkCardsSerialization.h"
@@ -12,21 +13,6 @@ namespace {
 constexpr uint32_t kRevHeaderSize = 20u;
 constexpr uint32_t kRevRecordSize = 16u;
 constexpr uint32_t kRevCrcSize = 4u;
-
-class CrcWriter final : public ByteWriter {
- public:
-  explicit CrcWriter(ByteWriter& inner) : inner_(inner) {}
-  size_t write(const void* src, size_t n) override {
-    const size_t done = inner_.write(src, n);
-    if (done > 0u) crc_ = crc32Update(crc_, src, done);
-    return done;
-  }
-  uint32_t finalizedCrc() const { return crc32Finalize(crc_); }
-
- private:
-  ByteWriter& inner_;
-  uint32_t crc_ = 0xFFFFFFFFu;
-};
 
 bool computeStreamCrc(ByteReader& r, uint32_t payloadLen, uint32_t& outCrc) {
   if (!r.seek(0u)) return false;
@@ -171,26 +157,45 @@ bool ReviewStore::loadWithBackup(ByteReader& primary, ByteReader* backup, Review
 
 bool ReviewStore::save(ByteWriter& w) const {
   if (records_.size() > 0xFFFFFFFFULL) return false;
-  CrcWriter cw(w);
-  if (cw.write(kRevMagic, 4u) != 4u) return false;
-  if (!writeU8(cw, kRevVersion)) return false;
-  if (!writeU8(cw, 0u)) return false;
-  if (!writeU16(cw, newIntroduced)) return false;
-  if (!writeU32(cw, lastReviewDay)) return false;
-  if (!writeU32(cw, streakDays)) return false;
-  if (!writeU32(cw, static_cast<uint32_t>(records_.size()))) return false;
+  uint8_t chunk[256] = {};
+  size_t pos = 0u;
+  uint32_t crc = 0xFFFFFFFFu;
+  auto flush = [&]() -> bool {
+    if (pos == 0u) return true;
+    const size_t done = w.write(chunk, pos);
+    if (done != pos) return false;
+    crc = crc32Update(crc, chunk, pos);
+    pos = 0u;
+    return true;
+  };
+
+  // Header: 20 bytes
+  std::memcpy(&chunk[0], kRevMagic, 4u);
+  chunk[4] = kRevVersion;
+  chunk[5] = 0u;
+  writeU16Le(&chunk[6], newIntroduced);
+  writeU32Le(&chunk[8], lastReviewDay);
+  writeU32Le(&chunk[12], streakDays);
+  writeU32Le(&chunk[16], static_cast<uint32_t>(records_.size()));
+  pos = kRevHeaderSize;
 
   for (const auto& rec : records_) {
-    if (!writeU32(cw, rec.cardId)) return false;
-    if (!writeU32(cw, rec.sched.dueDay)) return false;
-    if (!writeU16(cw, rec.sched.intervalDays)) return false;
-    if (!writeU16(cw, rec.sched.easinessMilli)) return false;
-    if (!writeU8(cw, rec.sched.reps)) return false;
-    if (!writeU8(cw, rec.sched.lapses)) return false;
-    if (!writeU8(cw, rec.sched.lastGrade)) return false;
-    if (!writeU8(cw, rec.flags)) return false;
+    if (pos + kRevRecordSize > sizeof(chunk) && !flush()) return false;
+    writeU32Le(&chunk[pos + 0u], rec.cardId);
+    writeU32Le(&chunk[pos + 4u], rec.sched.dueDay);
+    writeU16Le(&chunk[pos + 8u], rec.sched.intervalDays);
+    writeU16Le(&chunk[pos + 10u], rec.sched.easinessMilli);
+    chunk[pos + 12u] = rec.sched.reps;
+    chunk[pos + 13u] = rec.sched.lapses;
+    chunk[pos + 14u] = rec.sched.lastGrade;
+    chunk[pos + 15u] = rec.flags;
+    pos += kRevRecordSize;
   }
-  return writeU32(w, cw.finalizedCrc());
+  if (!flush()) return false;
+
+  uint8_t crcBuf[4];
+  writeU32Le(crcBuf, crc32Finalize(crc));
+  return w.write(crcBuf, sizeof(crcBuf)) == sizeof(crcBuf);
 }
 
 size_t ReviewStore::lowerBound(uint32_t cardId) const {

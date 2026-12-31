@@ -89,7 +89,9 @@ class InkCardsActivity final : public Activity {
   inkcards::ReadingStats readingStats;
   inkcards::BookLedger bookLedger;
   bool statsFromHome = false;
+  bool globalStatsLoaded = false;
   uint8_t statsTab = 0u;  // 0=WEEK, 1=30D, 2=YEAR, 3=BOOKS, 4=CARDS
+  int statsBookSel = 0;
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
   bool savedDeckShuffle = false;
@@ -152,7 +154,7 @@ class InkCardsActivity final : public Activity {
   void computeGlobalStats();
   void refreshModeStats();
   void openDeck();
-  void startStudy(bool flaggedOnly, bool practice = false);
+  void startStudy(bool flaggedOnly, bool practice = false, bool weakOnly = false);
   void startQuiz(Mode m, std::vector<uint32_t> cards);
   void startExam();
   void loadStudyCard();
