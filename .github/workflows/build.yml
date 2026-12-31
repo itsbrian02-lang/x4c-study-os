@@ -155,7 +155,13 @@ jobs:
           PY
       - name: Verify release env compiles cleanly (x4c-gh_release)
         run: pio run -e x4c-gh_release
+      - name: Stage firmware artifact
+        run: |
+          mkdir -p firmware_out
+          cp .pio/build/x4c/firmware.bin firmware_out/firmware.bin
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware
-          path: .pio/build/x4c/firmware.bin
+          path: firmware_out/firmware.bin
+          include-hidden-files: true
+          if-no-files-found: error
