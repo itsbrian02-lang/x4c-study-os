@@ -180,7 +180,10 @@ bool ReviewStore::save(ByteWriter& w) const {
   pos = kRevHeaderSize;
 
   for (const auto& rec : records_) {
-    if (pos + kRevRecordSize > sizeof(chunk) && !flush()) return false;
+    if (pos + kRevRecordSize > sizeof(chunk)) {
+      if (!flush()) return false;
+      pos = 0u;
+    }
     writeU32Le(&chunk[pos + 0u], rec.cardId);
     writeU32Le(&chunk[pos + 4u], rec.sched.dueDay);
     writeU16Le(&chunk[pos + 8u], rec.sched.intervalDays);

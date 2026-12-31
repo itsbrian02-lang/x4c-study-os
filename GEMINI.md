@@ -13,18 +13,28 @@ Whenever you make **any** code, asset, or doc change in this repository—even i
 - Generate distinct artwork using `image-generator`, convert to crisp 1-bit SD `.bin` plates (preserving 1-to-1 edition correspondence across matching elements such as shelf covers and spines), and keep procedural C++ strictly for UI chrome and missing-SD fallbacks.
 
 ## 3. SD Card (`D:\`), Verification Gates & Git
+- Local Windows toolchain paths (usable directly even if an older shell hasn't refreshed `PATH`):
+  - Host C++ & static analysis: `C:\msys64\ucrt64\bin\g++.exe` and `C:\msys64\ucrt64\bin\cppcheck.exe` (prepend `C:\msys64\ucrt64\bin` to `PATH` when running compiled host binaries).
+  - PlatformIO firmware build: `C:\Users\brian\.platformio-venv\Scripts\pio.exe` with `PLATFORMIO_CORE_DIR=C:\pio` (short path avoids Windows `MAX_PATH` during `esp32-core` extraction).
 - When `D:\` is mounted, sync repo-managed SD assets (`python tools/sync_x4.py --sync --sd-root D:\` and omnibus tools when relevant) without overwriting user state (`BKLD`, `RDST`, `settings.bin`, books, or decks).
 - Before committing, run:
   - `python -m py_compile` across `scripts/*.py`, `tools/*.py`, `tools/sim/*.py` (expand paths in PowerShell 5.1)
   - `python scripts/test_prune_x4c_deps.py`
+  - `python scripts/use_ccache.py --self-test`
+  - `python tools/study_dashboard.py --self-test`
+  - `python tools/test_deck_tools.py`
   - `python tools/sync_x4.py --self-test`
   - `python tools/sync_x4.py --verify --sd-root dist/sd_assets` (must exit `0`)
   - `python tools/sync_x4.py --verify --sd-root D:\` when mounted (note pre-existing `SD FONTS` warnings if `D:\Fonts` uses foldered fonts)
+- When changing C++ code, also run local C++ gates:
+  - `cppcheck --language=c++ --enable=warning,performance,portability --error-exitcode=1 --std=c++17 --suppress=missingIncludeSystem --suppress=missingInclude --suppress=unknownMacro -Ilib/inkcards_core -Isrc/activities/games -Itools/sim lib/inkcards_core tools/sim src/activities/games/MorningEditionUtil.h src/util/X4cStorage.cpp src/activities/X4cTheme.cpp`
+  - MSYS2 `g++` `-std=c++17 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wsign-conversion -Wpedantic` host suites (`test_inkcards_core`, `test_storage_faults`, `test_torture_deck`, and `x4c_sim` + `tools/sim/verify_bmps.py`) using a temp scratch folder outside the repo.
+  - Local `pio run -e x4c` (with `PLATFORMIO_CORE_DIR=C:\pio`) when changing firmware C++; first check `Get-Process pio -ErrorAction SilentlyContinue` so concurrent builds never collide on `.pio/build/x4c`.
 - On Windows PowerShell 5.1, use `;` and `$LASTEXITCODE` (never `&&`/`||` or POSIX utilities).
-- After pushing, do **not** watch, poll, or wait for GitHub Actions. Note if no local C++ compiler (`pio`/`g++`) is in `PATH`.
+- After pushing, do **not** watch, poll, or wait for GitHub Actions.
 
 ## 4. Frozen On-Disk Contracts & Firmware Invariants
-- Keep frozen binary/SD contracts untouched: `BKLD v2`, `RDST v3` (including byte `[5]` bit 7), `X4PR v1`, `INKR v2`, and `slot1.bin`..`slot12.bin`.
+- Keep frozen binary/SD contracts untouched: `BKLD v2`, `RDST v3` (including byte `[5]` bit 7), `X4PR v1`, `INKR v2`, `STLG v1`, and `slot1.bin`..`slot12.bin`.
 - Do **not** add legacy `highscores.sav` migration or rename `/driver/` to `/drivers/`.
 - C++ invariants:
   - `-Werror` clean (`-Wconversion`, `-Wsign-conversion`, `-Wshadow`, `-Wpedantic`, `-Wunused-function`).

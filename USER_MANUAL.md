@@ -1,6 +1,11 @@
-# X4C Study OS v2.3.2 — Owner's Guide
+# X4C Study OS v2.3.3 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.3
+
+- **`cppcheck 2.23+` Cleanup (`ReviewStore::save()`)**: Made the chunk-buffer reset (`pos = 0u`) explicit after `flush()` in `lib/inkcards_core/ReviewState.cpp` to eliminate `[arrayIndexOutOfBoundsCond]` warnings without changing `INKR v2` output bytes.
+- **Local Windows C++ & PlatformIO Gates**: Added `cppcheck`, MSYS2 `g++` `-Werror` host suites, `x4c_sim` BMP checks, and non-colliding local `pio run -e x4c` (`PLATFORMIO_CORE_DIR=C:\pio`) to `GEMINI.md` workspace verification rules.
 
 ## What's New in v2.3.2
 
