@@ -30,6 +30,7 @@ class NetworkModeSelectionActivity final : public UiListActivity {
   static constexpr int MAX_ITEM_COUNT = 4;
 #endif
 
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onModeSelected(NetworkMode mode);
   void onCancel();
 

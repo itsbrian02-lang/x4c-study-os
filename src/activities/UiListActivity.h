@@ -20,6 +20,7 @@
 // should NOT derive from this — they use UiAppHost directly.
 class UiListActivity : public Activity, protected UiAppHost {
  public:
+  PolarityMode polarityMode() const override { return PolarityMode::FramebufferInvert; }
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;

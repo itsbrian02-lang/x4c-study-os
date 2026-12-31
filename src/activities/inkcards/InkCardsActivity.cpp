@@ -245,7 +245,9 @@ void InkCardsActivity::onEnter() {
   flipsSinceFullRefresh = 0;
   dayOverride = 0;
   hasUndo = false;
+  suppressPageFwdRelease = false;
   statsFromHome = false;
+  (void)x4c::loadStudyLog(studyLog);
   uiThemeId = 1u;
   {
     inkcards::SystemPrefs prefs;
@@ -438,6 +440,7 @@ void InkCardsActivity::scanDecks() {
               for (uint32_t i = 0; i < info.cardCount; ++i) {
                 uint32_t cid = 0;
                 if (!reader.readCardId(i, cid)) continue;
+                if (st.isSuspended(cid)) continue;
                 const auto* sched = st.find(cid);
                 if (!sched) {
                   ++unseen;
@@ -627,6 +630,7 @@ void InkCardsActivity::computeGlobalStats() {
   bookLedger.reset();
   (void)x4c::loadReadingStats(readingStats);
   (void)x4c::loadBookLedger(bookLedger);
+  (void)x4c::loadStudyLog(studyLog);
   const uint32_t day = effectiveDay();
   const uint32_t effDay = readingStats.resolveEffectiveDay(day);
   if (effDay != 0u && readingStats.lastReadDay != 0u && effDay > readingStats.lastReadDay) {
@@ -667,6 +671,7 @@ void InkCardsActivity::computeGlobalStats() {
       for (uint32_t i = 0u; i < reader.cardCount(); ++i) {
         uint32_t cid = 0u;
         if (!reader.readCardId(i, cid)) continue;
+        if (st.isSuspended(cid)) continue;
         const auto* sched = st.find(cid);
         if (!sched) {
           ++globalStats.newCards;
@@ -698,12 +703,14 @@ void InkCardsActivity::refreshModeStats() {
   modeDueCount = 0;
   modeNewCount = 0;
   modeFlaggedCount = store.flaggedCount();
+  modeSuspendedCount = store.suspendedCount();
   if (!deck || !deck->isOpen()) return;
   const uint32_t day = effectiveDay();
   uint32_t unseen = 0;
   for (uint32_t i = 0; i < deck->cardCount(); ++i) {
     uint32_t cid = 0;
     if (!deck->readCardId(i, cid)) continue;
+    if (store.isSuspended(cid)) continue;
     const auto* sched = store.find(cid);
     if (!sched) {
       ++unseen;
@@ -820,6 +827,7 @@ void InkCardsActivity::loadStudyCard() {
   } else {
     cardReversed = false;
   }
+  cardShownMs = millis();
   show(Screen::Front);
 }
 
@@ -953,7 +961,29 @@ void InkCardsActivity::loop() {
       requestUpdate();
     }
   }
+  if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent() &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::PageForward, 650)) {
+    RenderLock lock(*this);
+    suppressPageFwdRelease = true;
+    const uint32_t cid = session->currentCardId();
+    const bool existed = store.find(cid) != nullptr;
+    const bool prevSusp = store.isSuspended(cid);
+    store.setSuspended(cid, true);
+    if (!saveState()) {
+      if (existed) store.setSuspended(cid, prevSusp);
+      else store.eraseRecord(cid);
+      return fail("Could not suspend card");
+    }
+    hasUndo = false;
+    session->suspendCurrent();
+    refreshModeStats();
+    return loadStudyCard();
+  }
   if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
+    if (suppressPageFwdRelease) {
+      suppressPageFwdRelease = false;
+      return;
+    }
     if (screen == Screen::Decks) {
       statsFromHome = false;
       statsTab = 4u;  // CARDS tab when opened from 03 STUDY
@@ -1006,6 +1036,8 @@ void InkCardsActivity::loop() {
         session->grade(lastGrade, lastGradeDay);
         return fail("Could not undo last grade");
       }
+      studyLog = lastStudyLog;
+      (void)x4c::saveStudyLog(studyLog);
       hasUndo = false;
       sessionReviewed = lastSessionReviewed;
       sessionGoodCount = lastSessionGoodCount;
@@ -1104,11 +1136,11 @@ void InkCardsActivity::loop() {
         return show(Screen::Modes);
       }
       if (slot == 2) {
-        toolsSel = (toolsSel + 4) % 5;
+        toolsSel = (toolsSel + 5) % 6;
         return requestUpdate();
       }
       if (slot == 3) {
-        toolsSel = (toolsSel + 1) % 5;
+        toolsSel = (toolsSel + 1) % 6;
         return requestUpdate();
       }
       if (toolsSel == 0) return startStudy(true, false, false);
@@ -1120,7 +1152,17 @@ void InkCardsActivity::loop() {
         savedDeckShuffle = deckShuffle;
         return show(Screen::Settings);
       }
-      return show(Screen::ConfirmReset);
+      if (toolsSel == 4) return show(Screen::ConfirmReset);
+      if (store.suspendedCount() == 0u) return fail("No suspended cards");
+      auto prevStore = store;
+      const uint32_t count = store.unsuspendAll();
+      if (!saveState()) {
+        store = std::move(prevStore);
+        return fail("Could not save state");
+      }
+      refreshModeStats();
+      message = "Unsuspended " + std::to_string(count) + (count == 1u ? " card" : " cards");
+      return show(Screen::Message);
     }
     case Screen::Practice: {
       RenderLock lock(*this);
@@ -1172,6 +1214,11 @@ void InkCardsActivity::loop() {
           session->restore(snap);
           return fail("Could not save progress");
         }
+        lastStudyLog = studyLog;
+        const uint32_t elapsedSec = std::min<uint32_t>(
+            inkcards::kStudyLogMaxCardSeconds, static_cast<uint32_t>(millis() - cardShownMs) / 1000u);
+        studyLog.recordReview(day, static_cast<inkcards::Grade>(slot), elapsedSec);
+        (void)x4c::saveStudyLog(studyLog);
         lastGradeDay = day;
         lastGrade = static_cast<inkcards::Grade>(slot);
       } else {
@@ -1638,11 +1685,25 @@ void InkCardsActivity::render(RenderLock&&) {
         set("Back", nextBtn, "Prev", "Cards");
         break;
       }
-      const uint32_t reviews = globalStats.totalReps + globalStats.totalLapses;
-      const uint32_t retention = reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u;
+      inkcards::StudyLog dispLog = studyLog;
+      dispLog.rolloverToDay(effectiveDay());
+      const bool useStudyLog = (dispLog.totalReviews > 0u);
+      uint32_t studyPulse[7] = {};
+      for (int d = 0; d < 7; ++d) {
+        studyPulse[d] = useStudyLog ? dispLog.reviewsPerDay30[static_cast<size_t>(23 + d)] : globalStats.last7Days[d];
+      }
+      const uint32_t studyStreak = useStudyLog ? dispLog.streakDays : globalStats.maxStreak;
+      const uint32_t cAgain = useStudyLog ? dispLog.gradeCounts[0] : globalStats.totalLapses;
+      const uint32_t cHard = useStudyLog ? dispLog.gradeCounts[1] : globalStats.hardCount;
+      const uint32_t cGood = useStudyLog ? dispLog.gradeCounts[2] : globalStats.goodCount;
+      const uint32_t cEasy = useStudyLog ? dispLog.gradeCounts[3] : globalStats.easyCount;
+      const uint32_t reviews = useStudyLog ? dispLog.totalReviews : (globalStats.totalReps + globalStats.totalLapses);
+      const uint32_t retention =
+          useStudyLog ? dispLog.retentionPercent()
+                      : (reviews > 0u ? (globalStats.totalReps * 100u) / reviews : 0u);
       x4c::drawStatusBar(renderer, screenW, "STATS", "// CARDS", nullptr, "5/5", false, 0u, p,
                          UI_10_FONT_ID, SMALL_FONT_ID);
-      x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", globalStats.maxStreak, globalStats.last7Days,
+      x4c::drawPulsePair(renderer, pad, y, innerW, pulseH, "STUDY", studyStreak, studyPulse,
                          "READ", readingStats.streakDays, readPulse, p, SMALL_FONT_ID);
       y += pulseH + 14;
       x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, false);
@@ -1652,11 +1713,12 @@ void InkCardsActivity::render(RenderLock&&) {
                             .c_str(),
                         p.ink, EpdFontFamily::BOLD);
       const std::string retStr = reviews > 0u ? (std::to_string(retention) + "%") : "--";
-      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 58,
-                        ("Streak: " + std::to_string(globalStats.maxStreak) + "d   Retention: " + retStr +
-                         "   Reviews: " + std::to_string(reviews))
-                            .c_str(),
-                        p.ink);
+      std::string kpiLine2 = "Streak: " + std::to_string(studyStreak) + "d   Ret: " + retStr +
+                             "   Rev: " + std::to_string(reviews);
+      if (useStudyLog && dispLog.totalStudySeconds >= 60u) {
+        kpiLine2 += "   " + inkcards::ReadingStats::formatDuration(dispLog.totalStudySeconds / 60u);
+      }
+      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 58, kpiLine2.c_str(), p.ink);
       y += 104;
       auto rowBar = [&](const char* label, uint32_t val) {
         if (y + 30 > maxBottomY) return;
@@ -1670,19 +1732,18 @@ void InkCardsActivity::render(RenderLock&&) {
       rowBar("LEARN", globalStats.learning);
       rowBar("MASTER", globalStats.mastered);
       if (y + 38 < maxBottomY) {
-        const uint32_t totB = globalStats.totalLapses + globalStats.hardCount + globalStats.goodCount + globalStats.easyCount;
-        const std::string rLbl = "RET  A" + std::to_string(globalStats.totalLapses) + " H" +
-                                 std::to_string(globalStats.hardCount) + " G" + std::to_string(globalStats.goodCount) +
-                                 " E" + std::to_string(globalStats.easyCount);
+        const uint32_t totB = cAgain + cHard + cGood + cEasy;
+        const std::string rLbl = "RET  A" + std::to_string(cAgain) + " H" + std::to_string(cHard) +
+                                 " G" + std::to_string(cGood) + " E" + std::to_string(cEasy);
         renderer.drawText(SMALL_FONT_ID, pad, y, rLbl.c_str(), p.ink, EpdFontFamily::BOLD);
         y += renderer.getLineHeight(SMALL_FONT_ID) + 2;
         renderer.drawRect(pad, y, innerW, 10, 1, p.ink);
         if (totB > 0u) {
           int cx = pad + 1;
           const int usable = innerW - 2;
-          const int wA = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.totalLapses) / totB);
-          const int wH = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.hardCount) / totB);
-          const int wG = static_cast<int>((static_cast<uint64_t>(usable) * globalStats.goodCount) / totB);
+          const int wA = static_cast<int>((static_cast<uint64_t>(usable) * cAgain) / totB);
+          const int wH = static_cast<int>((static_cast<uint64_t>(usable) * cHard) / totB);
+          const int wG = static_cast<int>((static_cast<uint64_t>(usable) * cGood) / totB);
           const int wE = std::max(0, usable - wA - wH - wG);
           if (wA > 0) { renderer.fillRect(cx, y + 1, wA, 8, p.ink); cx += wA; }
           if (wH > 0) { for (int dx = 0; dx < wH; dx += 3) renderer.fillRect(cx + dx, y + 1, 2, 8, p.ink); cx += wH; }
@@ -1691,7 +1752,7 @@ void InkCardsActivity::render(RenderLock&&) {
         }
         y += 16;
       }
-      drawBarChart("7-DAY STUDY ACTIVITY", globalStats.last7Days);
+      drawBarChart("7-DAY STUDY ACTIVITY", studyPulse);
       set("Back", "Next", "Prev", "Week");
       break;
     }
@@ -1732,21 +1793,24 @@ void InkCardsActivity::render(RenderLock&&) {
     case Screen::Tools: {
       x4c::drawStatusBar(renderer, screenW, "DECK", "// OPTIONS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
                          SMALL_FONT_ID);
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 1, "Cram Flagged Cards",
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 1, "Cram Flagged Cards",
                         std::to_string(modeFlaggedCount).c_str(), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 2, "Cram Weak Cards", "WEAK", toolsSel == 1, p, UI_10_FONT_ID,
+      y += 50;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 2, "Cram Weak Cards", "WEAK", toolsSel == 1, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
-      y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 3, "Timed Mock Exam", "EXAM", toolsSel == 2, p, UI_10_FONT_ID,
+      y += 50;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 3, "Timed Mock Exam", "EXAM", toolsSel == 2, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
-      y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 4, "Deck Settings",
+      y += 50;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 4, "Deck Settings",
                         std::to_string(config.dailyNewCap).c_str(), toolsSel == 3, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 56;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 54, 5, "Reset .rev Progress", "WARN", toolsSel == 4, p, UI_10_FONT_ID,
+      y += 50;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 5, "Reset .rev Progress", "WARN", toolsSel == 4, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
-      renderer.drawText(SMALL_FONT_ID, pad, y + 62, "Side Next: Practice / Offline Day", p.ink);
+      y += 50;
+      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 6, "Unsuspend Cards",
+                        std::to_string(modeSuspendedCount).c_str(), toolsSel == 5, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      renderer.drawText(SMALL_FONT_ID, pad, y + 58, "Side Next: Practice / Offline Day", p.ink);
       set("Back", "Open", "Up", "Down");
       break;
     }
@@ -1818,8 +1882,18 @@ void InkCardsActivity::render(RenderLock&&) {
       const int cardH = screen == Screen::Front ? std::min(340, maxBottomY - y - 48) : std::min(220, (maxBottomY - y) / 2 - 12);
       x4c::drawCardFrame(renderer, pad, y, innerW, cardH, p, false);
       int py = y + 18;
-      if (store.isFlagged(session ? session->currentCardId() : 0u)) {
-        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, py, "FLAGGED", p.ink, p.bg, 6, 2);
+      const uint32_t curId = session ? session->currentCardId() : 0u;
+      const auto* curRec = session ? store.find(curId) : nullptr;
+      const bool curFlagged = store.isFlagged(curId);
+      const bool curLeech = (curRec != nullptr) && inkcards::ReviewStore::isLeech(*curRec);
+      if (curFlagged || curLeech) {
+        int bx = pad + 14;
+        if (curFlagged) {
+          bx += x4c::drawPillTag(renderer, SMALL_FONT_ID, bx, py, "FLAGGED", p.ink, p.bg, 6, 2) + 8;
+        }
+        if (curLeech) {
+          (void)x4c::drawPillTag(renderer, SMALL_FONT_ID, bx, py, "LEECH", p.ink, p.bg, 6, 2);
+        }
         py += renderer.getLineHeight(SMALL_FONT_ID) + 12;
       }
       for (const auto& ln : renderer.wrappedText(UI_12_FONT_ID, prompt.c_str(), innerW - 32, 7)) {

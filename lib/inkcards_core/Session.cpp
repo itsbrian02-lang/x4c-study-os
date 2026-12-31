@@ -43,6 +43,7 @@ bool Session::build(uint32_t todayDay) {
     for (uint32_t i = 0u; i < total; ++i) {
       uint32_t cardId = 0u;
       if (!deck_.readCardId(i, cardId)) continue;
+      if (store_.isSuspended(cardId)) continue;
       if (store_.isFlagged(cardId)) {
         queue_.push_back(QueueItem{i, cardId, 0u, 0u});
         ++dueReviews_;
@@ -67,7 +68,7 @@ bool Session::build(uint32_t todayDay) {
     filterWeakCardIndices(allIds, store_, weakIndices);
     for (uint32_t idx : weakIndices) {
       const uint32_t cid = (idx < allIds.size()) ? allIds[idx] : 0u;
-      if (cid == 0u) continue;
+      if (cid == 0u || store_.isSuspended(cid)) continue;
       queue_.push_back(QueueItem{idx, cid, 0u, 0u});
       ++dueReviews_;
     }
@@ -100,6 +101,7 @@ bool Session::build(uint32_t todayDay) {
   for (uint32_t i = 0u; i < total; ++i) {
     uint32_t cardId = 0u;
     if (!deck_.readCardId(i, cardId)) continue;
+    if (store_.isSuspended(cardId)) continue;
 
     const CardSchedule* sched = store_.find(cardId);
     // Flagged-but-unstudied cards (reps == 0 && lapses == 0) stay classified as NEW.
@@ -173,7 +175,7 @@ void Session::restore(const Snapshot& s) {
   store_.lastReviewDay = s.day;
   store_.streakDays = s.streak;
   store_.newIntroduced = s.introduced;
-  if (s.existed != 0u || store_.isFlagged(s.id)) {
+  if (s.existed != 0u || store_.isFlagged(s.id) || store_.isSuspended(s.id)) {
     store_.upsert(s.id, s.previous);
   } else {
     store_.eraseRecord(s.id);

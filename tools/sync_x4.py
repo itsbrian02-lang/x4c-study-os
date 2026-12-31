@@ -663,6 +663,35 @@ def merge_unique_lines(existing: list[str], incoming: list[str]) -> tuple[list[s
     return clean_existing + added, added
 
 
+def parse_study_log_bytes(name: str, data: bytes) -> dict | None:
+    """Parse STLG v1 (176-byte CRC32-guarded 30-day flashcard study log)."""
+    if len(data) != 176 or data[:4] != b"STLG" or data[4] != 1:
+        return None
+    expected_crc = struct.unpack_from("<I", data, 172)[0]
+    actual_crc = zlib.crc32(data[:172]) & 0xFFFFFFFF
+    if actual_crc != expected_crc:
+        return {"file": name, "error": "crc_mismatch"}
+    last_day, total_rev, total_sec, streak, best_streak = struct.unpack_from("<IIIII", data, 8)
+    grade_counts = list(struct.unpack_from("<4I", data, 28))
+    reviews_30d = list(struct.unpack_from("<30H", data, 44))
+    mins_30d = list(struct.unpack_from("<30H", data, 104))
+    today_sec = struct.unpack_from("<I", data, 164)[0]
+    return {
+        "file": name,
+        "format": "STLG v1",
+        "crcOk": True,
+        "lastStudyDay": last_day,
+        "totalReviews": total_rev,
+        "totalStudySeconds": total_sec,
+        "streakDays": streak,
+        "bestStreakDays": best_streak,
+        "gradeCounts": grade_counts,
+        "reviewsPerDay30": reviews_30d,
+        "studyMinsPerDay30": mins_30d,
+        "todayStudySeconds": today_sec,
+    }
+
+
 def write_study_status(state_dir: Path, out_path: Path) -> dict:
     decks = []
     max_streak = 0
@@ -681,8 +710,14 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
     prefs_path = state_dir / "system_prefs.rev"
     if prefs_path.is_file():
         prefs = parse_system_prefs_bytes(prefs_path.name, prefs_path.read_bytes())
+    study_log = None
+    stlg_path = state_dir / "study_log.rev"
+    if not stlg_path.is_file():
+        stlg_path = state_dir / "study_log.rev.bak"
+    if stlg_path.is_file():
+        study_log = parse_study_log_bytes(stlg_path.name, stlg_path.read_bytes())
     for rev in sorted(state_dir.glob("*.rev")):
-        if rev.name in ("reading_stats.rev", "books_stats.rev", "system_prefs.rev"):
+        if rev.name in ("reading_stats.rev", "books_stats.rev", "system_prefs.rev", "study_log.rev"):
             continue
         info = parse_rev_summary(rev)
         if not info:
@@ -705,6 +740,7 @@ def write_study_status(state_dir: Path, out_path: Path) -> dict:
         "reading": reading,
         "bookLedger": book_ledger,
         "systemPrefs": prefs,
+        "studyLog": study_log,
     }
     atomic_write_text(out_path, json.dumps(payload, indent=2) + "\n")
     return payload
@@ -729,6 +765,8 @@ def _validate_rev_bytes(name: str, data: bytes, expected_size: int) -> tuple[boo
         info = parse_system_prefs_bytes(name, data)
     elif name == "reading_stats.rev":
         info = parse_reading_stats_bytes(name, data)
+    elif name == "study_log.rev":
+        info = parse_study_log_bytes(name, data)
     else:
         info = parse_rev_summary_bytes(name, data)
     if not info:
@@ -754,6 +792,11 @@ def _rev_freshness_key(name: str, data: bytes) -> tuple[int, int, int] | None:
             sum(int(r.get("pagesRead", 0)) for r in recs),
             sum(int(r.get("totalSeconds", 0)) for r in recs),
         )
+    if name == "study_log.rev":
+        info = parse_study_log_bytes(name, data)
+        if not info or "error" in info:
+            return None
+        return (int(info.get("lastStudyDay", 0)), int(info.get("totalReviews", 0)), int(info.get("totalStudySeconds", 0)))
     info = parse_reading_stats_bytes(name, data) if name == "reading_stats.rev" else parse_rev_summary_bytes(name, data)
     if not info or "error" in info:
         return None
@@ -1543,9 +1586,26 @@ def run_self_test() -> int:
         assert not (state_dir / "new_partial.rev.tmp").exists()
         assert not (sync_dir / "inbox_digest.json").exists()
 
-        # Verify in-memory validation for X4PR, RDST v3, BKLD v1 & v2
+        # Verify in-memory validation for X4PR, RDST v3, BKLD v1 & v2, STLG v1
         ok_p, reason_p = _validate_rev_bytes("system_prefs.rev", make_valid_prefs(), 16)
         assert ok_p and reason_p == "ok"
+        stlg_buf = bytearray(172)
+        stlg_buf[0:4] = b"STLG"
+        stlg_buf[4] = 1
+        struct.pack_into("<IIIII", stlg_buf, 8, 20814, 42, 1800, 5, 12)
+        struct.pack_into("<4I", stlg_buf, 28, 4, 8, 20, 10)
+        struct.pack_into("<H", stlg_buf, 44 + 29 * 2, 12)
+        struct.pack_into("<H", stlg_buf, 104 + 29 * 2, 15)
+        struct.pack_into("<I", stlg_buf, 164, 900)
+        stlg_bytes = bytes(stlg_buf) + struct.pack("<I", zlib.crc32(stlg_buf) & 0xFFFFFFFF)
+        ok_sl, reason_sl = _validate_rev_bytes("study_log.rev", stlg_bytes, 176)
+        assert ok_sl and reason_sl == "ok"
+        sl_bad = bytearray(stlg_bytes)
+        sl_bad[-1] ^= 0xAA
+        ok_sl_bad, reason_sl_bad = _validate_rev_bytes("study_log.rev", bytes(sl_bad), 176)
+        assert not ok_sl_bad and reason_sl_bad == "crc_mismatch"
+        parsed_sl = parse_study_log_bytes("study_log.rev", stlg_bytes)
+        assert parsed_sl is not None and parsed_sl["totalReviews"] == 42 and parsed_sl["bestStreakDays"] == 12
         mins30 = [10 if i % 2 == 0 else 25 for i in range(30)]
         rd3_bytes = make_valid_rdst_v3(5, 12, 60, mins30, 20814)
         ok_r3, _ = _validate_rev_bytes("reading_stats.rev", rd3_bytes, len(rd3_bytes))

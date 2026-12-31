@@ -20,6 +20,8 @@ constexpr uint8_t kRevVersion = 2;        // IEEE CRC32 trailer + per-record fla
 
 // Per-record .rev flags (byte 15 of each 16-byte record in INKR v2).
 constexpr uint8_t kRevFlagFlagged = 1u << 0;
+constexpr uint8_t kRevFlagSuspended = 1u << 1;
+constexpr uint8_t kLeechLapseThreshold = 8u;
 
 // Deck header flag bits.
 enum DeckFlag : uint8_t {

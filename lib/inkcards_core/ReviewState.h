@@ -39,6 +39,12 @@ class ReviewStore {
   void setFlagged(uint32_t cardId, bool flagged);
   uint32_t flaggedCount() const;
 
+  bool isSuspended(uint32_t cardId) const;
+  void setSuspended(uint32_t cardId, bool suspended);
+  uint32_t suspendedCount() const;
+  uint32_t unsuspendAll();
+  static constexpr bool isLeech(const CardSchedule& s) { return s.lapses >= kLeechLapseThreshold; }
+
   size_t recordCount() const { return records_.size(); }
   const std::vector<ReviewRecord>& records() const { return records_; }
 

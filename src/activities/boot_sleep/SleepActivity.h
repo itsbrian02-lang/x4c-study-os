@@ -10,6 +10,7 @@ class SleepActivity final : public Activity {
  public:
   explicit SleepActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool fromTimeout = false)
       : Activity("Sleep", renderer, mappedInput), fromTimeout(fromTimeout) {}
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
 
   static int artCount();

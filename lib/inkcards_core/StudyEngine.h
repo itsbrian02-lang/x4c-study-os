@@ -15,6 +15,7 @@ struct ClozeResult {
   std::string answerText;
   std::string clozeHint;
   bool hasCloze = false;
+  uint8_t clozeCount = 0u;
 };
 
 // Parse "{{c1::answer}}" or "{{c1::answer::hint}}" inside a prompt string.

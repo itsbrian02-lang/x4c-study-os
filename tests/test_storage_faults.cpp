@@ -11,6 +11,7 @@
 #include "BookLedger.h"
 #include "ByteStream.h"
 #include "ReviewState.h"
+#include "StudyLog.h"
 
 #define TEST_CHECK(expr)                                                               \
   do {                                                                                 \
@@ -348,6 +349,60 @@ int main() {
     TEST_CHECK(recovered.load(br));
     const auto* rec = recovered.find(bh);
     TEST_CHECK(rec != nullptr && rec->totalSeconds == 1200u && rec->lastReadDay == 20815u);
+  }
+
+  // Verify StudyLog (STLG v1) atomic .tmp/.bak rollback preserves valid backup.
+  {
+    const std::string kStudyLogPath = "/inkcards/state/study_log.rev";
+    auto commitSafeStudyLog = [](MockFs& mfs, const std::string& path, const inkcards::StudyLog& log) -> bool {
+      const std::string tmp = path + ".tmp";
+      const std::string bak = path + ".bak";
+      inkcards::MemoryWriter mw;
+      if (!log.save(mw)) return false;
+      if (!mfs.writeFile(tmp, mw.bytes())) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (!mfs.exists(tmp)) return false;
+      inkcards::MemoryReader vf(mfs.files[tmp]);
+      if (vf.size() != inkcards::StudyLog::expectedSerializedSize() || !inkcards::StudyLog::verifyCrc(vf)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (mfs.exists(path)) {
+        inkcards::MemoryReader pf(mfs.files[path]);
+        if (inkcards::StudyLog::verifyCrc(pf)) {
+          if (!mfs.replaceFile(path, bak, false, false)) {
+            mfs.remove(tmp);
+            return false;
+          }
+        }
+      }
+      if (!mfs.replaceFile(tmp, path, false, true)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      return true;
+    };
+
+    MockFs fs;
+    inkcards::StudyLog good;
+    good.recordReview(20820u, inkcards::GRADE_GOOD, 25u);
+    good.recordReview(20821u, inkcards::GRADE_EASY, 40u);
+    TEST_CHECK(commitSafeStudyLog(fs, kStudyLogPath, good));
+    TEST_CHECK(fs.replaceFile(kStudyLogPath, kStudyLogPath + ".bak", false, false));
+    fs.files[kStudyLogPath] = {0xBA, 0xAD, 0xF0, 0x0D};
+
+    inkcards::StudyLog next = good;
+    next.recordReview(20822u, inkcards::GRADE_AGAIN, 15u);
+    fs.faults.failPromoteTmp = true;
+    TEST_CHECK(!commitSafeStudyLog(fs, kStudyLogPath, next));
+    TEST_CHECK(!fs.exists(kStudyLogPath + ".tmp"));
+
+    inkcards::MemoryReader br(fs.files[kStudyLogPath + ".bak"]);
+    inkcards::StudyLog recovered;
+    TEST_CHECK(recovered.load(br));
+    TEST_CHECK(recovered.totalReviews == 2u && recovered.streakDays == 2u && recovered.totalStudySeconds == 65u);
   }
 
   std::cout << "ALL STORAGE FAULT-INJECTION TESTS PASSED\n";

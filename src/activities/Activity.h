@@ -28,6 +28,14 @@ class Activity {
   explicit Activity(std::string name, GfxRenderer& renderer, MappedInputManager& mappedInput)
       : name(std::move(name)), renderer(renderer), mappedInput(mappedInput) {}
   virtual ~Activity() = default;
+
+  enum class PolarityMode : uint8_t {
+    HardwareInvert,     // ActivityManager sets display.setInverted(NightInk)
+    NativePalette,      // Activity renders directly via x4c::makePalette(themeId)
+    FramebufferInvert,  // Activity draws white canvas and calls renderer.invertScreen()
+  };
+  virtual PolarityMode polarityMode() const { return PolarityMode::HardwareInvert; }
+
   virtual void onEnter();
   virtual void onExit();
   // Last chance to queue activity-owned state before sleep events are drained.

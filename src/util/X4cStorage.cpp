@@ -172,6 +172,14 @@ bool saveBookLedger(const inkcards::BookLedger& ledger) {
   return saveWithBak("BKLD", kBookLedgerPath, kBookLedgerBak, ledger);
 }
 
+bool loadStudyLog(inkcards::StudyLog& out, bool* outUsedBackup) {
+  return loadWithBak("STLG", kStudyLogPath, kStudyLogBak, out, outUsedBackup);
+}
+
+bool saveStudyLog(const inkcards::StudyLog& log) {
+  return saveWithBak("STLG", kStudyLogPath, kStudyLogBak, log);
+}
+
 uint32_t rtcTodayEpochDay() {
   struct tm local = {};
   if (!halClock.localTime(local) || local.tm_year < 120) return 0u;

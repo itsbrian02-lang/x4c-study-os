@@ -5,6 +5,7 @@
 #include <ReviewState.h>
 #include <Session.h>
 #include <StudyEngine.h>
+#include <StudyLog.h>
 
 #include <cstdint>
 #include <memory>
@@ -88,6 +89,9 @@ class InkCardsActivity final : public Activity {
   GlobalStats globalStats;
   inkcards::ReadingStats readingStats;
   inkcards::BookLedger bookLedger;
+  inkcards::StudyLog studyLog;
+  inkcards::StudyLog lastStudyLog;
+  uint32_t cardShownMs = 0u;
   bool statsFromHome = false;
   bool globalStatsLoaded = false;
   uint8_t statsTab = 0u;  // 0=WEEK, 1=30D, 2=YEAR, 3=BOOKS, 4=CARDS
@@ -130,7 +134,9 @@ class InkCardsActivity final : public Activity {
   uint32_t modeDueCount = 0;
   uint32_t modeNewCount = 0;
   uint32_t modeFlaggedCount = 0;
+  uint32_t modeSuspendedCount = 0;
   uint8_t modeReadiness = 0;
+  bool suppressPageFwdRelease = false;
   bool hintShown = false;
   int flipsSinceFullRefresh = 0;
   std::string options[4];
@@ -169,6 +175,7 @@ class InkCardsActivity final : public Activity {
   static void openReadingStatsNext(bool fromHome = true);
   InkCardsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
       : Activity("InkCards", renderer, mappedInput) {}
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

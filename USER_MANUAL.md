@@ -1,18 +1,29 @@
-# X4C Study OS v1.5.0 — Owner's Guide
+# X4C Study OS v2.0.0 — Owner's Guide
 
-Welcome to **X4C Study OS v1.5.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.0.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.0.0
+
+- **Real 30-Day Study Analytics (`STLG v1`)**: Flashcard reviews now log exact daily counts, `Again / Hard / Good / Easy` grade distributions, study duration (capped at 5 min/card), streaks, and best streaks into CRC32-guarded `/inkcards/state/study_log.rev` (`176 B`, `.tmp`/`.bak` atomic writes). `04 STATS -> CARDS` displays genuine retention, study time, grade distribution, and 7-day activity (falling back gracefully to deck `.rev` history prior to your first v2.0 review).
+- **Study Engine v2.0 (Multi-Cloze, Leech Detection & Card Suspend)**:
+  - **Multi-Cloze Deletions**: Prompts with multiple `{{c1::...}}` and `{{c2::...}}` tokens mask every blank cleanly and show combined answers.
+  - **Leech Detection**: Cards with `8+` lapses automatically display a `LEECH` badge alongside `FLAGGED` during study.
+  - **Card Suspend / Unsuspend**: Hold `Page Forward` (`650ms`) on a study card to suspend it immediately out of standard, flagged, and weak-card queues (`INKR v2` compatible flag bit 1). Restore suspended cards from **DECK // OPTIONS -> 6. Unsuspend Cards**.
+- **Unified OS Polarity Contract (`Activity::PolarityMode`)**: `ActivityManager` enforces a single declarative polarity mode (`HardwareInvert`, `NativePalette`, or `FramebufferInvert`) per screen across Night Ink and Paper Classic with zero double-inversion.
+- **Native `480×800` Portrait Host Simulator**: Automated CI visual verification now renders authentic portrait `Home`, `Study Front`, `Study Back` (with live SM-2 v1.5 interval previews), and `STATS // CARDS` (`STLG v1` + `RDST v3`).
+- **Highlights from v1.2–v1.5**: Zero-SD-read cached Home/Shelf UI plates, SM-2 v1.5 distinct interval previews (`Ag/Hd/Gd/Es`), `Cram Weak Cards`, global lock-free `P`/`F` panel refresh counters, recursive `/Fonts` scanning, 2-tier `650ms` Quick Highlight hold, hold-to-repeat Clock setter (`420ms`/`120ms`), single-pass File Browser, and full `.bak` clobber protection across all state files.
 
 ## Hardware Overview
 
 The X4 Classic is a **buttons-only** e-reader (no touchscreen, no frontlight). Every screen uses two navigation zones:
 
-- **Four Bottom Keys** (left to right): labeled directly along the bottom footer bar (`Back`, `Open`, `Prev`/`Up`, `Next`/`Down`, or study grades `Again`, `Hard`, `Good`, `Easy`).
-- **Two Side Page Keys**: `Page Back` (step up / previous item / previous page) and `Page Forward` (advance / next item / next page).
+- **Four Bottom Keys** (left to right): labeled directly along the bottom footer bar (`Back`, `Open`, `Prev`/`Up`, `Next`/`Down`, or study grades `Ag/Hd/Gd/Es`).
+- **Two Side Page Keys**: `Page Back` (step up / previous item / previous page / undo last grade) and `Page Forward` (advance / next item / next page / flag card; hold `650ms` while studying to suspend card).
 - **Power / Sleep Button**: short press sleeps to your rotating 12-slot artwork gallery; hold powers off or wakes.
 
 ### Battery & Flash Protection
 
-- Reading progress, flashcard state, ratings, and preferences use **CRC32-guarded atomic writes** (`.tmp` -> read-back verify -> `.bak` -> replace).
+- Reading progress, flashcard state, study logs, ratings, and preferences use **CRC32-guarded atomic writes** (`.tmp` -> read-back verify -> `.bak` -> replace).
 - When battery drops below **10%**, non-essential SD writes pause automatically to prevent FAT32 corruption.
 - Keep your device clock accurate via **05 SYSTEM -> Clock** so streaks, daily goals, and 7-day / 30-day / yearly charts align to real calendar days.
 - Reading streaks are tied to your **daily reading goal** (default `60` minutes): a day only starts or extends your streak once you hit `60` minutes, and missing the goal resets the streak on the next day rollover.
@@ -29,7 +40,7 @@ Below the hero progress bar is the deliberate **5-item editorial index**:
 
 1. **01 BOOKS** — Unified 3D hardcover bookshelf carousel and 5-tab indexed library (`RECENT` / `TITLE` / `AUTHOR` / `GENRE` / `READ`) with 1-tap `Index` / `Shelf` switching.
 2. **02 NEWS** — **Morning Edition** daily briefing EPUB reader. A flush-right `READY` tag lights up cleanly left of `02` whenever a valid `Morning_Edition_YYYY-MM-DD.epub` is waiting in `/MorningEdition/`.
-3. **03 STUDY** — Spaced-repetition flashcard studio backed by pure integer SM-2 scheduling, Practice mode, quizzes, and timed mock exams.
+3. **03 STUDY** — Spaced-repetition flashcard studio backed by pure integer SM-2 v1.5 scheduling, Practice mode, quizzes, timed mock exams, multi-cloze, leech detection, and card suspend.
 4. **04 STATS** — Unified 5-tab analytics dashboard (`WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS`). Pressing `Back` returns directly to whichever screen opened it (`Home` or `STUDY`).
 5. **05 SYSTEM** — Device, files, logs, and settings: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, and `Device & Network` (`General`, `Library`, `Network`).
 
@@ -71,7 +82,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 - **Top-Right Timer Pill**: Classic bold boxed pill (`0m` or `12m | ~1h 18m`) with a tight 4px gap above line 1 (no double-stacked blank margin).
 - **Side Page Keys**: turn pages backward or forward (`0` SD writes on page turns).
-- **Hold Left (0.9s)**: capture a **Quick Highlight** into `/sync/highlights.md` (with 32 KB non-truncating safety guard and `HL UNDONE` undo).
+- **Hold Left (0.65s)**: capture a **Quick Highlight** into `/sync/highlights.md` (with 32 KB non-truncating safety guard and `HL UNDONE` undo).
 - **Hold Confirm (0.65s)**: toggle **Focus Mode** — hides the inline timer and reclaims the full book margin.
 - **Sleep / Wake**: elapsed reading time flushes cleanly before sleep and resumes tracking automatically on wake.
 - **System Docs**: opening `/inkcards/docs/user_manual.epub` does not pollute your personal reading stats or last-book hero.
@@ -84,14 +95,19 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 ## 03 STUDY — Spaced Repetition & Exam Studio
 
-Eight built-in decks are included in `decks/` (`World Trivia`, `Science Foundations`, `US History`, `World Geography`, `College Algebra`, `Lit & Philosophy`, `Logic & Sharp Vocab`, `Macroeconomics CLEP`). Supports **Study** (fixed-point SM-2), **Practice** (non-mutating Study All), **Multiple-Choice Quiz**, **True/False**, **Timed Mock Exam**, and **Cloze deletions**.
+Eight built-in decks are included in `decks/` (`World Trivia`, `Science Foundations`, `US History`, `World Geography`, `College Algebra`, `Lit & Philosophy`, `Logic & Sharp Vocab`, `Macroeconomics CLEP`). Supports **Study** (fixed-point SM-2 v1.5 with live footer interval previews), **Practice** (non-mutating Study All), **Cram Flagged**, **Cram Weak Cards**, **Multiple-Choice Quiz**, **True/False**, **Timed Mock Exam**, **Multi-Cloze deletions**, **Leech badges** (`>= 8` lapses), and **Card Suspend/Unsuspend**.
 
 | Key | Grade | Effect |
 |---|---|---|
-| 1 | `Again` | Resets reps, logs lapse, re-queues intraday |
-| 2 | `Hard` | Shortest positive interval (`1d` on fresh cards) |
-| 3 | `Good` | Standard SM-2 interval (`2d` -> `6d` -> scaled) |
-| 4 | `Easy` | Longest interval (`4d` on fresh cards, EF capped at `5.0`) |
+| 1 | `Again` (`Ag`) | Resets reps, logs lapse, re-queues intraday |
+| 2 | `Hard` (`Hd`) | Shortest positive interval (`3d` at `reps=1`, distinct scaled interval at `reps>=2`) |
+| 3 | `Good` (`Gd`) | Standard SM-2 interval (`6d` at `reps=1`, EF-scaled thereafter) |
+| 4 | `Easy` (`Es`) | Longest interval (`8d` at `reps=1`, EF capped at `5.0`) |
+
+- **Tap `Page Forward`**: toggle flag on current card.
+- **Hold `Page Forward` (`650ms`)**: suspend current card out of normal/flagged/weak study queues.
+- **Tap `Page Back`**: undo the previous grade (restores both `.rev` schedule and `study_log.rev` telemetry).
+- **DECK // OPTIONS (6 rows)**: `Cram Flagged Cards`, `Cram Weak Cards`, `Timed Mock Exam`, `Deck Settings`, `Reset .rev Progress`, `Unsuspend Cards`.
 
 ## 04 STATS — Unified 5-Tab Analytics
 
@@ -100,20 +116,20 @@ Cycle across all 5 tabs with `Next` / `Prev` / `Page Forward`:
 2. **30D (2/5)**: Rolling 30-day pages & minutes and pages/hour velocity.
 3. **YEAR (3/5)**: 12-month bar chart preserving >30-day history.
 4. **BOOKS (4/5)**: Full `BookLedger` breakdown with finished count, total time/pages, average star rating, omnibus progress, and top books.
-5. **CARDS (5/5)**: Flashcard readiness, retention, deck/card counts, and 7-day study activity.
+5. **CARDS (5/5)**: Dual `STUDY` / `READ` 7-day pulse bars, real `STLG v1` streak, retention %, total reviews, study time, `A/H/G/E` grade bar, deck/card counts, and 7-day study activity chart.
 
 Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or to **Decks** when launched from `03 STUDY`.
 
 ## 05 SYSTEM — Device, Files & Logs
 
 1. **File Transfer** — USB Drive, Wi-Fi upload/sync, Calibre, and OPDS.
-2. **File Browser** — Direct microSD card browsing.
+2. **File Browser** — Direct microSD card browsing (single-pass scan with `[MIXED]` folder badges).
 3. **Display & Theme** — Toggle **Paper Classic** vs **Night Ink** (`FULL_REFRESH` on polarity flip).
 4. **Reader** — Font, margin, spacing, and reading behavior.
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
-7. **Clock** — Set date and time (`lastKnownEpochDay` continuity).
-8. **Diagnostics** — Firmware version (`V1.5.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+7. **Clock** — Set date and time with hold-to-repeat (`420ms`/`120ms`) and `lastKnownEpochDay` continuity.
+8. **Diagnostics** — Firmware version (`V2.0.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
@@ -122,9 +138,9 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 
 ## Night Ink & Paper Classic Polarity
 
+- Every `Activity` declares a single authoritative `PolarityMode` (`HardwareInvert`, `NativePalette`, or `FramebufferInvert`) enforced centrally by `ActivityManager::renderTaskLoop()`.
 - Toggle between **Paper Classic** (`themeId = 0`) and **Night Ink** (`themeId = 1`) from Home Quick Command, `Display & Theme -> Night Mode`, Reader Menu, or Diagnostics; all entry points share a single active theme source with `HALF_REFRESH` / `FULL_REFRESH` on polarity flips.
-- Direct-draw X4C screens paint directly in the active palette with `display.setInverted(false)`.
-- List/Reader views and popups keep consistent Night Ink polarity with zero double-inversion; 2-bit grayscale XTC comic/manga art preserves natural polarity.
+- List/Reader views and popups keep consistent Night Ink polarity with zero double-inversion; 1-bit XTC comic/manga art preserves natural positive polarity.
 
 ## Wi-Fi Sync & Desktop Tools
 
@@ -134,3 +150,5 @@ python tools/sync_x4.py --ip <DEVICE_IP> --decks --books "C:\path\to\books"
 python tools/sync_x4.py --verify --sd-root D:\
 python tools/build_omni_covers.py --books-dir D:\Books --out-dir D:\inkcards\omni_covers
 ```
+
+`sync_x4.py` validates `INKR v2`, `RDST v3`, `BKLD v2`, `X4PR v1`, and `STLG v1` (`study_log.rev`) in memory with IEEE CRC32 checks and includes the parsed 30-day study log inside `sync/study_status.json`.

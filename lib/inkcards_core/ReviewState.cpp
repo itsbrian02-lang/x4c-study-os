@@ -267,9 +267,60 @@ uint32_t ReviewStore::flaggedCount() const {
   return n;
 }
 
+bool ReviewStore::isSuspended(uint32_t cardId) const {
+  const size_t i = lowerBound(cardId);
+  if (i < records_.size() && records_[i].cardId == cardId) {
+    return (records_[i].flags & kRevFlagSuspended) != 0u;
+  }
+  return false;
+}
+
+void ReviewStore::setSuspended(uint32_t cardId, bool suspended) {
+  const size_t i = lowerBound(cardId);
+  if (i < records_.size() && records_[i].cardId == cardId) {
+    if (suspended) {
+      records_[i].flags = static_cast<uint8_t>(records_[i].flags | kRevFlagSuspended);
+    } else {
+      records_[i].flags = static_cast<uint8_t>(records_[i].flags & static_cast<uint8_t>(~kRevFlagSuspended));
+      if (!isStudied(records_[i].sched) && records_[i].flags == 0u) {
+        records_.erase(records_.begin() + static_cast<std::ptrdiff_t>(i));
+      }
+    }
+  } else if (suspended) {
+    records_.insert(records_.begin() + static_cast<std::ptrdiff_t>(i),
+                    ReviewRecord{cardId, CardSchedule{}, kRevFlagSuspended});
+  }
+}
+
+uint32_t ReviewStore::suspendedCount() const {
+  uint32_t n = 0u;
+  for (const auto& rec : records_) {
+    if ((rec.flags & kRevFlagSuspended) != 0u) ++n;
+  }
+  return n;
+}
+
+uint32_t ReviewStore::unsuspendAll() {
+  uint32_t count = 0u;
+  auto it = records_.begin();
+  while (it != records_.end()) {
+    if ((it->flags & kRevFlagSuspended) != 0u) {
+      ++count;
+      it->flags = static_cast<uint8_t>(it->flags & static_cast<uint8_t>(~kRevFlagSuspended));
+      if (!isStudied(it->sched) && it->flags == 0u) {
+        it = records_.erase(it);
+        continue;
+      }
+    }
+    ++it;
+  }
+  return count;
+}
+
 uint32_t ReviewStore::dueCount(uint32_t todayDay) const {
   uint32_t n = 0;
   for (const auto& rec : records_) {
+    if ((rec.flags & kRevFlagSuspended) != 0u) continue;
     if (isDue(rec.sched, todayDay)) ++n;
   }
   return n;

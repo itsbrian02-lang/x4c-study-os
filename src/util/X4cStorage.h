@@ -7,6 +7,7 @@
 #include <ByteStream.h>
 #include <HalStorage.h>
 #include <ReadingStats.h>
+#include <StudyLog.h>
 #include <SystemPrefs.h>
 
 #include <cstddef>
@@ -22,6 +23,8 @@ constexpr char kReadingStatsPath[] = "/inkcards/state/reading_stats.rev";
 constexpr char kReadingStatsBak[] = "/inkcards/state/reading_stats.rev.bak";
 constexpr char kBookLedgerPath[] = "/inkcards/state/books_stats.rev";
 constexpr char kBookLedgerBak[] = "/inkcards/state/books_stats.rev.bak";
+constexpr char kStudyLogPath[] = "/inkcards/state/study_log.rev";
+constexpr char kStudyLogBak[] = "/inkcards/state/study_log.rev.bak";
 
 // Reset HalFile without calling HalFile::close() (avoids impl==nullptr assert & double-close).
 inline void safeClose(HalFile& f) {
@@ -72,6 +75,9 @@ bool saveReadingStats(const inkcards::ReadingStats& stats);
 
 bool loadBookLedger(inkcards::BookLedger& out, bool* outUsedBackup = nullptr);
 bool saveBookLedger(const inkcards::BookLedger& ledger);
+
+bool loadStudyLog(inkcards::StudyLog& out, bool* outUsedBackup = nullptr);
+bool saveStudyLog(const inkcards::StudyLog& log);
 
 uint32_t rtcTodayEpochDay();
 

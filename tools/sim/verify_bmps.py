@@ -13,10 +13,11 @@ SIM_FILES = (
     "01_home.bmp",
     "02_inkcards_front.bmp",
     "03_inkcards_back.bmp",
+    "04_stats_cards.bmp",
 )
 
-WIDTH = 800
-HEIGHT = 480
+WIDTH = 480
+HEIGHT = 800
 HEADER_SIZE = 54
 MIN_DARK_PCT = 0.5
 MAX_DARK_PCT = 60.0
@@ -119,7 +120,7 @@ def main() -> int:
     if baselines_path.is_file() and (asset_dir / "contact_macro.bmp").is_file():
         n = verify_baselines(asset_dir, baselines_path)
         print(f"ALL {n} ASSET BASELINES MATCHED {baselines_path}")
-    print("ALL 3 SIMULATOR BMPS PASSED VISUAL REGRESSION GATE")
+    print("ALL 4 SIMULATOR BMPS PASSED VISUAL REGRESSION GATE")
     return 0
 
 

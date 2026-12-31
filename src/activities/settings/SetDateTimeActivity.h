@@ -11,6 +11,7 @@ class SetDateTimeActivity final : public Activity {
                       HomeMenuItem bootHomeItem = HomeMenuItem::NONE, bool bootCleanRefresh = false,
                       bool bootForceDefaultHome = false);
 
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
   void loop() override;
   void render(RenderLock&& lock) override;

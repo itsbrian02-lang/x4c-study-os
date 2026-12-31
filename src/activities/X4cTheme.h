@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.5.0";
-constexpr char kVersionUpper[] = "V1.5.0";
+constexpr char kVersionStr[] = "v2.0.0";
+constexpr char kVersionUpper[] = "V2.0.0";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 

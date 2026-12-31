@@ -7,12 +7,14 @@ namespace inkcards {
 ClozeResult parseCloze(const std::string& input) {
   ClozeResult res;
   res.maskedPrompt = input;
+  std::string masked;
+  size_t cursor = 0u;
   size_t searchPos = 0u;
   while (searchPos < input.size()) {
     const size_t openPos = input.find("{{c", searchPos);
-    if (openPos == std::string::npos) return res;
+    if (openPos == std::string::npos) break;
     const size_t sep1 = input.find("::", openPos + 3u);
-    if (sep1 == std::string::npos) return res;
+    if (sep1 == std::string::npos) break;
     bool digitsOk = (sep1 > openPos + 3u);
     for (size_t i = openPos + 3u; i < sep1 && digitsOk; ++i) {
       if (input[i] < '0' || input[i] > '9') digitsOk = false;
@@ -22,7 +24,7 @@ ClozeResult parseCloze(const std::string& input) {
       continue;
     }
     const size_t closePos = input.find("}}", sep1 + 2u);
-    if (closePos == std::string::npos) return res;
+    if (closePos == std::string::npos) break;
 
     const std::string inner = input.substr(sep1 + 2u, closePos - (sep1 + 2u));
     if (inner.empty()) {
@@ -42,12 +44,30 @@ ClozeResult parseCloze(const std::string& input) {
       searchPos = closePos + 2u;
       continue;
     }
-    res.answerText = std::move(ans);
-    res.clozeHint = std::move(hint);
-    const std::string placeholder = res.clozeHint.empty() ? "[...]" : ("[" + res.clozeHint + "]");
-    res.maskedPrompt = input.substr(0u, openPos) + placeholder + input.substr(closePos + 2u);
+    if (!res.hasCloze) {
+      res.answerText = ans;
+      res.clozeHint = hint;
+    } else {
+      res.answerText += " / ";
+      res.answerText += ans;
+      if (res.clozeHint.empty() && !hint.empty()) res.clozeHint = hint;
+    }
+    masked.append(input, cursor, openPos - cursor);
+    if (hint.empty()) {
+      masked += "[...]";
+    } else {
+      masked += '[';
+      masked += hint;
+      masked += ']';
+    }
+    cursor = closePos + 2u;
+    searchPos = cursor;
     res.hasCloze = true;
-    return res;
+    if (res.clozeCount < 255u) res.clozeCount = static_cast<uint8_t>(res.clozeCount + 1u);
+  }
+  if (res.hasCloze) {
+    masked.append(input, cursor, input.size() - cursor);
+    res.maskedPrompt = std::move(masked);
   }
   return res;
 }

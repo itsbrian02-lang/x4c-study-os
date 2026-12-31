@@ -34,6 +34,7 @@ class SettingsListActivity final : public UiListActivity {
  public:
   explicit SettingsListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                 SettingsSection openSection = SettingsSection::End);
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

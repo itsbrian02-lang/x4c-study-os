@@ -22,6 +22,7 @@
 #include "Session.h"
 #include "Sm2.h"
 #include "StudyEngine.h"
+#include "StudyLog.h"
 #include "SystemPrefs.h"
 #include "TimeUtil.h"
 #include "Utf8Util.h"
@@ -1710,6 +1711,146 @@ void testV13CoreRegressions() {
   }
 }
 
+void testStudyLog() {
+  inkcards::StudyLog log;
+  log.recordReview(20800u, inkcards::GRADE_GOOD, 40u);
+  log.recordReview(20800u, inkcards::GRADE_AGAIN, 35u);
+  log.recordReview(20800u, inkcards::GRADE_EASY, 999u);  // clamped to 300s
+  TEST_CHECK(log.lastStudyDay == 20800u);
+  TEST_CHECK(log.totalReviews == 3u);
+  TEST_CHECK(log.totalStudySeconds == 375u && log.todayStudySeconds == 375u);
+  TEST_CHECK(log.streakDays == 1u && log.bestStreakDays == 1u);
+  TEST_CHECK(log.gradeCounts[inkcards::GRADE_AGAIN] == 1u);
+  TEST_CHECK(log.gradeCounts[inkcards::GRADE_GOOD] == 1u);
+  TEST_CHECK(log.gradeCounts[inkcards::GRADE_EASY] == 1u);
+  TEST_CHECK(log.reviewsPerDay30[29] == 3u && log.studyMinsPerDay30[29] == 6u);
+  TEST_CHECK(log.retentionPercent() == 66u);
+
+  // Consecutive day bumps streak and shifts rolling 30-day window left by 1.
+  log.recordReview(20801u, inkcards::GRADE_HARD, 120u);
+  TEST_CHECK(log.streakDays == 2u && log.bestStreakDays == 2u);
+  TEST_CHECK(log.reviewsPerDay30[28] == 3u && log.reviewsPerDay30[29] == 1u);
+  TEST_CHECK(log.studyMinsPerDay30[28] == 6u && log.studyMinsPerDay30[29] == 2u);
+  TEST_CHECK(log.reviewsLast7Days() == 4u && log.reviewsLast30Days() == 4u);
+  TEST_CHECK(log.studyMinutesLast30Days() == 8u);
+
+  // Exact 176-byte serialization + CRC32 verification + .bak fallback.
+  inkcards::MemoryWriter mw;
+  TEST_CHECK(log.save(mw));
+  TEST_CHECK(mw.bytes().size() == inkcards::StudyLog::expectedSerializedSize());
+  TEST_CHECK(mw.bytes().size() == 176u);
+  inkcards::MemoryReader mr(mw.bytes());
+  TEST_CHECK(inkcards::StudyLog::verifyCrc(mr));
+  inkcards::StudyLog loaded;
+  TEST_CHECK(loaded.load(mr));
+  TEST_CHECK(loaded.totalReviews == 4u && loaded.streakDays == 2u && loaded.bestStreakDays == 2u);
+  TEST_CHECK(loaded.totalStudySeconds == 495u && loaded.reviewsPerDay30[28] == 3u);
+
+  std::vector<uint8_t> bad = mw.bytes();
+  bad[20] ^= 0xFFu;
+  inkcards::MemoryReader badR(bad);
+  inkcards::MemoryReader bakR(mw.bytes());
+  inkcards::StudyLog rec;
+  bool usedBak = false;
+  TEST_CHECK(inkcards::StudyLog::loadWithBackup(badR, &bakR, rec, usedBak));
+  TEST_CHECK(usedBak && rec.totalReviews == 4u && rec.bestStreakDays == 2u);
+
+  // Dual corruption fails cleanly.
+  std::vector<uint8_t> badBak(20u, 0x00u);
+  inkcards::MemoryReader badBakR(badBak);
+  TEST_CHECK(!inkcards::StudyLog::loadWithBackup(badR, &badBakR, rec, usedBak));
+
+  // Rollover past 2 days resets streakDays while preserving bestStreakDays.
+  loaded.rolloverToDay(20805u);
+  TEST_CHECK(loaded.streakDays == 0u && loaded.bestStreakDays == 2u && loaded.todayStudySeconds == 0u);
+  TEST_CHECK(loaded.reviewsPerDay30[25] == 1u && loaded.reviewsPerDay30[24] == 3u);
+  loaded.rolloverToDay(20840u);
+  TEST_CHECK(loaded.reviewsLast30Days() == 0u && loaded.studyMinutesLast30Days() == 0u);
+}
+
+void testV20StudyFeatures() {
+  // Multi-cloze parsing (plus single-cloze compatibility and mixed invalid token).
+  {
+    const auto multi = inkcards::parseCloze("{{c1::Paris::city}} is in {{c2::France}}");
+    TEST_CHECK(multi.hasCloze);
+    TEST_CHECK(multi.clozeCount == 2u);
+    TEST_CHECK(multi.maskedPrompt == "[city] is in [...]");
+    TEST_CHECK(multi.answerText == "Paris / France");
+    TEST_CHECK(multi.clozeHint == "city");
+
+    const auto single = inkcards::parseCloze("Water boils at {{c1::100C}}.");
+    TEST_CHECK(single.hasCloze && single.clozeCount == 1u);
+    TEST_CHECK(single.maskedPrompt == "Water boils at [...].");
+    TEST_CHECK(single.answerText == "100C");
+
+    const auto mixed = inkcards::parseCloze("Ignore {{cX::bad}} and mask {{c1::good}}!");
+    TEST_CHECK(mixed.hasCloze && mixed.clozeCount == 1u);
+    TEST_CHECK(mixed.maskedPrompt == "Ignore {{cX::bad}} and mask [...]!");
+    TEST_CHECK(mixed.answerText == "good");
+  }
+
+  // Leech detection & INKR v2 suspend flag compatibility.
+  {
+    inkcards::CardSchedule cs;
+    cs.lapses = 7u;
+    TEST_CHECK(!inkcards::ReviewStore::isLeech(cs));
+    cs.lapses = 8u;
+    TEST_CHECK(inkcards::ReviewStore::isLeech(cs));
+
+    inkcards::ReviewStore st;
+    st.upsert(10u, cs);
+    st.setFlagged(10u, true);
+    st.setSuspended(10u, true);
+    st.setSuspended(20u, true);
+    TEST_CHECK(st.isFlagged(10u) && st.isSuspended(10u) && st.isSuspended(20u));
+    TEST_CHECK(st.suspendedCount() == 2u);
+    TEST_CHECK(st.dueCount(100u) == 0u);
+
+    // Round-trip through INKR v2 preserves both Flagged (bit 0) and Suspended (bit 1).
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(st.save(mw));
+    inkcards::MemoryReader mr(mw.bytes());
+    inkcards::ReviewStore loaded;
+    TEST_CHECK(loaded.load(mr));
+    TEST_CHECK(loaded.isFlagged(10u) && loaded.isSuspended(10u) && loaded.isSuspended(20u));
+    TEST_CHECK(loaded.suspendedCount() == 2u);
+
+    // unsuspendAll clears suspended bit, keeps studied/flagged records, erases bare unstudied record 20u.
+    const uint32_t freed = loaded.unsuspendAll();
+    TEST_CHECK(freed == 2u && loaded.suspendedCount() == 0u);
+    TEST_CHECK(loaded.isFlagged(10u) && loaded.find(10u) != nullptr);
+    TEST_CHECK(loaded.find(20u) == nullptr);
+  }
+
+  // Session::build() skips suspended cards in standard/flagged/weak modes; suspendCurrent advances queue.
+  {
+    auto deckBytes = makeDeckBytes("SuspendDeck", 1u, {{"Q1", "A1"}, {"Q2", "A2"}, {"Q3", "A3"}});
+    inkcards::MemoryReader mr(deckBytes);
+    inkcards::DeckReader dr(mr);
+    TEST_CHECK(dr.open() && dr.cardCount() == 3u);
+    uint32_t cid0 = 0u, cid1 = 0u, cid2 = 0u;
+    TEST_CHECK(dr.readCardId(0u, cid0) && dr.readCardId(1u, cid1) && dr.readCardId(2u, cid2));
+    inkcards::ReviewStore st;
+    st.setFlagged(cid0, true);
+    st.setFlagged(cid1, true);
+    st.setSuspended(cid1, true);
+
+    inkcards::SessionConfig cfg;
+    cfg.newCardsPerDay = 10u;
+    inkcards::Session sess(dr, st, cfg);
+    TEST_CHECK(sess.build(500u));
+    TEST_CHECK(sess.queueSize() == 2u);
+    TEST_CHECK(sess.currentCardId() == cid0);
+    sess.suspendCurrent();
+    TEST_CHECK(sess.hasCurrent() && sess.currentCardId() == cid2);
+
+    inkcards::SessionConfig fcfg;
+    fcfg.flaggedOnly = true;
+    inkcards::Session fsess(dr, st, fcfg);
+    TEST_CHECK(fsess.build(500u) && fsess.queueSize() == 1u && fsess.currentCardId() == cid0);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1734,6 +1875,8 @@ int main(int argc, char** argv) {
   testSanitizeYearlyBucketsPreservesHistory();
   testOmnibusActivePartAndHash();
   testV13CoreRegressions();
+  testStudyLog();
+  testV20StudyFeatures();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

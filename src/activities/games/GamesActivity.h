@@ -142,6 +142,7 @@ class GamesActivity final : public Activity {
   explicit GamesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                          LaunchMode mode = LaunchMode::ReadShelf)
       : Activity("Games", renderer, mappedInput), launchMode(mode) {}
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

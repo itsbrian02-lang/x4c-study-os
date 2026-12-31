@@ -183,6 +183,21 @@ void SimDisplay::drawRect(int x, int y, int w, int h, int thickness, bool black)
   fillRect(x + w - thickness, y, thickness, h, black);
 }
 
+void SimDisplay::drawCircle(int cx, int cy, int radius, int thickness, bool black) {
+  if (radius <= 0 || thickness <= 0) return;
+  const int inner = (radius > thickness) ? (radius - thickness) : 0;
+  const int inner2 = inner * inner;
+  const int outer2 = radius * radius;
+  for (int dy = -radius; dy <= radius; ++dy) {
+    for (int dx = -radius; dx <= radius; ++dx) {
+      const int d2 = dx * dx + dy * dy;
+      if (d2 >= inner2 && d2 <= outer2) {
+        setPixel(cx + dx, cy + dy, black);
+      }
+    }
+  }
+}
+
 int SimDisplay::textWidth(const std::string& text, int scale) const {
   if (text.empty() || scale <= 0) return 0;
   return static_cast<int>(text.size()) * (6 * scale) - scale;

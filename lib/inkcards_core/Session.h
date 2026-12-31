@@ -49,6 +49,9 @@ class Session {
   void practiceNext() {
     if (hasCurrent()) ++pos_;
   }
+  void suspendCurrent() {
+    if (hasCurrent()) ++pos_;
+  }
 
   uint32_t queueSize() const { return static_cast<uint32_t>(queue_.size()); }
 

@@ -133,6 +133,7 @@ class HomeActivity final : public Activity {
       : Activity("Home", renderer, mappedInput),
         initialMenuItem(initialMenuItemValue),
         cleanInitialRefresh(cleanInitialRefresh) {}
+  PolarityMode polarityMode() const override { return PolarityMode::NativePalette; }
   void onEnter() override;
   void onExit() override;
   void loop() override;

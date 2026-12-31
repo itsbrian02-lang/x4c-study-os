@@ -99,9 +99,9 @@ void ActivityManager::renderTaskLoop() {
     RenderLock lock;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
-      // Night mode is a global output polarity applied to every activity.
-      // Native-palette X4C screens and UiListActivity override to false.
-      display.setInverted(x4c::cachedThemeId() == 1u);
+      // Single authoritative output-polarity contract per activity.
+      display.setInverted(currentActivity->polarityMode() == Activity::PolarityMode::HardwareInvert &&
+                          x4c::cachedThemeId() == 1u);
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
