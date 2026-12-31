@@ -8,8 +8,8 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.4.0";
-constexpr char kVersionUpper[] = "V1.4.0";
+constexpr char kVersionStr[] = "v1.5.0";
+constexpr char kVersionUpper[] = "V1.5.0";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
 
@@ -56,10 +56,6 @@ void drawPulsePair(const GfxRenderer& r, int x, int y, int w, int h, const char*
                    const uint32_t rightVals[7], const Palette& p, int fontSmall);
 void drawSleepModalStrip(const GfxRenderer& r, int fontTitle, int fontSub, const char* message, const Palette& p);
 void drawDiamond(const GfxRenderer& r, int cx, int cy, int halfSize, bool ink);
-void drawHomeStatusBar(const GfxRenderer& r, int width, int barBottom, const char* leftBold, const char* leftMuted,
-                       const char* centerText, const char* rightText, bool showBattery, uint16_t battPct,
-                       const Palette& p, int fontBold, int fontSmall, int sidePad = kEdgeMargin,
-                       const char* clockOverride = nullptr);
 void drawHomeFooterBar(const GfxRenderer& r, int width, int height, int barH, const char* const labels[4],
                        const Palette& p, int fontId, bool boldFirst);
 void formatArticleStrippedMonogram(const std::string& title, char out[3]);
@@ -85,7 +81,6 @@ void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* i
 }  // namespace chrome
 
 uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct);
-bool resolveOmnibusCoverPath(const char* sdBookPath, uint8_t activePart, char* outBuf, size_t outSize);
 // Reads /inkcards/omnibus/<hash>.breaks (line 1 = subCount, lines 2..N+1 = sub-book titles).
 // Returns subCount (>= 2) when present and valid, else 0. If activePart >= 1 and a non-empty
 // title line exists for that 1-indexed part, writes it to outTitle.
@@ -107,12 +102,6 @@ bool streamPlateScaledBin(const GfxRenderer& r, const char* path, int srcW, int 
                           int boxLeft, int boxW, int bandY, int bandH, bool ink, bool drawBit);
 // Preloads active-theme UI engraving plates into PSRAM (no-op without BOARD_HAS_PSRAM) for 0 SD reads in render().
 void warmUiPlates(bool isNight);
-void fillPlateQuad(const GfxRenderer& r, const PlateQuadPt pts[4], bool ink);
-// Projects a real EPUB cover Bitmap onto the exact 4 corner points (tl, tr, br, bl) of a 3D plate's front board.
-bool projectCoverOntoQuad(const GfxRenderer& r, const char* bmpPath, const PlateQuadPt quad[4], const Palette& p);
-// Draws a crisp gilt-bordered clothbound title medallion inside an engraved 3D plate's front board.
-void drawCoverFallbackOnQuad(const GfxRenderer& r, const char* title, const PlateQuadPt quad[4], const Palette& p,
-                             int fontSmall);
 // Renders an antique uppercase title (perspective-tilted to match the engraved 3D leather cover)
 // directly inside the title bed of home_book/shelf_book plates.
 // titleInk=false is physical white ink (dark editions 0/2/3); titleInk=true is physical black ink (ivory edition 1).

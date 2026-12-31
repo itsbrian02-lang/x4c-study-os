@@ -428,9 +428,8 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
   if (bookHash != 0u) {
     const size_t credits = ledger.totalFinishedCredits();
     st.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
-    if (ledger.recordCount() > st.booksStarted) {
-      st.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
-    }
+    // Sync booksStarted directly to BookLedger record count so reboots never drift upward.
+    st.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
     if (newlySubFinished > 0u || newlyFinished) st.lastFinishedBookHash = bookHash;
     (void)x4c::saveBookLedger(ledger);
   }

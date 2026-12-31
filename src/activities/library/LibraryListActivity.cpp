@@ -624,13 +624,13 @@ void LibraryListActivity::showShelfRowOptions(const int entry) {
     requestUpdate();
   };
   const char* READ_OPTS[] = {tr(STR_OPEN), "Rate Book (1-5*)", "Move to Library", tr(STR_LIBRARY_REBUILD)};
-  const char* LIB_OPTS_GRP[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", "Collapse Groups",
+  const char* LIB_OPTS_GRP[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", "Collapse Groups", tr(STR_DELETE),
                                 tr(STR_LIBRARY_REBUILD)};
   const char* LIB_OPTS_DEL[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", tr(STR_DELETE),
                                 tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
   const char* const* opts = inRead ? READ_OPTS : (canCollapse ? LIB_OPTS_GRP : LIB_OPTS_DEL);
-  const int optCount = inRead ? 4 : 5;
+  const int optCount = inRead ? 4 : (canCollapse ? 6 : 5);
   optionPopup.show(inRead ? "READ" : tr(STR_LIBRARY), title.c_str(), opts, optCount, 0,
                    [this, entry, path, title, inRead, canCollapse, promptRateBook](const int choice) {
                      swallowHeldReleases();
@@ -652,6 +652,11 @@ void LibraryListActivity::showShelfRowOptions(const int entry) {
                        else
                          promptDeleteBookByPath(path, title);
                      } else if (!inRead && choice == 4) {
+                       if (canCollapse)
+                         promptDeleteBookByPath(path, title);
+                       else
+                         promptRebuildIndex();
+                     } else if (!inRead && choice == 5 && canCollapse) {
                        promptRebuildIndex();
                      }
                    });
@@ -1760,11 +1765,7 @@ void LibraryListActivity::drawHoldHelp() const {
   else if (!tabsFocused() && groupsCollapsed && !degraded)
     help = "Hold Filter: Views / Shelf";
   else if (!tabsFocused() && !groupsCollapsed && listCount() > 0)
-    help = tr(STR_LIBRARY_HOLD_OPTIONS);  // hold opens Mark as Read / Move to Library menu
-  else if (!tabsFocused() && !groupsCollapsed && deleteEligible() && listCount() > 0)
-    help = tr(STR_HOLD_OPEN_TO_DELETE);
-  else if (!tabsFocused() && !groupsCollapsed && groupable())
-    help = tr(STR_LIBRARY_HOLD_GROUPS);
+    help = tr(STR_LIBRARY_HOLD_OPTIONS);  // hold opens Mark as Read / Move to Library / Delete menu
   if (!help) return;
 
   constexpr int kBooksFooterH = 52;

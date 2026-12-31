@@ -1,4 +1,5 @@
 #include "FrontlightPanelActivity.h"
+#if FREEINK_CAP_TOUCH || FREEINK_CAP_FRONTLIGHT
 
 #include <BlePageTurner.h>
 #include <FreeInkUIIcon.h>
@@ -456,3 +457,4 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   renderer.displayBuffer(cleanRefreshPending ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   cleanRefreshPending = false;
 }
+#endif

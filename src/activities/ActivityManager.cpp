@@ -32,13 +32,17 @@
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
+#if CROSSPOINT_DESSEN_APPS
 #include "plugins/PluginCatalogActivity.h"
+#endif
 #include "reader/ReaderActivity.h"
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
 #include "util/BmpViewerActivity.h"
+#if FREEINK_CAP_TOUCH || FREEINK_CAP_FRONTLIGHT
 #include "util/FrontlightPanelActivity.h"
+#endif
 #if CROSSPOINT_DESSEN_APPS
 #include "plugins/DessenAppActivity.h"
 #include "util/PluginEvents.h"
@@ -188,12 +192,14 @@ void ActivityManager::loop() {
       // The header back button shares this band; its taps stay Back.
       statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
     }
+#if FREEINK_CAP_TOUCH || FREEINK_CAP_FRONTLIGHT
     if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       return;
     }
+#endif
 
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
     currentActivity->loop();
@@ -438,7 +444,11 @@ void ActivityManager::goToBrowser() {
 }
 
 void ActivityManager::goToPlugins() {
+#if CROSSPOINT_DESSEN_APPS
   replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
+#else
+  goHome();
+#endif
 }
 
 bool ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {

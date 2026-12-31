@@ -1,4 +1,5 @@
 #include "PluginHubInstallActivity.h"
+#if CROSSPOINT_DESSEN_APPS
 
 #include <HalStorage.h>
 #include <Logging.h>
@@ -163,3 +164,4 @@ void PluginHubInstallActivity::buildScreen(UiScreen& screen) {
     catalogCenteredBlock(screen, {{tr(STR_PLUGIN_HUB_INSTALLED), true}, {tr(STR_PLUGIN_HUB_INSTALLED_HINT)}});
   }
 }
+#endif

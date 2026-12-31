@@ -476,6 +476,7 @@ static bool joinWifiForSleep(const bool showPopup) {
   return true;
 }
 
+#if CROSSPOINT_DESSEN_APPS
 constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
 
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
@@ -527,6 +528,7 @@ static void deliverSleepPluginEvents(const bool allowNetwork, const bool preserv
   }
   if (joinWifiForSleep(true)) pluginevents::drain(&renderer, 4, SLEEP_DRAIN_LIMITS);
 }
+#endif
 
 // Sync On Sleep: syncs the book the reader was showing. Runs after the sleep
 // screen is up, so the reader's memory is free and nothing is drawn afterwards.
@@ -623,7 +625,12 @@ void enterDeepSleep(bool fromTimeout = false) {
       isQuickResumeSleep ||
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM ||
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT;
+#if CROSSPOINT_DESSEN_APPS
   deliverSleepPluginEvents(bluetoothStopped, preserveSleepFrame);
+#else
+  (void)bluetoothStopped;
+  activityManager.prepareForSleep(preserveSleepFrame);
+#endif
 
   // Every sleep mode leaves a complete retained frame on the e-ink panel. Keep
   // it visible until the first useful reader or home paint replaces it.
@@ -822,7 +829,9 @@ void setup() {
   LCP_PASSPHRASES.loadFromFile();
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
+#if CROSSPOINT_DESSEN_APPS
   pluginevents::refreshSubscriptions();
+#endif
   // Seed the system clock from the battery-backed RTC: on RTC boards it is the
   // only real clock across power-off, and time() is what plugin event
   // timestamps, TLS and file dates read. Placed before trustedtime::init(),

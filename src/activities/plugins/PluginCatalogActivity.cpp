@@ -1,4 +1,5 @@
 #include "PluginCatalogActivity.h"
+#if CROSSPOINT_DESSEN_APPS
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -2056,3 +2057,4 @@ void PluginCatalogActivity::releaseRows() {
   closeRouting();
   rowsDirty = true;
 }
+#endif
