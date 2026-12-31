@@ -42,6 +42,8 @@ class SetDateTimeActivity final : public Activity {
   int day_ = 27;
   int hour_ = 12;
   int minute_ = 0;
+  int repeatSlot_ = -1;
+  uint32_t repeatNextMs_ = 0u;
   const char* errorMsg_ = nullptr;
 
   void seedInitialDateTime();

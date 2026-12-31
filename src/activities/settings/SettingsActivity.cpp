@@ -138,8 +138,10 @@ void SettingsActivity::rebuildSettings() {
     if (target == section) settings.push_back(SettingInfo::Action(name, action));
   };
 
+#if !defined(FREEINK_DEVICE_X4CLASSIC) || !FREEINK_DEVICE_X4CLASSIC
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
+#endif
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
 #if CROSSPOINT_DESSEN_APPS
   addAction(SettingsSection::Display, StrId::STR_HOME_LAUNCHER, SettingAction::HomeApp);
@@ -221,7 +223,9 @@ void SettingsActivity::rebuildSettings() {
   }
   addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
+#if CROSSPOINT_DESSEN_APPS
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
+#endif
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
   // asset isn't published yet just report no update available. The Picco's

@@ -8,10 +8,15 @@
 
 namespace x4c {
 
-constexpr char kVersionStr[] = "v1.3.0";
-constexpr char kVersionUpper[] = "V1.3.0";
+constexpr char kVersionStr[] = "v1.4.0";
+constexpr char kVersionUpper[] = "V1.4.0";
 constexpr int kEdgeMargin = 20;
 constexpr int kHeaderH = 44;
+
+// Process-wide panel refresh telemetry for Diagnostics (lock-free, zero heap).
+void noteDisplayRefresh(bool full);
+uint32_t partialRefreshCount();
+uint32_t fullRefreshCount();
 
 // Unified 2-theme palette derived from persisted SystemPrefs::themeId:
 //   0 = Paper Classic (black ink on white paper)

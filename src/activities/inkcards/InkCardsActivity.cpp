@@ -1993,9 +1993,11 @@ void InkCardsActivity::render(RenderLock&&) {
   lastRenderedStatsTab = (screen == Screen::Stats) ? statsTab : 0xFFu;
   if ((refreshEvery > 0 && flipsSinceFullRefresh >= refreshEvery) || themeChanged || statsTabChanged) {
     flipsSinceFullRefresh = 0;
+    x4c::noteDisplayRefresh(true);
     renderer.displayBuffer((themeChanged || statsTabChanged) ? HalDisplay::HALF_REFRESH : HalDisplay::FULL_REFRESH);
   } else {
     ++flipsSinceFullRefresh;
+    x4c::noteDisplayRefresh(false);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 }

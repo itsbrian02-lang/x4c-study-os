@@ -112,15 +112,22 @@ void NetworkModeSelectionActivity::render(RenderLock&&) {
   renderer.clearScreen(p.bgByte);
   drawChrome();
   const int rowH = 74;
-  int y = x4c::kHeaderH + 10;
-  for (int i = 0; i < rowCount_; ++i) {
+  const int topY = x4c::kHeaderH + 10;
+  const int availH = std::max(rowH, screenH - topY - 52);
+  const int visRows = std::max(1, availH / rowH);
+  const int maxStart = std::max(0, rowCount_ - visRows);
+  const int startIdx = std::max(0, std::min(nav.selected - visRows / 2, maxStart));
+  int y = topY;
+  for (int i = startIdx; i < rowCount_ && i < startIdx + visRows; ++i) {
     char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
     const char* badge = (rowModes_[i] == NetworkMode::USB_DRIVE) ? "FAST" : nullptr;
     x4c::chrome::drawMenuRow(renderer, 0, y, screenW, rowH, idxBuf, rowItems_[i].label, rowItems_[i].subtitle, badge,
                              nav.selected == i, p, UI_10_FONT_ID, SMALL_FONT_ID);
     y += rowH;
   }
-  x4c::chrome::drawFooter(renderer, screenW, screenH, 52, "Back", "Select", "Up", "Down", p, SMALL_FONT_ID);
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  x4c::chrome::drawFooter(renderer, screenW, screenH, 52, labels.btn1, labels.btn2, labels.btn3, labels.btn4, p,
+                          SMALL_FONT_ID);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 

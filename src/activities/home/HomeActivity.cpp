@@ -1357,6 +1357,7 @@ void HomeActivity::render(RenderLock&&) {
   const bool themeChanged = (lastRenderedThemeId != 0xFFu && lastRenderedThemeId != homeThemeId);
   const bool wantFull = themeChanged || forceFullRefreshOnce;
   forceFullRefreshOnce = false;
+  x4c::noteDisplayRefresh(wantFull || (cleanInitialRefresh && !firstRenderDone));
   renderer.displayBuffer(wantFull ? HalDisplay::FULL_REFRESH
                                   : ((cleanInitialRefresh && !firstRenderDone) ? HalDisplay::HALF_REFRESH
                                                                                : HalDisplay::FAST_REFRESH));

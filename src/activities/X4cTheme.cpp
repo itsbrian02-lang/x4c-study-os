@@ -8,6 +8,7 @@
 #include <Utf8Util.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,9 @@ namespace x4c {
 
 namespace {
 
+std::atomic<uint32_t> g_partialRefreshes{0u};
+std::atomic<uint32_t> g_fullRefreshes{0u};
+
 std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* src, int maxW,
                                  EpdFontFamily::Style style) {
   std::string s = src ? src : "";
@@ -39,6 +43,17 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 }
 
 }  // namespace
+
+void noteDisplayRefresh(bool full) {
+  if (full) {
+    g_fullRefreshes.fetch_add(1u, std::memory_order_relaxed);
+  } else {
+    g_partialRefreshes.fetch_add(1u, std::memory_order_relaxed);
+  }
+}
+
+uint32_t partialRefreshCount() { return g_partialRefreshes.load(std::memory_order_relaxed); }
+uint32_t fullRefreshCount() { return g_fullRefreshes.load(std::memory_order_relaxed); }
 
 void drawBracketFrame(const GfxRenderer& r, int x, int y, int w, int h, int arm, int thick, bool ink) {
   if (w <= 0 || h <= 0 || arm <= 0 || thick <= 0) return;

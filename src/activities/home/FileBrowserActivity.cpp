@@ -94,10 +94,10 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
       basepath(initialPath.empty() ? "/" : std::move(initialPath)) {}
 
 namespace {
-uint8_t s_fbSortMode = 0u;  // 0=NAME, 1=SIZE, 2=FLAT
+uint8_t s_fbSortMode = 0u;  // 0=NAME, 1=SIZE, 2=MIXED
 const char* fbSortTag() {
   if (s_fbSortMode == 1u) return " [SIZE]";
-  if (s_fbSortMode == 2u) return " [FLAT]";
+  if (s_fbSortMode == 2u) return " [MIXED]";
   return " [NAME]";
 }
 }  // namespace
@@ -123,63 +123,49 @@ void FileBrowserActivity::loadFiles() {
     return;
   }
 
-  size_t entryCount = 0;
-  for (auto file = root.openNextFile(); file; file = root.openNextFile()) ++entryCount;
-  root.rewindDirectory();
-  nextFiles.reserve(entryCount);
-
+  std::vector<std::pair<std::string, uint64_t>> entries;
   for (auto file = root.openNextFile(); file; file = root.openNextFile()) {
     file.getName(fileNameBuffer.get(), NAME_BUFFER_SIZE);
     const bool isDirectory = file.isDirectory();
+    const uint64_t entrySize = isDirectory ? 0u : static_cast<uint64_t>(file.size());
+    x4c::safeClose(file);
     if ((!SETTINGS.showHiddenFiles && fileNameBuffer[0] == '.') ||
         strcmp(fileNameBuffer.get(), "System Volume Information") == 0) {
       continue;
     }
 
     if (isDirectory) {
-      nextFiles.emplace_back(std::string(fileNameBuffer.get()) + "/");
+      entries.emplace_back(std::string(fileNameBuffer.get()) + "/", 0u);
     } else {
       std::string_view filename{fileNameBuffer.get()};
       if (mode == Mode::PickFirmware) {
         if (FsHelpers::checkFileExtension(filename, ".bin")) {
-          nextFiles.emplace_back(filename);
+          entries.emplace_back(std::string(filename), entrySize);
         }
       } else if (FsHelpers::hasReflowableBookExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
                  FsHelpers::hasImageExtension(filename)) {
-        nextFiles.emplace_back(filename);
+        entries.emplace_back(std::string(filename), entrySize);
       }
     }
   }
   x4c::safeClose(root);
   const uint8_t sortMode = s_fbSortMode;
+  nextFiles.reserve(entries.size());
   if (sortMode == 0u) {
+    for (auto& pair : entries) nextFiles.push_back(std::move(pair.first));
     FsHelpers::sortFileList(nextFiles);
   } else if (sortMode == 2u) {
+    for (auto& pair : entries) nextFiles.push_back(std::move(pair.first));
     std::sort(nextFiles.begin(), nextFiles.end(), [](const std::string& a, const std::string& b) { return a < b; });
   } else {
-    std::vector<std::pair<std::string, uint64_t>> sized;
-    sized.reserve(nextFiles.size());
-    for (const auto& name : nextFiles) {
-      uint64_t sz = 0u;
-      if (!name.empty() && name.back() != '/') {
-        std::string full = basepath;
-        if (full.back() != '/') full += '/';
-        full += name;
-        HalFile sf;
-        if (Storage.openFileForRead("FB", full, sf) && sf) sz = static_cast<uint64_t>(sf.size());
-        x4c::safeClose(sf);
-      }
-      sized.emplace_back(name, sz);
-    }
-    std::sort(sized.begin(), sized.end(), [](const auto& a, const auto& b) {
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
       const bool ad = !a.first.empty() && a.first.back() == '/';
       const bool bd = !b.first.empty() && b.first.back() == '/';
       if (ad != bd) return ad;
       if (!ad && a.second != b.second) return a.second > b.second;
       return a.first < b.first;
     });
-    nextFiles.clear();
-    for (auto& pair : sized) nextFiles.push_back(std::move(pair.first));
+    for (auto& pair : entries) nextFiles.push_back(std::move(pair.first));
   }
   files.swap(nextFiles);
   prewarmedStart = -1;
@@ -470,6 +456,11 @@ void FileBrowserActivity::deleteSelected() {
     LOG_DBG("FileBrowser", "Attempting to delete: %s", fullPath.c_str());
     if (!removeDirFile(fullPath)) {
       LOG_ERR("FileBrowser", "Failed to delete: %s", fullPath.c_str());
+      const char* okOpts[] = {"OK"};
+      RenderLock lock(*this);
+      optionPopup.show("Delete Failed", "Could not remove item from SD card.", okOpts, 1, 0, [](int) {});
+      lock.unlock();
+      requestUpdate();
       return;
     }
 
@@ -555,6 +546,11 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     LOG_ERR("FileBrowser", "Failed to rename file: %s -> %s", oldPath.c_str(), newPath.c_str());
     rollBackStatePath(oldBookmarkPath, newBookmarkPath, bookmarksMoved);
     rollBackStatePath(oldCachePath, newCachePath, cacheMoved);
+    const char* okOpts[] = {"OK"};
+    RenderLock lock(*this);
+    optionPopup.show("Rename Failed", "Could not rename file on SD card.", okOpts, 1, 0, [](int) {});
+    lock.unlock();
+    requestUpdate();
     return;
   }
 

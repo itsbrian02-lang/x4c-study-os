@@ -58,5 +58,6 @@ void BootActivity::onEnter() {
   const std::string pctLbl = std::to_string(battPct > 100u ? 100u : battPct) + "%";
   renderer.drawCenteredText(SMALL_FONT_ID, jointCy + 28, pctLbl.c_str(), p.ink, EpdFontFamily::REGULAR);
 
+  x4c::noteDisplayRefresh(true);
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);
 }

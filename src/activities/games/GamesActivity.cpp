@@ -478,7 +478,7 @@ void GamesActivity::loadHighlights() {
       x4c::readFileAll("GAM", "/sync/highlights.md.bak", raw, 32768u)) {
     highlightsContent.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
   } else {
-    highlightsContent = "No highlights yet.\nHold Left (0.9s) while reading to bookmark a highlight.";
+    highlightsContent = "No highlights yet.\nHold Left (0.65s) while reading to bookmark a highlight.";
   }
   highlightsOffset = 0u;
 }
@@ -582,14 +582,36 @@ void GamesActivity::refreshDiagnosticsAssets(bool scanFreeSpace) {
     fdir = Storage.open("/fonts");
   }
   if (fdir && fdir.isDirectory()) {
+    auto isFontFile = [](const char* n) -> bool {
+      return endsWithCi(n, ".xtf") || endsWithCi(n, ".ttf") || endsWithCi(n, ".otf") || endsWithCi(n, ".cpfont");
+    };
     for (HalFile entry = fdir.openNextFile(); entry; entry = fdir.openNextFile()) {
       char fbuf[128] = {};
       entry.getName(fbuf, sizeof(fbuf));
       const bool isDir = entry.isDirectory();
       x4c::safeClose(entry);
-      if (!isDir && fbuf[0] != '.' && endsWithCi(fbuf, ".xtf")) {
-        ++diagFontsCount;
+      if (fbuf[0] == '\0' || fbuf[0] == '.') continue;
+      if (!isDir) {
+        if (isFontFile(fbuf)) ++diagFontsCount;
+        continue;
       }
+      const std::string subPath = std::string("/Fonts/") + fbuf;
+      HalFile sdir = Storage.open(subPath.c_str());
+      if (!sdir || !sdir.isDirectory()) {
+        x4c::safeClose(sdir);
+        const std::string subLow = std::string("/fonts/") + fbuf;
+        sdir = Storage.open(subLow.c_str());
+      }
+      if (sdir && sdir.isDirectory()) {
+        for (HalFile sub = sdir.openNextFile(); sub; sub = sdir.openNextFile()) {
+          char sbuf[128] = {};
+          sub.getName(sbuf, sizeof(sbuf));
+          const bool sIsDir = sub.isDirectory();
+          x4c::safeClose(sub);
+          if (!sIsDir && sbuf[0] != '.' && isFontFile(sbuf)) ++diagFontsCount;
+        }
+      }
+      x4c::safeClose(sdir);
     }
   }
   x4c::safeClose(fdir);
@@ -738,10 +760,30 @@ void GamesActivity::loop() {
         return;
       }
       case Screen::MorningEdition:
+        if (!morningEditions.empty()) {
+          const int n = static_cast<int>(morningEditions.size());
+          morningSel = (morningSel + n - 1) % n;
+          refreshMorningHeadlines();
+          requestUpdate();
+        }
+        return;
       case Screen::Diagnostics:
-        return returnFromSubScreen();
-      case Screen::HighlightsView:
-        return returnFromSubScreen();
+        prefs.refreshCadenceIdx = static_cast<uint8_t>((prefs.refreshCadenceIdx + 3u) % 4u);
+        savePrefs();
+        requestUpdate();
+        return;
+      case Screen::HighlightsView: {
+        constexpr size_t kStep = 420u;
+        if (highlightsOffset > 0u) {
+          highlightsOffset = highlightsOffset >= kStep ? (highlightsOffset - kStep) : 0u;
+          while (highlightsOffset > 0u &&
+                 inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
+            --highlightsOffset;
+          }
+          requestUpdate();
+        }
+        return;
+      }
     }
   }
 
@@ -769,12 +811,42 @@ void GamesActivity::loop() {
         }
         return;
       case Screen::FieldNotesView:
-        if (!fieldNoteOpen && !fieldNotes.empty()) {
+        if (fieldNoteOpen) {
+          constexpr size_t kStep = 420u;
+          if (fieldNoteOffset + kStep < fieldNoteContent.size()) {
+            fieldNoteOffset += kStep;
+            while (fieldNoteOffset < fieldNoteContent.size() &&
+                   inkcards::isUtf8Continuation(static_cast<unsigned char>(fieldNoteContent[fieldNoteOffset]))) {
+              ++fieldNoteOffset;
+            }
+            requestUpdate();
+          }
+        } else if (!fieldNotes.empty()) {
           const int n = static_cast<int>(fieldNotes.size());
           fieldNoteSel = (fieldNoteSel + 1) % n;
           requestUpdate();
         }
         return;
+      case Screen::MorningEdition:
+        if (!morningEditions.empty()) {
+          const int n = static_cast<int>(morningEditions.size());
+          morningSel = (morningSel + 1) % n;
+          refreshMorningHeadlines();
+          requestUpdate();
+        }
+        return;
+      case Screen::HighlightsView: {
+        constexpr size_t kStep = 420u;
+        if (highlightsOffset + kStep < highlightsContent.size()) {
+          highlightsOffset += kStep;
+          while (highlightsOffset < highlightsContent.size() &&
+                 inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
+            ++highlightsOffset;
+          }
+          requestUpdate();
+        }
+        return;
+      }
       case Screen::SleepManager: {
         const int artN = SleepActivity::artCount();
         if (artN > 0) sleepMgrSel = (sleepMgrSel + 1) % artN;
@@ -828,7 +900,12 @@ void GamesActivity::loop() {
 
     case Screen::HighlightsView: {
       constexpr size_t kStep = 420u;
-      if (slot == 0 || slot == 1) return returnFromSubScreen();
+      if (slot == 0) return returnFromSubScreen();
+      if (slot == 1) {
+        if (highlightsOffset == 0u) return;
+        highlightsOffset = 0u;
+        return requestUpdate();
+      }
       const size_t prev = highlightsOffset;
       if (slot == 2) {
         highlightsOffset = highlightsOffset >= kStep ? (highlightsOffset - kStep) : 0u;
@@ -1271,11 +1348,18 @@ void GamesActivity::render(RenderLock&&) {
                         UI_10_FONT_ID, SMALL_FONT_ID);
       y += 48;
       x4c::drawIndexRow(renderer, pad, y, innerW, 46, 4, "Panel Refreshes",
-                        ("P" + std::to_string(partialRefreshes) + " F" + std::to_string(fullRefreshes)).c_str(), false,
-                        p, UI_10_FONT_ID, SMALL_FONT_ID);
+                        ("P" + std::to_string(x4c::partialRefreshCount()) + " F" +
+                         std::to_string(x4c::fullRefreshCount()))
+                            .c_str(),
+                        false, p, UI_10_FONT_ID, SMALL_FONT_ID);
       y += 48;
       x4c::drawIndexRow(renderer, pad, y, innerW, 46, 5, "Safe Mode", SleepActivity::isSafeMode() ? "ON" : "OFF", false,
                         p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += 48;
+      const uint16_t rowCad = inkcards::SystemPrefs::cadenceTurns(prefs.refreshCadenceIdx);
+      const std::string rowCadLbl = rowCad == 0u ? "OFF" : (std::to_string(rowCad) + " TURNS");
+      x4c::drawIndexRow(renderer, pad, y, innerW, 46, 6, "Refresh Cadence (Side)", rowCadLbl.c_str(), false, p,
+                        UI_10_FONT_ID, SMALL_FONT_ID);
       y += 60;
 
       x4c::drawCardFrame(renderer, pad, y, innerW, 114, p, false);
@@ -1293,13 +1377,13 @@ void GamesActivity::render(RenderLock&&) {
         }
       }
       const int16_t bDelta = SleepActivity::lastSleepBattDelta();
-      const uint16_t rawCad = inkcards::SystemPrefs::cadenceTurns(prefs.refreshCadenceIdx);
-      const std::string cadLbl = rawCad == 0u ? "OFF" : std::to_string(rawCad);
-      const std::string fwLine = freeStr + "  Fnt:" + std::to_string(diagFontsCount) + "/4  Cad:" + cadLbl +
+      const std::string fwLine = freeStr + "  Fnt:" + std::to_string(diagFontsCount) +
                                  "  d" + std::to_string(bDelta) + "%  " + x4c::kVersionStr + "/T" +
                                  std::to_string(prefs.themeId);
-      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, fwLine.c_str(), p.ink);
-      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 90, selfTestResult.c_str(), p.ink);
+      const std::string fwShown = renderer.truncatedText(SMALL_FONT_ID, fwLine.c_str(), innerW - 28);
+      const std::string resShown = renderer.truncatedText(SMALL_FONT_ID, selfTestResult.c_str(), innerW - 28);
+      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 66, fwShown.c_str(), p.ink);
+      renderer.drawText(SMALL_FONT_ID, pad + 14, y + 90, resShown.c_str(), p.ink);
       set("Back", "Test SD", "Theme", "Scrub");
       break;
     }
@@ -1317,7 +1401,7 @@ void GamesActivity::render(RenderLock&&) {
         renderer.drawText(UI_10_FONT_ID, pad, y, ln.c_str(), p.ink);
         y += lh;
       }
-      set("Back", "Back", "Prev", "Next");
+      set("Back", "Top", "Prev", "Next");
       break;
     }
 
@@ -1641,10 +1725,12 @@ void GamesActivity::render(RenderLock&&) {
     forceFullRefreshNext = false;
     movesSinceFullRefresh = 0;
     ++fullRefreshes;
+    x4c::noteDisplayRefresh(true);
     renderer.displayBuffer(HalDisplay::FULL_REFRESH);
   } else {
     ++movesSinceFullRefresh;
     ++partialRefreshes;
+    x4c::noteDisplayRefresh(false);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
 }

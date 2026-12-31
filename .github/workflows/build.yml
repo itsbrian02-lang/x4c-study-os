@@ -80,10 +80,16 @@ jobs:
             -o /tmp/x4c_sim
           /tmp/x4c_sim --deck decks/trivia.deck --out /tmp/sim_out
           python3 tools/sim/verify_bmps.py /tmp/sim_out
-      - name: Compile Python scripts, test pruning, and verify self-test & manifest integrity
+      - name: Compile Python scripts, test pruning, verify manual determinism, and manifest integrity
         run: |
           python3 -m py_compile scripts/*.py tools/*.py tools/sim/*.py
           python3 scripts/test_prune_x4c_deps.py
+          python3 tools/build_manual_epub.py
+          h1=$(sha256sum dist/sd_assets/inkcards/docs/user_manual.epub | awk '{print $1}')
+          sleep 3
+          python3 tools/build_manual_epub.py
+          h2=$(sha256sum dist/sd_assets/inkcards/docs/user_manual.epub | awk '{print $1}')
+          test "$h1" = "$h2"
           python3 tools/sync_x4.py --self-test
           python3 tools/sync_x4.py --verify
 
@@ -145,6 +151,8 @@ jobs:
               print(f"FAIL: Flash usage {flash_pct:.1f}% exceeds <75.0% gate", file=sys.stderr)
               sys.exit(1)
           PY
+      - name: Verify release env compiles cleanly (x4c-gh_release)
+        run: pio run -e x4c-gh_release
       - uses: actions/upload-artifact@v4
         with:
           name: inkcards-x4c-firmware

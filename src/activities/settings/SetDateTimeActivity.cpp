@@ -1,5 +1,6 @@
 #include "SetDateTimeActivity.h"
 
+#include <Arduino.h>
 #include <ByteStream.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
@@ -179,23 +180,42 @@ void SetDateTimeActivity::loop() {
   const auto m = mappedInput.mapLabels("0", "1", "2", "3");
   const char* at[4] = {m.btn1, m.btn2, m.btn3, m.btn4};
   int slot = -1;
+  int heldDir = 0;
   for (int i = 0; i < 4; ++i) {
     if (!at[i] || at[i][0] < '0' || at[i][0] > '3' || at[i][1] != '\0') continue;
-    if (mappedInput.wasPressed(kBtns[at[i][0] - '0'])) {
+    const auto btn = kBtns[at[i][0] - '0'];
+    if (mappedInput.wasPressed(btn)) {
       slot = i;
-      break;
+    }
+    if ((i == 2 || i == 3) && mappedInput.isPressed(btn)) {
+      heldDir = (i == 3) ? 1 : -1;
     }
   }
+  if (mappedInput.isPressed(MappedInputManager::Button::Up)) heldDir = 1;
+  if (mappedInput.isPressed(MappedInputManager::Button::Down)) heldDir = -1;
+
+  const uint32_t nowMs = static_cast<uint32_t>(millis());
   if (slot == 3 || mappedInput.wasPressed(MappedInputManager::Button::Up)) {
     adjustField(1);
+    repeatSlot_ = 1;
+    repeatNextMs_ = nowMs + 420u;
     requestUpdate();
     return;
   }
   if (slot == 2 || mappedInput.wasPressed(MappedInputManager::Button::Down)) {
     adjustField(-1);
+    repeatSlot_ = -1;
+    repeatNextMs_ = nowMs + 420u;
     requestUpdate();
     return;
   }
+  if (heldDir != 0 && heldDir == repeatSlot_ && static_cast<int32_t>(nowMs - repeatNextMs_) >= 0) {
+    adjustField(heldDir);
+    repeatNextMs_ = nowMs + 120u;
+    requestUpdate();
+    return;
+  }
+  if (heldDir == 0) repeatSlot_ = 0;
   if (slot == 1) {
     if (focus_ < FIELD_CONFIRM) {
       ++focus_;
@@ -316,8 +336,8 @@ void SetDateTimeActivity::render(RenderLock&&) {
     renderer.drawText(SMALL_FONT_ID, pad + (innerW - ew) / 2, y + actH + 18, errorMsg_, p.ink, EpdFontFamily::BOLD);
   }
 
-  const char* const hints[4] = {focus_ > FIELD_YEAR ? "Prev" : "Skip", focus_ < FIELD_CONFIRM ? "Next" : "Select",
-                                "Dec", "Inc"};
+  const char* const hints[4] = {focus_ > FIELD_YEAR ? "Prev" : (bootPrompt_ ? "Skip" : "Cancel"),
+                                focus_ < FIELD_CONFIRM ? "Next" : "Select", "Dec", "Inc"};
   x4c::drawFooterBar(renderer, w, h, 46, hints, p, SMALL_FONT_ID);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }

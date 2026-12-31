@@ -1708,6 +1708,7 @@ def main() -> int:
     parser.add_argument("--sd-root", type=Path, default=None, help="SD card mount root for --verify/--sync (default: D:/ if omitted; errors if explicit path is unmounted)")
     parser.add_argument("--snapshot", action="store_true", help="Save timestamped backup snapshot under sync/backups/")
     parser.add_argument("--self-test", action="store_true", help="Run offline self-test")
+    parser.add_argument("--full", action="store_true", help="With --sync, also provision sleep slots, refsheets, and decks")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
@@ -1727,8 +1728,7 @@ def main() -> int:
         src_doc = Path("dist/sd_assets/inkcards/docs/user_manual.epub")
         if src_doc.is_file():
             dst_doc = sd_root / "inkcards" / "docs" / "user_manual.epub"
-            dst_doc.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_doc, dst_doc)
+            atomic_write_bytes(dst_doc, src_doc.read_bytes())
             print(f"Synced {src_doc} -> {dst_doc} ({dst_doc.stat().st_size} B)")
         synced_plates = 0
         for sub in ("screensavers", "screensavers/light"):
@@ -1736,13 +1736,27 @@ def main() -> int:
             if not src_dir.is_dir():
                 continue
             dst_dir = sd_root / sub
-            dst_dir.mkdir(parents=True, exist_ok=True)
             for lp in sorted(src_dir.glob("*.bin")):
-                if re.match(r"^slot\d+\.bin$", lp.name):
+                if not args.full and re.match(r"^slot\d+\.bin$", lp.name):
                     continue
-                shutil.copy2(lp, dst_dir / lp.name)
+                atomic_write_bytes(dst_dir / lp.name, lp.read_bytes())
                 synced_plates += 1
-        print(f"Synced {synced_plates} UI plate(s) -> {sd_root / 'screensavers'}")
+        print(f"Synced {synced_plates} UI/sleep plate(s) -> {sd_root / 'screensavers'}")
+        if args.full:
+            ref_src = Path("dist/sd_assets/refsheets")
+            if ref_src.is_dir():
+                ref_cnt = 0
+                for rp in sorted(ref_src.glob("*.bin")):
+                    atomic_write_bytes(sd_root / "refsheets" / rp.name, rp.read_bytes())
+                    ref_cnt += 1
+                print(f"Synced {ref_cnt} refsheet(s) -> {sd_root / 'refsheets'}")
+            deck_src = Path("decks")
+            if deck_src.is_dir():
+                deck_cnt = 0
+                for dp in sorted(deck_src.glob("*.deck")):
+                    atomic_write_bytes(sd_root / "inkcards" / "decks" / dp.name, dp.read_bytes())
+                    deck_cnt += 1
+                print(f"Synced {deck_cnt} deck(s) -> {sd_root / 'inkcards/decks'}")
         if not (args.verify or args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return 0
 

@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw
 REPO = Path(__file__).resolve().parent.parent
 DARK_DIR = REPO / "dist/sd_assets/screensavers"
 LIGHT_DIR = DARK_DIR / "light"
-PREVIEW_DIR = Path(r"C:\Users\brian\.gemini\antigravity\brain\e22b002d-0bc5-4d15-9c0a-c3d9788d98a6\scratch")
+PREVIEW_DIR = REPO / "tools/sim/out"
 
 SS = 4  # 4x supersampling for crisp woodcut engraving contours!
 

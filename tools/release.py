@@ -111,6 +111,12 @@ def main() -> int:
         "decks": decks,
     }
     sync_x4.atomic_write_text(args.manifest, json.dumps(manifest, indent=2) + "\n")
+    fonts_manifest_path = Path(manifest["fontsManifest"])
+    if fonts_manifest_path.is_file():
+        fm = json.loads(fonts_manifest_path.read_text(encoding="utf-8"))
+        if isinstance(fm, dict) and fm.get("version") != manifest["version"]:
+            fm["version"] = manifest["version"]
+            sync_x4.atomic_write_text(fonts_manifest_path, json.dumps(fm, indent=2) + "\n")
     if sync_x4.verify_repo_integrity(args.manifest, Path(".")) != 0:
         raise RuntimeError(f"Manifest self-verification failed for {args.manifest}")
     print(f"Wrote {args.manifest} (version={manifest['version']}, sleepSlots={sleep_slots}, refsheets={len(ref_bins)})")

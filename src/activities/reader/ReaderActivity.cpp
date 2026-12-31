@@ -831,7 +831,7 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 bool ReaderActivity::handleQuickHighlightLongPress() {
-  if (!mappedInput.wasLongPressed(MappedInputManager::Button::Left, 900)) return false;
+  if (!mappedInput.wasLongPressed(MappedInputManager::Button::Left, 650)) return false;
   if (s_lastHlUndoUntilMs != 0u &&
       static_cast<int32_t>(s_lastHlUndoUntilMs - static_cast<uint32_t>(millis())) > 0 && !s_lastHlEntry.empty()) {
     (void)undoLastQuickHighlight();
