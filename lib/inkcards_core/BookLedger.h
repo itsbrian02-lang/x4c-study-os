@@ -62,6 +62,28 @@ inline uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount,
   return static_cast<uint8_t>(next);
 }
 
+struct OmnibusTocItem {
+  std::string title;
+  int16_t spineIndex = -1;
+};
+
+// Normalizes a title for fuzzy omnibus TOC matching: lowercase ASCII, drops apostrophes
+// (ASCII ' and UTF-8 curly ’/‘), collapses all other punctuation/separators to single spaces.
+std::string normalizeOmnibusMatchKey(const std::string& raw);
+
+// Matches 1..subCount omnibus sub-book titles against an ordered list of EPUB TOC entries,
+// writing each volume's 0-based start spine index into outSpines[0..subCount-1] (-1 if unmatched).
+// Returns the number of matched boundaries at indices 1..subCount-1 (partitions after Book 1).
+uint8_t matchOmnibusTocSpines(const std::vector<std::string>& subTitles, uint8_t subCount,
+                              const std::vector<OmnibusTocItem>& tocItems,
+                              int16_t outSpines[kMaxOmnibusSubBooks]);
+
+// Resolves 1-indexed active volume (1..subCount) and completed volume count (0..subCount)
+// from exact spine boundaries startSpines[0..subCount-1] and current position (currentSpine, progressPct).
+// Returns true if valid spine boundaries were used; false if caller should fall back to equal-pct slicing.
+bool resolveOmnibusPositionFromSpines(int currentSpine, const int16_t* startSpines, uint8_t subCount,
+                                      uint8_t progressPct, uint8_t& outDoneCount, uint8_t& outActivePart);
+
 // Splits an omnibus's legacy whole-book reading seconds across its volumes: every completed volume weighs
 // 1000, the in-progress volume weighs its progress in thousandths (0..1000). Output has 16 slots (volume i at
 // out[i]); slots past subCount are 0. Sum of out[] equals parentSeconds whenever any volume has weight.
@@ -120,6 +142,8 @@ class BookLedger {
 
   uint8_t completeOmnibusSubBook(uint32_t bookHash, const char* title, uint32_t day,
                                  uint8_t subIndex, uint8_t subCount);
+  uint8_t syncOmnibusDoneCount(uint32_t bookHash, const char* title, uint32_t day,
+                               uint8_t doneCount, uint8_t subCount);
   uint8_t syncOmnibusProgress(uint32_t bookHash, const char* title, uint32_t day,
                               uint8_t progressPct, uint8_t subCount);
 

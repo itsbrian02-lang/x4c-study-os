@@ -622,7 +622,8 @@ void GamesActivity::loadReadShelf() {
     it.path = bk.path;
     it.title = bk.title.empty() ? bk.path : bk.title;
     it.author = bk.author;
-    const int prog = loadBookProgress(bk.path);
+    int spine = -1;
+    const int prog = loadBookProgress(bk.path, &spine);
     it.progress = prog > 0 ? std::min(100, prog) : 0;
     const uint32_t bh = inkcards::BookLedger::computeBookHash(bk.path, bk.title);
     it.bookHash = (bh == 0u) ? 1u : bh;
@@ -643,8 +644,11 @@ void GamesActivity::loadReadShelf() {
     }
     uint8_t actPart = 0u;
     if (it.omniTotal >= 2u) {
-      actPart = x4c::computeActiveOmnibusPart(it.omniDone, it.omniTotal, static_cast<uint8_t>(it.progress));
-      (void)x4c::loadOmnibusMeta(it.bookHash, actPart, it.coverTitle);
+      uint8_t resolvedDone = it.omniDone;
+      actPart = x4c::resolveOmnibusActivePart(it.bookHash, it.path, spine, static_cast<uint8_t>(it.progress),
+                                              it.omniDone, it.omniTotal, &resolvedDone, &it.coverTitle);
+      if (resolvedDone > it.omniDone) it.omniDone = resolvedDone;
+      it.activeOmniPart = actPart;
     }
     x4c::warmBookIcon(it.bookHash, it.omniTotal >= 2u ? actPart : 0u);
     shelfItems.push_back(std::move(it));
@@ -1766,8 +1770,11 @@ void GamesActivity::render(RenderLock&&) {
       auto editionHashFor = [](const ShelfItem& bkItem, uint8_t* outActPart = nullptr) -> uint32_t {
         const uint8_t actPart =
             bkItem.omniTotal >= 2u
-                ? x4c::computeActiveOmnibusPart(bkItem.omniDone, bkItem.omniTotal,
-                                                static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress))))
+                ? (bkItem.activeOmniPart > 0u
+                       ? bkItem.activeOmniPart
+                       : x4c::computeActiveOmnibusPart(
+                             bkItem.omniDone, bkItem.omniTotal,
+                             static_cast<uint8_t>(std::max(0, std::min(100, bkItem.progress)))))
                 : 0u;
         if (outActPart != nullptr) *outActPart = actPart;
         return (bkItem.omniTotal >= 2u && actPart > 0u)
@@ -1868,8 +1875,11 @@ void GamesActivity::render(RenderLock&&) {
         if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
       }
       if (cur.omniTotal >= 2u) {
-        const uint8_t curActPart = x4c::computeActiveOmnibusPart(
-            cur.omniDone, cur.omniTotal, static_cast<uint8_t>(std::max(0, std::min(100, cur.progress))));
+        const uint8_t curActPart =
+            cur.activeOmniPart > 0u
+                ? cur.activeOmniPart
+                : x4c::computeActiveOmnibusPart(cur.omniDone, cur.omniTotal,
+                                                static_cast<uint8_t>(std::max(0, std::min(100, cur.progress))));
         const unsigned shownPart = static_cast<unsigned>(curActPart > 0u ? curActPart : cur.omniDone);
         teleLine += " · Book " + std::to_string(shownPart) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
       } else if (!cur.author.empty()) {

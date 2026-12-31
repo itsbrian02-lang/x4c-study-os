@@ -469,7 +469,7 @@ void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingSta
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
-uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
+uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct, int spineIndex,
                            inkcards::ReadingStats* outStats = nullptr, bool* outValid = nullptr,
                            inkcards::SessionRecordSummary* outSummary = nullptr) {
   if (outValid != nullptr) *outValid = false;
@@ -484,7 +484,38 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
   const size_t dayPageCount = s_readDayPagesCount;
   for (size_t i = 0u; i < dayPageCount; ++i) dayPages[i] = s_readDayPages[i];
   clearReadSessionTimer();
-  if (pages == 0u && seconds < 15u) return 0u;
+  const uint32_t bookHash = inkcards::BookLedger::computeBookHash(path ? path : "", title ? title : "");
+  if (pages == 0u && seconds < 15u) {
+    // Even on a brief visit or TOC jump into a new omnibus volume, advance exact spine-based progress.
+    if (bookHash != 0u && spineIndex >= 0 && path && path[0] != '\0') {
+      std::string unused;
+      const uint8_t omniSub = x4c::loadOmnibusMeta(bookHash, 0u, unused);
+      if (omniSub >= 2u) {
+        inkcards::BookLedger ledger;
+        (void)x4c::loadBookLedger(ledger);
+        const auto* prevRec = ledger.find(bookHash);
+        const uint8_t prevDone = (prevRec != nullptr) ? prevRec->completedSubBookCount() : 0u;
+        uint8_t resolvedDone = prevDone;
+        (void)x4c::resolveOmnibusActivePart(bookHash, path, spineIndex, pct, prevDone, omniSub, &resolvedDone,
+                                            nullptr);
+        if (resolvedDone > prevDone) {
+          inkcards::ReadingStats st;
+          (void)x4c::loadReadingStats(st);
+          const uint32_t rtcDay = x4c::rtcTodayEpochDay();
+          const uint32_t effDay = st.resolveEffectiveDay(rtcDay);
+          if (ledger.syncOmnibusDoneCount(bookHash, title, effDay, resolvedDone, omniSub) > 0u) {
+            const size_t credits = ledger.totalFinishedCredits();
+            st.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
+            st.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
+            st.lastFinishedBookHash = bookHash;
+            (void)x4c::saveBookLedger(ledger);
+            (void)x4c::saveReadingStats(st);
+          }
+        }
+      }
+    }
+    return 0u;
+  }
 
   time_t endUtc = 0;
   (void)getValidUtc(endUtc);
@@ -498,27 +529,9 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
   inkcards::BookLedger ledger;
   (void)x4c::loadBookLedger(ledger);
 
-  auto loadOmnibusSubCount = [](uint32_t hash) -> uint8_t {
-    char p[64];
-    std::snprintf(p, sizeof(p), "/inkcards/omnibus/%08x.breaks", static_cast<unsigned>(hash));
-    if (!Storage.exists(p)) return 0u;
-    HalFile f;
-    if (!Storage.openFileForRead("OMNI", p, f) || !f) {
-      x4c::safeClose(f);
-      return 0u;
-    }
-    char buf[16] = {};
-    const int got = f.read(buf, sizeof(buf) - 1u);
-    x4c::safeClose(f);
-    if (got <= 0) return 0u;
-    char* end = nullptr;
-    const long val = std::strtol(buf, &end, 10);
-    if (end == buf || val < 2) return 0u;
-    return static_cast<uint8_t>(val > inkcards::kMaxOmnibusSubBooks ? inkcards::kMaxOmnibusSubBooks : val);
-  };
   const bool finished = pct >= 99u;
-  const uint32_t bookHash = inkcards::BookLedger::computeBookHash(path ? path : "", title ? title : "");
-  const uint8_t omniSubCount = (bookHash != 0u) ? loadOmnibusSubCount(bookHash) : 0u;
+  std::string unusedSub;
+  const uint8_t omniSubCount = (bookHash != 0u) ? x4c::loadOmnibusMeta(bookHash, 0u, unusedSub) : 0u;
   uint8_t newlySubFinished = 0u;
   if (omniSubCount >= 2u) {
     const auto* prevRec = ledger.find(bookHash);
@@ -526,13 +539,16 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
     const uint16_t prevMask = (prevRec != nullptr) ? prevRec->omnibusDoneMask : 0u;
     const uint32_t prevSeconds = (prevRec != nullptr) ? prevRec->totalSeconds : 0u;
     const uint8_t prevPct = (prevRec != nullptr) ? prevRec->progressPercent : 0u;
-    newlySubFinished = ledger.syncOmnibusProgress(bookHash, title, effDay, pct, omniSubCount);
-    const auto* nowRec = ledger.find(bookHash);
-    const uint8_t doneNow = (nowRec != nullptr) ? nowRec->completedSubBookCount() : prevDone;
+    uint8_t resolvedDone = prevDone;
+    std::string resolvedTitle;
+    const uint8_t resolvedPart = x4c::resolveOmnibusActivePart(
+        bookHash, path ? path : "", spineIndex, pct, prevDone, omniSubCount, &resolvedDone, &resolvedTitle);
+    newlySubFinished = ledger.syncOmnibusDoneCount(bookHash, title, effDay, resolvedDone, omniSubCount);
     // Credit the session to ONE volume: the first volume finished during it, else the volume being read.
     const uint8_t part = (newlySubFinished > 0u)
                              ? static_cast<uint8_t>(std::min<unsigned>(prevDone + 1u, omniSubCount))
-                             : inkcards::computeActiveOmnibusPart(doneNow, omniSubCount, pct);
+                             : (resolvedPart >= 1u ? resolvedPart
+                                                   : inkcards::computeActiveOmnibusPart(resolvedDone, omniSubCount, pct));
     // One-time migration: before per-volume tracking only the whole-book total existed. Freeze a
     // proportional estimate into the volume records so later sessions add exact time on top of it.
     bool anyPartTracked = false;
@@ -552,8 +568,8 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
       }
     }
     if (part >= 1u) {
-      std::string partTitle;
-      (void)x4c::loadOmnibusMeta(bookHash, part, partTitle);
+      std::string partTitle = (part == resolvedPart) ? resolvedTitle : std::string();
+      if (partTitle.empty()) (void)x4c::loadOmnibusMeta(bookHash, part, partTitle);
       ledger.addOmnibusPartTime(x4c::computeOmnibusPartHash(bookHash, part),
                                 partTitle.empty() ? title : partTitle.c_str(), pages, seconds);
     }
@@ -750,7 +766,8 @@ void ReaderActivity::onExit() {
     bool rsOk = false;
     const uint32_t rsStreak =
         flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
-                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk, &rsSummary);
+                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), rsInfo.spineIndex, &rsSnap,
+                          &rsOk, &rsSummary);
     const std::string splitLbl = inkcards::ReadingStats::formatSessionSplit(rsSummary, rsMins);
     if (rsMins >= 2u && rsOk) {
       drawSessionSnapshot(renderer, rsSnap, rsMins, splitLbl);
@@ -799,7 +816,8 @@ void ReaderActivity::prepareForSleep(const bool preserveFrame) {
   inkcards::SessionRecordSummary rsSummary;
   bool rsOk = false;
   (void)flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
-                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk, &rsSummary);
+                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), rsInfo.spineIndex, &rsSnap,
+                          &rsOk, &rsSummary);
   if (!preserveFrame && rsMins >= 2u && rsOk) {
     drawSessionSnapshot(renderer, rsSnap, rsMins, inkcards::ReadingStats::formatSessionSplit(rsSummary, rsMins));
     delay(1700u);

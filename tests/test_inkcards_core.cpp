@@ -2090,6 +2090,75 @@ void testMidnightAndRolloverHardening() {
   }
 }
 
+void testOmnibusSpineMatchingAndSync() {
+  using inkcards::OmnibusTocItem;
+  // 1. Key normalization handles straight/curly apostrophes, punctuation, dashes, and case.
+  TEST_CHECK(inkcards::normalizeOmnibusMatchKey("The Hitchhiker's Guide to the Galaxy") ==
+             "the hitchhikers guide to the galaxy");
+  TEST_CHECK(inkcards::normalizeOmnibusMatchKey("The Hitchhiker\xE2\x80\x99s Guide: Book I") ==
+             "the hitchhikers guide book i");
+  TEST_CHECK(inkcards::normalizeOmnibusMatchKey("Life, the Universe, and Everything") ==
+             "life the universe and everything");
+
+  // 2. Match realistic Hitchhiker's 5-book anthology with uneven book lengths & anthology wrappers.
+  const std::vector<std::string> subTitles = {
+      "The Hitchhiker's Guide to the Galaxy",
+      "The Restaurant at the End of the Universe",
+      "Life, the Universe and Everything",
+      "So Long, and Thanks for All the Fish",
+      "Mostly Harmless",
+  };
+  const std::vector<OmnibusTocItem> toc = {
+      {"Cover", 0},
+      {"A Guide to the Guide", 2},
+      {"The Hitchhiker\xE2\x80\x99s Guide to the Galaxy", 4},
+      {"Chapter 1", 5},
+      {"The Restaurant at the End of the Universe: Book II of the Trilogy", 38},
+      {"Chapter 1", 39},
+      {"Life, the Universe, and Everything by Douglas Adams", 72},
+      {"Chapter 1", 73},
+      {"So Long, and Thanks for All the Fish", 120},
+      {"Mostly Harmless", 162},
+  };
+  int16_t spines[inkcards::kMaxOmnibusSubBooks] = {};
+  const uint8_t matched = inkcards::matchOmnibusTocSpines(subTitles, 5u, toc, spines);
+  TEST_CHECK(matched == 4u);
+  TEST_CHECK(spines[0] == 4 && spines[1] == 38 && spines[2] == 72 && spines[3] == 120 && spines[4] == 162);
+
+  // 3. Spine position resolves Book 3 even when whole-book progress is only 36% (< 40% equal slice!).
+  uint8_t doneCnt = 0u;
+  uint8_t activePart = 0u;
+  TEST_CHECK(inkcards::resolveOmnibusPositionFromSpines(72, spines, 5u, 36u, doneCnt, activePart));
+  TEST_CHECK(doneCnt == 2u && activePart == 3u);
+  // Front matter -> Book 1 / 0 done; 99% -> Book 5 / 5 done.
+  TEST_CHECK(inkcards::resolveOmnibusPositionFromSpines(0, spines, 5u, 0u, doneCnt, activePart));
+  TEST_CHECK(doneCnt == 0u && activePart == 1u);
+  TEST_CHECK(inkcards::resolveOmnibusPositionFromSpines(162, spines, 5u, 85u, doneCnt, activePart));
+  TEST_CHECK(doneCnt == 4u && activePart == 5u);
+  TEST_CHECK(inkcards::resolveOmnibusPositionFromSpines(190, spines, 5u, 99u, doneCnt, activePart));
+  TEST_CHECK(doneCnt == 5u && activePart == 5u);
+
+  // 4. BookLedger::syncOmnibusDoneCount advances bits & finished credits cleanly and round-trips BKLD v2.
+  inkcards::BookLedger ledger;
+  const uint32_t bh = inkcards::BookLedger::computeBookHash("/Books/Sci-Fi/Hitchhikers.epub", "Hitchhikers");
+  TEST_CHECK(ledger.syncOmnibusDoneCount(bh, "Hitchhikers", 20818u, 1u, 5u) == 1u);
+  TEST_CHECK(ledger.totalFinishedCredits() == 1u);
+  TEST_CHECK(ledger.syncOmnibusDoneCount(bh, "Hitchhikers", 20819u, 2u, 5u) == 1u);
+  TEST_CHECK(ledger.totalFinishedCredits() == 2u);
+  TEST_CHECK(ledger.syncOmnibusDoneCount(bh, "Hitchhikers", 20819u, 2u, 5u) == 0u);
+  const auto* rec = ledger.find(bh);
+  TEST_CHECK(rec != nullptr && rec->omnibusSubCount == 5u && rec->omnibusDoneMask == 0x0003u);
+
+  inkcards::MemoryWriter mw;
+  TEST_CHECK(ledger.save(mw));
+  inkcards::MemoryReader mr(mw.bytes());
+  inkcards::BookLedger back;
+  TEST_CHECK(back.load(mr));
+  TEST_CHECK(back.totalFinishedCredits() == 2u);
+  const auto* brec = back.find(bh);
+  TEST_CHECK(brec != nullptr && brec->omnibusSubCount == 5u && brec->omnibusDoneMask == 0x0003u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2117,6 +2186,7 @@ int main(int argc, char** argv) {
   testStudyLog();
   testV20StudyFeatures();
   testMidnightAndRolloverHardening();
+  testOmnibusSpineMatchingAndSync();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

@@ -28,6 +28,7 @@ class HomeActivity final : public Activity {
   }
   bool hasContinueReading = false;
   int continueReadingProgress = -1;
+  int continueReadingSpine = -1;
   uint8_t homeThemeId = 1u;  // 0=Paper Classic, 1=Night Ink (default)
   uint8_t lastRenderedThemeId = 0xFFu;
   uint32_t homeStreakDays = 0u;
@@ -38,6 +39,7 @@ class HomeActivity final : public Activity {
   bool homeLastBookMatched = false;
   uint8_t homeLastBookOmniDone = 0u;
   uint8_t homeLastBookOmniTotal = 0u;
+  uint8_t homeLastBookActivePart = 0u;
   bool homeMorningEdReady = false;
   std::string homeLastBookTitle;
   std::string homeLastBookPartTitle;

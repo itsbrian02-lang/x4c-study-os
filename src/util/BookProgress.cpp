@@ -16,7 +16,8 @@ uint32_t readLe32(const uint8_t* p) {
 }
 }  // namespace
 
-int loadBookProgress(const std::string& path) {
+int loadBookProgress(const std::string& path, int* outSpineIndex) {
+  if (outSpineIndex != nullptr) *outSpineIndex = -1;
   uint8_t data[10]{};
   if (FsHelpers::hasReflowableBookExtension(path)) {
     const auto cache = Epub::findCachePath(path, "/.crosspoint");
@@ -32,6 +33,7 @@ int loadBookProgress(const std::string& path) {
     uint16_t spineCount = 0;
     if (!BookMetadataCache::readProgressSizes(cache, spine, before, through, bookSize, first, &spineCount)) return -1;
     if (Txt::isTxtOrMd(path) && !Txt::validateCache(path, cache, first)) return -1;
+    if (outSpineIndex != nullptr) *outSpineIndex = static_cast<int>(spine);
     // Measured at the page end, like the reader. Only the end-of-book position (spine == count) reads 100%.
     const float fraction = total > 0 && page != UINT16_MAX ? std::clamp(float(page + 1) / total, 0.0f, 1.0f) : 0;
     const float progress = (float(before) + fraction * float(through - before)) / float(bookSize);

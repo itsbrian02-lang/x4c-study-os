@@ -680,12 +680,12 @@ void HomeActivity::onEnter() {
                        hasContinueReading);
   } else if (hasContinueReading &&
              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
-    continueReadingProgress = loadBookProgress(recentBooks.front().path);
+    continueReadingProgress = loadBookProgress(recentBooks.front().path, &continueReadingSpine);
   }
 
   // Always load real reading progress on Home hero card (not only Lyra/CoverGrid).
   if (hasContinueReading && !recentBooks.empty() && continueReadingProgress < 0) {
-    continueReadingProgress = loadBookProgress(recentBooks.front().path);
+    continueReadingProgress = loadBookProgress(recentBooks.front().path, &continueReadingSpine);
   }
   // Load persisted themeId (defaults to Night Ink = 1 on fresh boot) + streak badge.
   homeThemeId = 1u;
@@ -697,6 +697,7 @@ void HomeActivity::onEnter() {
   homeLastBookMatched = false;
   homeLastBookOmniDone = 0u;
   homeLastBookOmniTotal = 0u;
+  homeLastBookActivePart = 0u;
   homeLastBookTitle.clear();
   homeLastBookPartTitle.clear();
   homeTodayPages = 0u;
@@ -760,9 +761,27 @@ void HomeActivity::onEnter() {
       uint8_t actPart = 0u;
       if (homeLastBookOmniTotal >= 2u) {
         const int prog = (continueReadingProgress >= 0) ? std::min(100, continueReadingProgress) : 0;
-        actPart = x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal,
-                                                static_cast<uint8_t>(prog));
-        (void)x4c::loadOmnibusMeta(bh, actPart, homeLastBookPartTitle);
+        uint8_t resolvedDone = homeLastBookOmniDone;
+        actPart = x4c::resolveOmnibusActivePart(bh, recentBooks.front().path, continueReadingSpine,
+                                                static_cast<uint8_t>(prog), homeLastBookOmniDone,
+                                                homeLastBookOmniTotal, &resolvedDone, &homeLastBookPartTitle);
+        homeLastBookActivePart = actPart;
+        // Self-heal stale BKLD v2 omnibus completion on first boot once exact spine boundaries match.
+        if (resolvedDone > homeLastBookOmniDone) {
+          homeLastBookOmniDone = resolvedDone;
+          if (x4c::batteryAllowsWrite()) {
+            if (ledger.syncOmnibusDoneCount(bh, recentBooks.front().title.c_str(), today, resolvedDone,
+                                            homeLastBookOmniTotal) > 0u) {
+              const size_t credits = ledger.totalFinishedCredits();
+              rs.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
+              rs.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
+              rs.lastFinishedBookHash = bh;
+              homeBooksFinished = rs.booksFinished;
+              (void)x4c::saveBookLedger(ledger);
+              (void)x4c::saveReadingStats(rs);
+            }
+          }
+        }
       }
       x4c::warmBookIcon(bh, homeLastBookOmniTotal >= 2u ? actPart : 0u);
     }
@@ -1199,7 +1218,10 @@ void HomeActivity::render(RenderLock&&) {
   int coverH = maxCoverH;
   const uint8_t heroOmniPart =
       homeLastBookOmniTotal >= 2u
-          ? x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal, static_cast<uint8_t>(heroProg))
+          ? (homeLastBookActivePart > 0u
+                 ? homeLastBookActivePart
+                 : x4c::computeActiveOmnibusPart(homeLastBookOmniDone, homeLastBookOmniTotal,
+                                                 static_cast<uint8_t>(heroProg)))
           : 0u;
   const char* fTitle = recentBooks.empty() ? "Library" : recentBooks.front().title.c_str();
   const char* coverTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle.c_str() : fTitle;

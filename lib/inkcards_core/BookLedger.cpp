@@ -28,7 +28,149 @@ std::string normalizeKey(const std::string& raw) {
   return out;
 }
 
+bool hasWordBoundedMatch(const std::string& haystack, const std::string& needle) {
+  if (needle.empty() || needle.size() > haystack.size()) return false;
+  size_t pos = 0u;
+  while ((pos = haystack.find(needle, pos)) != std::string::npos) {
+    const bool leftOk = (pos == 0u) || (haystack[pos - 1u] == ' ');
+    const size_t endPos = pos + needle.size();
+    const bool rightOk = (endPos == haystack.size()) || (haystack[endPos] == ' ');
+    if (leftOk && rightOk) return true;
+    ++pos;
+  }
+  return false;
+}
+
 }  // namespace
+
+std::string normalizeOmnibusMatchKey(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  bool needSpace = false;
+  for (size_t i = 0u; i < raw.size();) {
+    const unsigned char b = static_cast<unsigned char>(raw[i]);
+    if (b == '\'') {
+      ++i;
+      continue;
+    }
+    if (b == 0xE2u && i + 2u < raw.size() && static_cast<unsigned char>(raw[i + 1u]) == 0x80u) {
+      const unsigned char b2 = static_cast<unsigned char>(raw[i + 2u]);
+      if (b2 == 0x98u || b2 == 0x99u) {
+        i += 3u;
+        continue;
+      }
+      i += 3u;
+      if (!out.empty()) needSpace = true;
+      continue;
+    }
+    if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')) {
+      if (needSpace && !out.empty()) {
+        out.push_back(' ');
+        needSpace = false;
+      }
+      const char lc = (b >= 'A' && b <= 'Z') ? static_cast<char>(b - 'A' + 'a') : static_cast<char>(b);
+      out.push_back(lc);
+      ++i;
+    } else {
+      if (!out.empty()) needSpace = true;
+      ++i;
+    }
+  }
+  return out;
+}
+
+uint8_t matchOmnibusTocSpines(const std::vector<std::string>& subTitles, uint8_t subCount,
+                              const std::vector<OmnibusTocItem>& tocItems,
+                              int16_t outSpines[kMaxOmnibusSubBooks]) {
+  for (uint8_t i = 0u; i < kMaxOmnibusSubBooks; ++i) outSpines[i] = -1;
+  if (subCount < 2u || tocItems.empty()) return 0u;
+  const uint8_t clampedCount = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+
+  std::vector<std::string> normToc;
+  normToc.reserve(tocItems.size());
+  for (const auto& item : tocItems) normToc.push_back(normalizeOmnibusMatchKey(item.title));
+
+  uint8_t matchedBreaks = 0u;
+  int prevTocIdx = -1;
+  int16_t prevSpine = -1;
+
+  for (uint8_t k = 0u; k < clampedCount; ++k) {
+    if (static_cast<size_t>(k) >= subTitles.size()) break;
+    const std::string nkSub = normalizeOmnibusMatchKey(subTitles[static_cast<size_t>(k)]);
+    if (nkSub.empty()) {
+      if (k == 0u && prevSpine < 0) prevSpine = 0;
+      continue;
+    }
+
+    int foundIdx = -1;
+    for (int pass = 0; pass < 3 && foundIdx < 0; ++pass) {
+      for (size_t j = static_cast<size_t>(prevTocIdx + 1); j < tocItems.size(); ++j) {
+        const int16_t sp = tocItems[j].spineIndex;
+        if (sp < 0) continue;
+        if (k > 0u && sp <= prevSpine) continue;
+        const std::string& nt = normToc[j];
+        if (nt.empty()) continue;
+        if (pass == 0) {
+          if (nt == nkSub) {
+            foundIdx = static_cast<int>(j);
+            break;
+          }
+        } else if (pass == 1) {
+          if (nkSub.size() >= 4u && hasWordBoundedMatch(nt, nkSub)) {
+            foundIdx = static_cast<int>(j);
+            break;
+          }
+        } else {
+          if (nt.size() >= 8u && hasWordBoundedMatch(nkSub, nt)) {
+            foundIdx = static_cast<int>(j);
+            break;
+          }
+        }
+      }
+    }
+
+    if (foundIdx >= 0) {
+      const int16_t sp = tocItems[static_cast<size_t>(foundIdx)].spineIndex;
+      outSpines[k] = sp;
+      prevTocIdx = foundIdx;
+      prevSpine = sp;
+      if (k >= 1u) ++matchedBreaks;
+    } else if (k == 0u && prevSpine < 0) {
+      prevSpine = 0;
+    }
+  }
+  return matchedBreaks;
+}
+
+bool resolveOmnibusPositionFromSpines(int currentSpine, const int16_t* startSpines, uint8_t subCount,
+                                      uint8_t progressPct, uint8_t& outDoneCount, uint8_t& outActivePart) {
+  if (subCount < 2u || startSpines == nullptr || currentSpine < 0) return false;
+  const uint8_t count = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+  bool hasValidBreak = false;
+  for (uint8_t k = 1u; k < count; ++k) {
+    if (startSpines[k] > 0) {
+      hasValidBreak = true;
+      break;
+    }
+  }
+  if (!hasValidBreak) return false;
+
+  if (progressPct >= 99u) {
+    outDoneCount = count;
+    outActivePart = count;
+    return true;
+  }
+  for (int k = static_cast<int>(count) - 1; k >= 1; --k) {
+    if (startSpines[k] > 0 && currentSpine >= static_cast<int>(startSpines[k])) {
+      outDoneCount = static_cast<uint8_t>(k);
+      outActivePart = static_cast<uint8_t>(k + 1);
+      return true;
+    }
+  }
+  outDoneCount = 0u;
+  outActivePart = 1u;
+  return true;
+}
 
 uint8_t BookLedgerRecord::completedSubBookCount() const {
   uint8_t cnt = 0u;
@@ -262,21 +404,17 @@ uint8_t BookLedger::completeOmnibusSubBook(uint32_t bookHash, const char* title,
   return 1u;
 }
 
-uint8_t BookLedger::syncOmnibusProgress(uint32_t bookHash, const char* title, uint32_t day,
-                                        uint8_t progressPct, uint8_t subCount) {
+uint8_t BookLedger::syncOmnibusDoneCount(uint32_t bookHash, const char* title, uint32_t day,
+                                          uint8_t doneCount, uint8_t subCount) {
   if (bookHash == 0u || subCount < 2u) return 0u;
   const uint8_t clampedCount = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
-  const uint8_t clampedPct = progressPct > 100u ? 100u : progressPct;
-  // Align >=99% completion threshold with computeActiveOmnibusPart().
-  const uint8_t doneCount = clampedPct >= 99u
-                                ? clampedCount
-                                : static_cast<uint8_t>((static_cast<uint32_t>(clampedPct) * clampedCount) / 100u);
+  const uint8_t clampedDone = doneCount > clampedCount ? clampedCount : doneCount;
   uint8_t newlyCompleted = 0u;
-  for (uint8_t i = 0u; i < doneCount; ++i) {
+  for (uint8_t i = 0u; i < clampedDone; ++i) {
     newlyCompleted = static_cast<uint8_t>(
         newlyCompleted + completeOmnibusSubBook(bookHash, title, day, i, clampedCount));
   }
-  if (clampedPct < 99u) {
+  if (clampedDone < clampedCount) {
     BookLedgerRecord* rec = nullptr;
     const size_t idx = lowerBound(bookHash);
     if (idx < records_.size() && records_[idx].bookHash == bookHash) rec = &records_[idx];
@@ -286,6 +424,18 @@ uint8_t BookLedger::syncOmnibusProgress(uint32_t bookHash, const char* title, ui
     }
   }
   return newlyCompleted;
+}
+
+uint8_t BookLedger::syncOmnibusProgress(uint32_t bookHash, const char* title, uint32_t day,
+                                        uint8_t progressPct, uint8_t subCount) {
+  if (bookHash == 0u || subCount < 2u) return 0u;
+  const uint8_t clampedCount = subCount > kMaxOmnibusSubBooks ? kMaxOmnibusSubBooks : subCount;
+  const uint8_t clampedPct = progressPct > 100u ? 100u : progressPct;
+  // Align >=99% completion threshold with computeActiveOmnibusPart().
+  const uint8_t doneCount = clampedPct >= 99u
+                                ? clampedCount
+                                : static_cast<uint8_t>((static_cast<uint32_t>(clampedPct) * clampedCount) / 100u);
+  return syncOmnibusDoneCount(bookHash, title, day, doneCount, clampedCount);
 }
 
 bool BookLedger::isFinished(uint32_t bookHash) const {

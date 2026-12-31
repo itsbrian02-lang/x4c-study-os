@@ -2,6 +2,8 @@
 
 #include <Bitmap.h>
 #include <BookLedger.h>
+#include <Epub.h>
+#include <Epub/BookMetadataCache.h>
 #include <HalStorage.h>
 #include <Memory.h>
 #include <MonogramUtil.h>
@@ -44,8 +46,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.3.11";
-const char kVersionUpper[] = "V2.3.11";
+const char kVersionStr[] = "v2.3.12";
+const char kVersionUpper[] = "V2.3.12";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -788,6 +790,135 @@ uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_
   return inkcards::computeActiveOmnibusPart(finishedParts, subCount, progressPct);
 }
 
+namespace {
+
+void splitBreaksLine(const std::string& rawLine, std::string& outTitle, int16_t& outSpine) {
+  outSpine = -1;
+  size_t s = 0u;
+  while (s < rawLine.size() && (rawLine[s] == ' ' || rawLine[s] == '\t' || rawLine[s] == '\r')) ++s;
+  size_t e = rawLine.size();
+  while (e > s && (rawLine[e - 1u] == ' ' || rawLine[e - 1u] == '\t' || rawLine[e - 1u] == '\r')) --e;
+  const std::string trimmed = rawLine.substr(s, e - s);
+  const size_t pipe = trimmed.rfind('|');
+  if (pipe != std::string::npos && pipe + 1u < trimmed.size()) {
+    bool allDigits = true;
+    for (size_t i = pipe + 1u; i < trimmed.size(); ++i) {
+      if (trimmed[i] < '0' || trimmed[i] > '9') {
+        allDigits = false;
+        break;
+      }
+    }
+    if (allDigits) {
+      char* endPtr = nullptr;
+      const long val = std::strtol(trimmed.c_str() + pipe + 1u, &endPtr, 10);
+      if (endPtr != trimmed.c_str() + pipe + 1u && val >= 0 && val <= 32767) {
+        outSpine = static_cast<int16_t>(val);
+        size_t te = pipe;
+        while (te > 0u && (trimmed[te - 1u] == ' ' || trimmed[te - 1u] == '\t')) --te;
+        outTitle = trimmed.substr(0u, te);
+        return;
+      }
+    }
+  }
+  outTitle = trimmed;
+}
+
+struct CachedOmnibusBreaks {
+  uint32_t bookHash = 0u;
+  uint8_t subCount = 0u;
+  bool tocResolved = false;
+  std::vector<std::string> titles;
+  int16_t spines[inkcards::kMaxOmnibusSubBooks] = {};
+};
+
+std::vector<CachedOmnibusBreaks>& omnibusBreaksCache() {
+  static std::vector<CachedOmnibusBreaks> cache;
+  return cache;
+}
+
+bool hasAnyPositiveBreakSpine(const int16_t spines[inkcards::kMaxOmnibusSubBooks], uint8_t subCount) {
+  const uint8_t limit =
+      subCount > inkcards::kMaxOmnibusSubBooks ? inkcards::kMaxOmnibusSubBooks : subCount;
+  for (uint8_t k = 1u; k < limit; ++k) {
+    if (spines[k] > 0) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+uint8_t loadOmnibusBreaks(uint32_t bookHash, std::vector<std::string>& outTitles,
+                          int16_t outSpines[inkcards::kMaxOmnibusSubBooks]) {
+  outTitles.clear();
+  for (uint8_t i = 0u; i < inkcards::kMaxOmnibusSubBooks; ++i) outSpines[i] = -1;
+  if (bookHash == 0u) return 0u;
+  char path[64] = {};
+  const int pn = std::snprintf(path, sizeof(path), "/inkcards/omnibus/%08lx.breaks",
+                               static_cast<unsigned long>(bookHash));
+  if (pn <= 0 || static_cast<size_t>(pn) >= sizeof(path) || !Storage.exists(path)) return 0u;
+
+  HalFile f;
+  if (!Storage.openFileForRead("OMNI", path, f) || !f) {
+    x4c::safeClose(f);
+    return 0u;
+  }
+
+  std::string lineBuf;
+  int lineIdx = 0;
+  uint8_t subCount = 0u;
+  char chunk[128] = {};
+  int got = 0;
+
+  auto flushLine = [&]() -> bool {
+    if (lineIdx == 0) {
+      char* end = nullptr;
+      const long val = std::strtol(lineBuf.c_str(), &end, 10);
+      if (end == lineBuf.c_str() || val < 2) return false;
+      subCount = static_cast<uint8_t>(val > static_cast<long>(inkcards::kMaxOmnibusSubBooks)
+                                          ? inkcards::kMaxOmnibusSubBooks
+                                          : val);
+      outTitles.resize(static_cast<size_t>(subCount));
+    } else if (lineIdx <= static_cast<int>(subCount)) {
+      std::string title;
+      int16_t sp = -1;
+      splitBreaksLine(lineBuf, title, sp);
+      outTitles[static_cast<size_t>(lineIdx - 1)] = std::move(title);
+      outSpines[lineIdx - 1] = sp;
+    }
+    lineBuf.clear();
+    ++lineIdx;
+    return true;
+  };
+
+  while ((got = f.read(chunk, sizeof(chunk))) > 0) {
+    for (int i = 0; i < got; ++i) {
+      const char ch = chunk[i];
+      if (ch == '\r') continue;
+      if (ch == '\n') {
+        if (!flushLine()) {
+          x4c::safeClose(f);
+          outTitles.clear();
+          return 0u;
+        }
+        if (lineIdx > static_cast<int>(subCount)) {
+          x4c::safeClose(f);
+          return subCount;
+        }
+        continue;
+      }
+      if (lineBuf.size() < 120u) lineBuf.push_back(ch);
+    }
+  }
+  x4c::safeClose(f);
+  if (!lineBuf.empty() && (subCount == 0u || lineIdx <= static_cast<int>(subCount))) {
+    if (!flushLine()) {
+      outTitles.clear();
+      return 0u;
+    }
+  }
+  return subCount;
+}
+
 uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outTitle) {
   if (bookHash == 0u) return 0u;
   char path[64] = {};
@@ -845,7 +976,7 @@ uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outT
       if (lineIdx == 0) {
         if (line0.size() < 16u) line0.push_back(ch);
       } else if (activePart != 0u && lineIdx == static_cast<int>(targetPart)) {
-        if (partBuf.size() < 96u) partBuf.push_back(ch);
+        if (partBuf.size() < 120u) partBuf.push_back(ch);
       }
     }
   }
@@ -853,12 +984,81 @@ uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outT
 
   if (lineIdx == 0 && subCount == 0u && !finishLine0()) return 0u;
 
-  size_t s = 0u;
-  while (s < partBuf.size() && (partBuf[s] == ' ' || partBuf[s] == '\t')) ++s;
-  size_t e = partBuf.size();
-  while (e > s && (partBuf[e - 1u] == ' ' || partBuf[e - 1u] == '\t')) --e;
-  if (e > s) outTitle = partBuf.substr(s, e - s);
+  if (!partBuf.empty()) {
+    std::string cleanTitle;
+    int16_t unusedSpine = -1;
+    splitBreaksLine(partBuf, cleanTitle, unusedSpine);
+    if (!cleanTitle.empty()) outTitle = std::move(cleanTitle);
+  }
   return subCount;
+}
+
+uint8_t resolveOmnibusActivePart(uint32_t bookHash, const std::string& bookPath, int currentSpine,
+                                 uint8_t progressPct, uint8_t finishedParts, uint8_t subCount,
+                                 uint8_t* outResolvedDone, std::string* outPartTitle) {
+  auto& cache = omnibusBreaksCache();
+  CachedOmnibusBreaks* entry = nullptr;
+  for (auto& c : cache) {
+    if (c.bookHash == bookHash) {
+      entry = &c;
+      break;
+    }
+  }
+  if (entry == nullptr) {
+    CachedOmnibusBreaks fresh;
+    fresh.bookHash = bookHash;
+    fresh.subCount = loadOmnibusBreaks(bookHash, fresh.titles, fresh.spines);
+    if (hasAnyPositiveBreakSpine(fresh.spines, fresh.subCount)) {
+      fresh.tocResolved = true;
+    }
+    if (cache.size() >= 16u) cache.erase(cache.begin());
+    cache.push_back(std::move(fresh));
+    entry = &cache.back();
+  }
+
+  const uint8_t effSub = entry->subCount >= 2u ? entry->subCount : subCount;
+  if (effSub < 2u) {
+    if (outResolvedDone != nullptr) *outResolvedDone = finishedParts;
+    return 0u;
+  }
+
+  if (!entry->tocResolved && entry->subCount >= 2u && !bookPath.empty()) {
+    if (!hasAnyPositiveBreakSpine(entry->spines, entry->subCount)) {
+      BookMetadataCache meta(Epub::findCachePath(bookPath, "/.crosspoint"));
+      if (meta.load()) {
+        const int tocN = meta.getTocCount();
+        if (tocN > 0) {
+          std::vector<inkcards::OmnibusTocItem> tocItems;
+          tocItems.reserve(static_cast<size_t>(std::min(tocN, 512)));
+          for (int ti = 0; ti < tocN && ti < 512; ++ti) {
+            const auto te = meta.getTocEntry(ti);
+            tocItems.push_back(inkcards::OmnibusTocItem{te.title, te.spineIndex});
+          }
+          (void)inkcards::matchOmnibusTocSpines(entry->titles, entry->subCount, tocItems, entry->spines);
+        }
+        entry->tocResolved = true;
+      }
+    } else {
+      entry->tocResolved = true;
+    }
+  }
+
+  uint8_t resolvedDone = finishedParts;
+  uint8_t activePart = 0u;
+  if (!inkcards::resolveOmnibusPositionFromSpines(currentSpine, entry->spines, effSub, progressPct,
+                                                  resolvedDone, activePart)) {
+    activePart = inkcards::computeActiveOmnibusPart(finishedParts, effSub, progressPct);
+    resolvedDone = progressPct >= 99u
+                       ? effSub
+                       : static_cast<uint8_t>((static_cast<uint32_t>(progressPct) * effSub) / 100u);
+  }
+  if (outResolvedDone != nullptr) *outResolvedDone = resolvedDone;
+  if (outPartTitle != nullptr && activePart >= 1u &&
+      static_cast<size_t>(activePart - 1u) < entry->titles.size() &&
+      !entry->titles[static_cast<size_t>(activePart - 1u)].empty()) {
+    *outPartTitle = entry->titles[static_cast<size_t>(activePart - 1u)];
+  }
+  return activePart;
 }
 
 uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part) {

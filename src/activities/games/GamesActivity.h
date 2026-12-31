@@ -105,6 +105,7 @@ class GamesActivity final : public Activity {
     uint32_t bookHash = 0u;
     uint8_t omniDone = 0u;
     uint8_t omniTotal = 0u;
+    uint8_t activeOmniPart = 0u;
   };
   std::vector<ShelfItem> shelfItems;
   std::vector<ShelfItem> shelfVisible;

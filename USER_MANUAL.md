@@ -1,6 +1,11 @@
-# X4C Study OS v2.3.11 — Owner's Guide
+# X4C Study OS v2.3.12 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.11** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.12** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.12
+
+- **Exact Spine-Based Omnibus Partitions**: Omnibus volume transitions (cover plate, title, woodcut icon, `Book X/N`, finished credits, and per-volume time/ratings) now match real EPUB spine boundaries from `/.crosspoint/<hash>/book.bin` TOC against `/inkcards/omnibus/<hash8>.breaks` titles—plus optional explicit `title|spineIndex` entries emitted by `tools/build_omni_covers.py`—instead of relying on equal `progressPct / N` slices.
+- **Automatic State Self-Healing**: Home, the `01 BOOKS` 3D Shelf, and Reader exit/sleep (even on brief visits or TOC jumps) now advance and persist exact `BKLD v2` omnibus completion automatically when you cross into a later sub-book.
 
 ## What's New in v2.3.11
 

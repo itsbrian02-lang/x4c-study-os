@@ -1,10 +1,12 @@
 #pragma once
 
+#include <BookLedger.h>
 #include <GfxRenderer.h>
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace x4c {
 
@@ -81,10 +83,19 @@ void drawMenuRow(const GfxRenderer& r, int x, int y, int w, int h, const char* i
 }  // namespace chrome
 
 uint8_t computeActiveOmnibusPart(uint8_t finishedParts, uint8_t subCount, uint8_t progressPct);
-// Reads /inkcards/omnibus/<hash>.breaks (line 1 = subCount, lines 2..N+1 = sub-book titles).
+// Reads /inkcards/omnibus/<hash>.breaks (line 1 = subCount, lines 2..N+1 = sub-book titles, optional |spine).
 // Returns subCount (>= 2) when present and valid, else 0. If activePart >= 1 and a non-empty
-// title line exists for that 1-indexed part, writes it to outTitle.
+// title line exists for that 1-indexed part, writes it (stripped of any |spine) to outTitle.
 uint8_t loadOmnibusMeta(uint32_t bookHash, uint8_t activePart, std::string& outTitle);
+// Loads all sub-book titles and optional explicit start spine indices from /inkcards/omnibus/<hash>.breaks.
+uint8_t loadOmnibusBreaks(uint32_t bookHash, std::vector<std::string>& outTitles,
+                          int16_t outSpines[inkcards::kMaxOmnibusSubBooks]);
+// Resolves the 1-indexed active omnibus volume (and completed count) from exact EPUB spine boundaries
+// (explicit |spine in .breaks or auto-matched against /.crosspoint/<hash>/book.bin TOC), falling back
+// to equal progress-percentage slicing when spine boundaries are unavailable. Cached in RAM; call outside render().
+uint8_t resolveOmnibusActivePart(uint32_t bookHash, const std::string& bookPath, int currentSpine,
+                                 uint8_t progressPct, uint8_t finishedParts, uint8_t subCount,
+                                 uint8_t* outResolvedDone = nullptr, std::string* outPartTitle = nullptr);
 // Deterministic non-zero BKLD v2 hash for an individual 1-indexed omnibus sub-book rating record.
 uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part);
 

@@ -19,9 +19,11 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import posixpath
 import re
 import struct
 import sys
+from urllib.parse import unquote
 import zipfile
 import xml.etree.ElementTree as ET
 import zlib
@@ -139,24 +141,59 @@ def is_junk_toc_entry(raw: str) -> bool:
     return False
 
 
-def extract_sub_titles_from_epub(epub_path: Path, expected_count: int, author: str = "") -> list[str]:
-    """Extract sub-book titles from EPUB NCX (supports flat & 1-level nested anthologies)."""
-    titles: list[str] = []
+def _build_spine_href_map(zf: zipfile.ZipFile) -> dict[str, int]:
+    """Return normalized archive-relative path -> 0-based OPF spine index."""
+    spine_map: dict[str, int] = {}
+    opf_name = next((n for n in zf.namelist() if n.lower().endswith(".opf")), None)
+    if not opf_name:
+        return spine_map
+    opf_dir = posixpath.dirname(opf_name.replace("\\", "/"))
+    try:
+        root = ET.fromstring(zf.read(opf_name))
+    except (ET.ParseError, KeyError, zipfile.BadZipFile):
+        return spine_map
+    manifest: dict[str, str] = {}
+    spine_ids: list[str] = []
+    for el in root.iter():
+        tag = el.tag.split("}")[-1]
+        if tag == "item":
+            item_id = el.attrib.get("id", "")
+            href = el.attrib.get("href", "")
+            if item_id and href:
+                clean_href = unquote(href.split("#", 1)[0]).replace("\\", "/")
+                full_href = posixpath.normpath(posixpath.join(opf_dir, clean_href) if opf_dir else clean_href)
+                manifest[item_id] = full_href.lower()
+        elif tag == "itemref":
+            idref = el.attrib.get("idref", "")
+            if idref:
+                spine_ids.append(idref)
+    for idx, idref in enumerate(spine_ids):
+        href = manifest.get(idref)
+        if href and href not in spine_map:
+            spine_map[href] = idx
+    return spine_map
+
+
+def extract_sub_books_from_epub(epub_path: Path, expected_count: int, author: str = "") -> list[tuple[str, int | None]]:
+    """Extract (sub_book_title, optional_spine_index) pairs from EPUB NCX + OPF spine."""
+    entries: list[tuple[str, int | None]] = []
     try:
         zf_ctx = zipfile.ZipFile(epub_path, "r")
     except (zipfile.BadZipFile, OSError):
-        return [f"Part {i}" for i in range(1, expected_count + 1)]
+        return [(f"Part {i}", None) for i in range(1, expected_count + 1)]
     with zf_ctx as zf:
         ncx_name = next((n for n in zf.namelist() if n.lower().endswith(".ncx")), None)
         if not ncx_name:
-            return [f"Part {i}" for i in range(1, expected_count + 1)]
+            return [(f"Part {i}", None) for i in range(1, expected_count + 1)]
+        ncx_dir = posixpath.dirname(ncx_name.replace("\\", "/"))
+        spine_map = _build_spine_href_map(zf)
         try:
             root = ET.fromstring(zf.read(ncx_name))
         except (ET.ParseError, KeyError, zipfile.BadZipFile):
-            return [f"Part {i}" for i in range(1, expected_count + 1)]
+            return [(f"Part {i}", None) for i in range(1, expected_count + 1)]
         nav_map = next((el for el in root.iter() if el.tag.endswith("navMap")), None)
         if nav_map is None:
-            return [f"Part {i}" for i in range(1, expected_count + 1)]
+            return [(f"Part {i}", None) for i in range(1, expected_count + 1)]
 
         def nav_label(np: ET.Element) -> str:
             for c in list(np):
@@ -166,36 +203,50 @@ def extract_sub_titles_from_epub(epub_path: Path, expected_count: int, author: s
                             return t.text.strip()
             return ""
 
+        def nav_spine(np: ET.Element) -> int | None:
+            for c in list(np):
+                if c.tag.endswith("content"):
+                    src = c.attrib.get("src", "")
+                    if src:
+                        clean_src = unquote(src.split("#", 1)[0]).replace("\\", "/")
+                        full_src = posixpath.normpath(posixpath.join(ncx_dir, clean_src) if ncx_dir else clean_src)
+                        return spine_map.get(full_src.lower())
+            return None
+
         def collect_children(container: ET.Element) -> list[ET.Element]:
             return [c for c in list(container) if c.tag.endswith("navPoint")]
 
         top = collect_children(nav_map)
-        # First pass: direct top-level clean entries
-        direct_clean: list[str] = []
-        expanded: list[str] = []
+        direct_clean: list[tuple[str, int | None]] = []
+        expanded: list[tuple[str, int | None]] = []
         for np in top:
             lbl = nav_label(np)
             cl = clean_toc_label(lbl, author)
+            sp = nav_spine(np)
             if "anthology" in lbl.lower():
-                # Nested sub-books inside an anthology container node!
                 for child in collect_children(np):
                     c_lbl = nav_label(child)
                     c_cl = clean_toc_label(c_lbl, author)
                     if not is_junk_toc_entry(c_lbl):
-                        expanded.append(c_cl)
+                        expanded.append((c_cl, nav_spine(child)))
             elif not is_junk_toc_entry(lbl):
-                direct_clean.append(cl)
-                expanded.append(cl)
+                direct_clean.append((cl, sp))
+                expanded.append((cl, sp))
 
         if len(expanded) >= expected_count:
-            titles = expanded[:expected_count]
+            entries = expanded[:expected_count]
         elif len(direct_clean) >= expected_count:
-            titles = direct_clean[:expected_count]
+            entries = direct_clean[:expected_count]
         else:
-            titles = expanded if expanded else direct_clean
-            while len(titles) < expected_count:
-                titles.append(f"Part {len(titles) + 1}")
-    return titles
+            entries = expanded if expanded else direct_clean
+            while len(entries) < expected_count:
+                entries.append((f"Part {len(entries) + 1}", None))
+    return entries
+
+
+def extract_sub_titles_from_epub(epub_path: Path, expected_count: int, author: str = "") -> list[str]:
+    """Extract sub-book titles from EPUB NCX (supports flat & 1-level nested anthologies)."""
+    return [title for title, _ in extract_sub_books_from_epub(epub_path, expected_count, author=author)]
 
 
 def extract_author_series(epub_path: Path) -> tuple[str, str]:
@@ -382,9 +433,16 @@ def write_crosspoint_1bit_bmp(gray: Image.Image, out_path: Path) -> None:
     os.replace(tmp_path, out_path)
 
 
-def write_breaks_file(breaks_path: Path, total: int, titles: list[str]) -> None:
-    """Atomically write <total> on line 1 followed by cleaned sub-book titles (one per line)."""
-    lines = [str(total)] + [t.replace("\r", " ").replace("\n", " ").strip() for t in titles]
+def write_breaks_file(breaks_path: Path, total: int, sub_books: list[tuple[str, int | None]] | list[str]) -> None:
+    """Atomically write <total> on line 1 followed by cleaned sub-book titles (optional |spineIndex)."""
+    lines = [str(total)]
+    for item in sub_books:
+        if isinstance(item, tuple):
+            t, sp = item
+            clean_t = t.replace("\r", " ").replace("\n", " ").strip()
+            lines.append(f"{clean_t}|{sp}" if sp is not None and sp >= 0 else clean_t)
+        else:
+            lines.append(item.replace("\r", " ").replace("\n", " ").strip())
     payload = ("\n".join(lines) + "\n").encode("utf-8")
     breaks_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = breaks_path.with_suffix(breaks_path.suffix + ".tmp")
@@ -421,14 +479,16 @@ def main() -> int:
             continue
         total = detected[bh]
         author, series = extract_author_series(ep)
-        titles = extract_sub_titles_from_epub(ep, total, author=author)
-        print(f"\n[{bh:08x}] {series} ({total} parts) — {author}")
+        sub_books = extract_sub_books_from_epub(ep, total, author=author)
+        titles = [t for t, _ in sub_books]
+        spine_hits = sum(1 for _, sp in sub_books if sp is not None and sp >= 0)
+        print(f"\n[{bh:08x}] {series} ({total} parts, {spine_hits} spines) — {author}")
         breaks_path = sd_root / "inkcards" / "omnibus" / f"{bh:08x}.breaks"
         if args.dry_run:
-            print(f"  DRY  {breaks_path.name}  ({len(titles)} titles)")
+            print(f"  DRY  {breaks_path.name}  ({len(sub_books)} entries)")
         else:
-            write_breaks_file(breaks_path, total, titles)
-            print(f"  BRK  {breaks_path.name}  ({len(titles)} titles)")
+            write_breaks_file(breaks_path, total, sub_books)
+            print(f"  BRK  {breaks_path.name}  ({len(sub_books)} entries)")
         # Dark/light alternation by book hash so adjacent omnibuses feel distinct
         for idx, sub_title in enumerate(titles, 1):
             dark_bg = ((bh + idx) % 2 == 1)
