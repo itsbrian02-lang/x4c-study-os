@@ -124,8 +124,12 @@ class GamesActivity final : public Activity {
   uint32_t cachedEdSize = 0u;
   std::string cachedEdDateline;
   std::string cachedEdWeather;
+  std::string cachedEdKicker;
+  std::string cachedEdLeadDeck;
   std::string cachedEdStoic;
+  std::string cachedEdStoicAttr;
   std::vector<std::string> cachedEdSections;
+  std::vector<std::string> cachedEdSectionCounts;
   int cachedEdStoryCount = 0;
   std::vector<std::string> cachedHeadlines;
 

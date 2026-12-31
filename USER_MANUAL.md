@@ -1,6 +1,12 @@
-# X4C Study OS v2.3.10 — Owner's Guide
+# X4C Study OS v2.3.11 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.10** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.11** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.11
+
+- **Thickened Home Banners & Pills for Bitter**: Expanded `[ RESUME ]` / `[ NEW ]` bracket-pill padding (`+16 px` width, `+6 px` height, centered `+4 px` top offset), aligned the Home header to `44 px`, and bumped portrait index banners (`01 BOOKS..05 SYSTEM`) from `44 -> 46 px` tall so Bitter's taller brackets and slab serifs breathe cleanly.
+- **Unseen-Only `02 NEWS` Notification**: Replaced the always-on `[ READY ]` pill with an unseen-only `[ NEW ]` badge tracked atomically in `/inkcards/state/news_seen.txt` (plus `.bak`). Home only shows `[ NEW ]` when a newer non-archived Morning Edition exists that hasn't been viewed in **02 NEWS** or opened in the reader yet.
+- **Print-Realistic Morning Edition Broadsheet**: Parses full untruncated headlines, wire desk credit, lead deck, briefing bullets, section story counts (`OEBPS/front.xhtml`), and Daily Stoic author attribution (`OEBPS/stoic.xhtml`) inside a 3-sheet fanned newsprint stack with stippled shadow, framed `TUCSON, AZ` / `NO. 364 · FINAL` ear boxes, diamond printer ornaments, thick-thin Oxford & folio rules, dashed horizontal fold crease, double-bordered `DAILY STOIC` card, and dot-leader `INSIDE` directory.
 
 ## What's New in v2.3.10
 

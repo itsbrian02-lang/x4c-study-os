@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "TimeUtil.h"
 
@@ -276,6 +277,307 @@ inline bool shouldArchiveMorningEdition(const std::string& name, uint32_t todayE
   const uint32_t issueDay = inkcards::epochDayFromCivil(yr, mo, dy);
   if (issueDay == 0u || todayEpochDay <= issueDay) return false;
   return (todayEpochDay - issueDay) >= maxAgeDays;
+}
+
+inline bool isValidIsoDate(const std::string& s) {
+  if (s.size() != 10u || s[4] != '-' || s[7] != '-') return false;
+  for (size_t i : {0u, 1u, 2u, 3u, 5u, 6u, 8u, 9u}) {
+    if (s[i] < '0' || s[i] > '9') return false;
+  }
+  auto parseInt = [&](size_t off, size_t len) -> int {
+    int v = 0;
+    for (size_t i = 0u; i < len; ++i) v = v * 10 + (s[off + i] - '0');
+    return v;
+  };
+  const int yr = parseInt(0u, 4u);
+  const int mo = parseInt(5u, 2u);
+  const int dy = parseInt(8u, 2u);
+  return yr >= 2000 && yr <= 2099 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= inkcards::daysInMonth(yr, mo);
+}
+
+inline bool isMorningEditionUnseen(const std::string& latestIso, const std::string& seenIso) {
+  if (!isValidIsoDate(latestIso)) return false;
+  if (!isValidIsoDate(seenIso)) return true;
+  return latestIso > seenIso;
+}
+
+inline uint16_t morningEditionDayOfYear(const std::string& iso) {
+  if (!isValidIsoDate(iso)) return 0u;
+  auto parseInt = [&](size_t off, size_t len) -> int {
+    int v = 0;
+    for (size_t i = 0u; i < len; ++i) v = v * 10 + (iso[off + i] - '0');
+    return v;
+  };
+  const int yr = parseInt(0u, 4u);
+  const int mo = parseInt(5u, 2u);
+  const int dy = parseInt(8u, 2u);
+  int doy = dy;
+  for (int m = 1; m < mo; ++m) doy += inkcards::daysInMonth(yr, m);
+  return static_cast<uint16_t>(doy);
+}
+
+struct MorningSectionInfo {
+  std::string name;
+  std::string count;
+};
+
+struct MorningFrontMeta {
+  std::string dateline;
+  std::string weather;
+  std::string leadKicker;
+  std::string leadHeadline;
+  std::string leadDeck;
+  std::vector<std::string> briefings;
+  std::vector<MorningSectionInfo> sections;
+};
+
+inline std::string decodeMorningHtmlText(const std::string& rawHtml) {
+  std::string out;
+  out.reserve(std::min<size_t>(rawHtml.size(), 512u));
+  bool inTag = false;
+  bool prevSpace = true;
+  auto appendClean = [&](char c) {
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      if (!prevSpace && !out.empty()) out.push_back(' ');
+      prevSpace = true;
+    } else {
+      out.push_back(c);
+      prevSpace = false;
+    }
+  };
+  for (size_t i = 0u; i < rawHtml.size() && out.size() < 512u; ++i) {
+    const char c = rawHtml[i];
+    if (c == '<') {
+      inTag = true;
+      continue;
+    }
+    if (c == '>') {
+      inTag = false;
+      appendClean(' ');
+      continue;
+    }
+    if (inTag) continue;
+    if (c == '&') {
+      const size_t semi = rawHtml.find(';', i + 1u);
+      if (semi != std::string::npos && semi - i <= 8u) {
+        const std::string ent = rawHtml.substr(i, semi - i + 1u);
+        if (ent == "&#183;" || ent == "&middot;") {
+          out.append("\xC2\xB7");
+          prevSpace = false;
+        } else if (ent == "&#160;" || ent == "&nbsp;") {
+          appendClean(' ');
+        } else if (ent == "&amp;") {
+          appendClean('&');
+        } else if (ent == "&#8212;" || ent == "&mdash;") {
+          out.append("\xE2\x80\x94");
+          prevSpace = false;
+        } else if (ent == "&#8211;" || ent == "&ndash;") {
+          out.append("\xE2\x80\x93");
+          prevSpace = false;
+        } else if (ent == "&#8217;" || ent == "&rsquo;") {
+          out.append("\xE2\x80\x99");
+          prevSpace = false;
+        } else if (ent == "&#8216;" || ent == "&lsquo;") {
+          out.append("\xE2\x80\x98");
+          prevSpace = false;
+        } else if (ent == "&#8220;" || ent == "&ldquo;") {
+          out.append("\xE2\x80\x9C");
+          prevSpace = false;
+        } else if (ent == "&#8221;" || ent == "&rdquo;") {
+          out.append("\xE2\x80\x9D");
+          prevSpace = false;
+        } else if (ent == "&quot;") {
+          appendClean('"');
+        } else if (ent == "&#39;" || ent == "&apos;") {
+          appendClean('\'');
+        } else if (ent == "&deg;" || ent == "&#176;") {
+          out.append("\xC2\xB0");
+          prevSpace = false;
+        } else if (ent == "&lt;") {
+          appendClean('<');
+        } else if (ent == "&gt;") {
+          appendClean('>');
+        }
+        i = semi;
+        continue;
+      }
+    }
+    appendClean(c);
+  }
+  trimMorningText(out);
+  return out;
+}
+
+inline bool extractClassInnerHtml(const std::string& html, const char* classToken, size_t startPos,
+                                  std::string& outInner, size_t& outEndPos) {
+  outInner.clear();
+  outEndPos = startPos;
+  if (!classToken || classToken[0] == '\0') return false;
+  const std::string needle = std::string("class=\"") + classToken + "\"";
+  const size_t clsPos = html.find(needle, startPos);
+  if (clsPos == std::string::npos) return false;
+  const size_t tagStart = html.rfind('<', clsPos);
+  if (tagStart == std::string::npos) return false;
+  size_t nameEnd = tagStart + 1u;
+  while (nameEnd < html.size() && html[nameEnd] != ' ' && html[nameEnd] != '\t' && html[nameEnd] != '\n' &&
+         html[nameEnd] != '\r' && html[nameEnd] != '>' && html[nameEnd] != '/') {
+    ++nameEnd;
+  }
+  if (nameEnd <= tagStart + 1u) return false;
+  const std::string tagName = html.substr(tagStart + 1u, nameEnd - (tagStart + 1u));
+  const size_t openEnd = html.find('>', clsPos + needle.size());
+  if (openEnd == std::string::npos) return false;
+
+  const std::string openTok = "<" + tagName;
+  const std::string closeTok = "</" + tagName + ">";
+  int depth = 1;
+  size_t scan = openEnd + 1u;
+  while (scan < html.size() && depth > 0) {
+    const size_t nextOpen = html.find(openTok, scan);
+    const size_t nextClose = html.find(closeTok, scan);
+    if (nextClose == std::string::npos) return false;
+    if (nextOpen != std::string::npos && nextOpen < nextClose) {
+      const size_t after = nextOpen + openTok.size();
+      if (after < html.size() &&
+          (html[after] == ' ' || html[after] == '>' || html[after] == '\t' || html[after] == '\n' ||
+           html[after] == '\r')) {
+        ++depth;
+      }
+      scan = after;
+    } else {
+      --depth;
+      if (depth == 0) {
+        outInner = html.substr(openEnd + 1u, nextClose - (openEnd + 1u));
+        outEndPos = nextClose + closeTok.size();
+        return true;
+      }
+      scan = nextClose + closeTok.size();
+    }
+  }
+  return false;
+}
+
+inline void extractMorningFrontMeta(const std::string& html, MorningFrontMeta& out) {
+  out = MorningFrontMeta{};
+  std::string inner;
+  size_t endPos = 0u;
+
+  if (extractClassInnerHtml(html, "dateline", 0u, inner, endPos)) {
+    out.dateline = decodeMorningHtmlText(inner);
+  }
+  if (extractClassInnerHtml(html, "weather-line", 0u, inner, endPos)) {
+    out.weather = decodeMorningHtmlText(inner);
+  }
+  if (out.dateline.empty() || out.weather.empty()) {
+    std::string fbDl;
+    std::string fbWx;
+    extractFrontXhtmlMeta(html, fbDl, fbWx);
+    if (out.dateline.empty()) out.dateline = fbDl;
+    if (out.weather.empty()) out.weather = fbWx;
+  }
+
+  if (extractClassInnerHtml(html, "kicker", 0u, inner, endPos)) {
+    std::string k = decodeMorningHtmlText(inner);
+    std::string up;
+    up.reserve(k.size());
+    for (char c : k) {
+      const unsigned char u = static_cast<unsigned char>(c);
+      up.push_back(static_cast<char>((u >= 'a' && u <= 'z') ? (u - 'a' + 'A') : u));
+    }
+    if (up.size() >= 10u && up.compare(0u, 10u, "LEAD STORY") == 0) {
+      size_t off = 10u;
+      while (off < k.size()) {
+        if (k[off] == ' ' || k[off] == '-' || k[off] == '|') {
+          ++off;
+        } else if (off + 1u < k.size() && static_cast<unsigned char>(k[off]) == 0xC2u &&
+                   static_cast<unsigned char>(k[off + 1u]) == 0xB7u) {
+          off += 2u;
+        } else {
+          break;
+        }
+      }
+      k = k.substr(off);
+      trimMorningText(k);
+    }
+    out.leadKicker = k;
+  }
+
+  if (extractClassInnerHtml(html, "lead-head", 0u, inner, endPos)) {
+    out.leadHeadline = decodeMorningHtmlText(inner);
+  }
+  if (extractClassInnerHtml(html, "lead-deck", 0u, inner, endPos)) {
+    out.leadDeck = decodeMorningHtmlText(inner);
+  }
+
+  if (extractClassInnerHtml(html, "brief-list", 0u, inner, endPos)) {
+    size_t pos = 0u;
+    while (out.briefings.size() < 4u) {
+      const size_t liOpen = inner.find("<li", pos);
+      if (liOpen == std::string::npos) break;
+      const size_t liGt = inner.find('>', liOpen + 3u);
+      if (liGt == std::string::npos) break;
+      const size_t liClose = inner.find("</li>", liGt + 1u);
+      if (liClose == std::string::npos) break;
+      const std::string item = decodeMorningHtmlText(inner.substr(liGt + 1u, liClose - (liGt + 1u)));
+      if (!item.empty()) out.briefings.push_back(item);
+      pos = liClose + 5u;
+    }
+  }
+
+  size_t rowPos = 0u;
+  while (out.sections.size() < 5u) {
+    if (!extractClassInnerHtml(html, "index-row", rowPos, inner, endPos)) break;
+    rowPos = endPos;
+    std::string cnt;
+    std::string cntInner;
+    size_t cntEnd = 0u;
+    if (extractClassInnerHtml(inner, "count-note", 0u, cntInner, cntEnd)) {
+      std::string rawCnt = decodeMorningHtmlText(cntInner);
+      for (char c : rawCnt) {
+        if (c >= '0' && c <= '9') cnt.push_back(c);
+      }
+    }
+    std::string nm;
+    const size_t aOpen = inner.find("<a", 0u);
+    if (aOpen != std::string::npos) {
+      const size_t aGt = inner.find('>', aOpen + 2u);
+      const size_t aClose = (aGt != std::string::npos) ? inner.find("</a>", aGt + 1u) : std::string::npos;
+      if (aGt != std::string::npos && aClose != std::string::npos) {
+        nm = decodeMorningHtmlText(inner.substr(aGt + 1u, aClose - (aGt + 1u)));
+      }
+    }
+    if (nm.empty()) nm = decodeMorningHtmlText(inner);
+    std::string stripped;
+    if (extractRomanSectionTitle(nm, stripped)) nm = stripped;
+    if (!nm.empty()) out.sections.push_back(MorningSectionInfo{nm, cnt});
+  }
+}
+
+inline void extractStoicAttribution(const std::string& html, std::string& outAttr) {
+  outAttr.clear();
+  std::string inner;
+  size_t endPos = 0u;
+  if (!extractClassInnerHtml(html, "stoic-attr", 0u, inner, endPos)) return;
+  std::string s = decodeMorningHtmlText(inner);
+  // Strip leading dash/em-dash/en-dash/whitespace
+  size_t off = 0u;
+  while (off < s.size()) {
+    if (s[off] == ' ' || s[off] == '\t' || s[off] == '-') {
+      ++off;
+    } else if (off + 2u < s.size() && static_cast<unsigned char>(s[off]) == 0xE2u &&
+               static_cast<unsigned char>(s[off + 1u]) == 0x80u &&
+               (static_cast<unsigned char>(s[off + 2u]) == 0x94u ||
+                static_cast<unsigned char>(s[off + 2u]) == 0x93u)) {
+      off += 3u;
+    } else {
+      break;
+    }
+  }
+  s = s.substr(off);
+  const size_t comma = s.find(',');
+  if (comma != std::string::npos) s.resize(comma);
+  trimMorningText(s);
+  if (!s.empty()) outAttr = std::string("\xE2\x80\x94 ") + s;
 }
 
 }  // namespace x4c

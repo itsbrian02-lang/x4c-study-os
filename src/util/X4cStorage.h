@@ -25,6 +25,8 @@ constexpr char kBookLedgerPath[] = "/inkcards/state/books_stats.rev";
 constexpr char kBookLedgerBak[] = "/inkcards/state/books_stats.rev.bak";
 constexpr char kStudyLogPath[] = "/inkcards/state/study_log.rev";
 constexpr char kStudyLogBak[] = "/inkcards/state/study_log.rev.bak";
+constexpr char kNewsSeenPath[] = "/inkcards/state/news_seen.txt";
+constexpr char kNewsSeenBak[] = "/inkcards/state/news_seen.txt.bak";
 
 // Reset HalFile without calling HalFile::close() (avoids impl==nullptr assert & double-close).
 inline void safeClose(HalFile& f) {

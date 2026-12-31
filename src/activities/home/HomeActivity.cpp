@@ -59,28 +59,48 @@ void saveHomeOsSettings(uint8_t newThemeId, uint8_t newSleepMode) {
   (void)x4c::saveSystemPrefs(prefs);
 }
 
-bool scanMorningEditionReady() {
+bool scanMorningEditionReady(uint32_t todayEpochDay, const std::vector<RecentBook>& recentBooks) {
   HalFile md = Storage.open("/MorningEdition");
   if (!md || !md.isDirectory()) {
     x4c::safeClose(md);
     return false;
   }
-  bool ready = false;
+  std::string bestIso;
+  std::string bestName;
   for (HalFile entry = md.openNextFile(); entry; entry = md.openNextFile()) {
     char eName[128] = {};
     entry.getName(eName, sizeof(eName));
     const bool isDir = entry.isDirectory();
     x4c::safeClose(entry);
     if (isDir || eName[0] == '\0' || eName[0] == '.') continue;
+    if (todayEpochDay != 0u && x4c::shouldArchiveMorningEdition(eName, todayEpochDay)) continue;
     std::string iso;
     std::string lbl;
     if (x4c::parseMorningEditionDate(eName, iso, lbl)) {
-      ready = true;
-      break;
+      if (bestIso.empty() || iso > bestIso) {
+        bestIso = iso;
+        bestName = eName;
+      }
     }
   }
   x4c::safeClose(md);
-  return ready;
+  if (bestIso.empty()) return false;
+
+  std::vector<uint8_t> raw;
+  std::string seenIso;
+  if (x4c::readFileAll("HOM", x4c::kNewsSeenPath, raw, 32u) ||
+      x4c::readFileAll("HOM", x4c::kNewsSeenBak, raw, 32u)) {
+    seenIso.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
+    x4c::trimMorningText(seenIso);
+  }
+  if (!x4c::isMorningEditionUnseen(bestIso, seenIso)) return false;
+
+  const std::string latestPath = std::string("/MorningEdition/") + bestName;
+  if (loadBookProgress(latestPath) > 0) return false;
+  for (const auto& bk : recentBooks) {
+    if (bk.path == latestPath) return false;
+  }
+  return true;
 }
 
 // Streams raw 224x284 1bpp strip (28 B/row, MSB-first, 1=white, 0=black) directly from SD
@@ -209,15 +229,15 @@ int drawHomeBracketPill(const GfxRenderer& r, int x, int y, const char* text, bo
   const int sLh = r.getLineHeight(SMALL_FONT_ID);
   const std::string label = std::string("[ ") + text + " ]";
   const int tw = r.getTextWidth(SMALL_FONT_ID, label.c_str(), EpdFontFamily::BOLD);
-  const int pw = tw + 12;
-  const int ph = sLh + 2;
+  const int pw = tw + 16;
+  const int ph = sLh + 6;
   if (filled) {
     r.fillRect(x, y, pw, ph, fg);
-    r.drawText(SMALL_FONT_ID, x + 6, y + 1, label.c_str(), bg, EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, x + 8, y + 4, label.c_str(), bg, EpdFontFamily::BOLD);
   } else {
     r.fillRect(x, y, pw, ph, bg);
     r.drawRect(x, y, pw, ph, 1, fg);
-    r.drawText(SMALL_FONT_ID, x + 6, y + 1, label.c_str(), fg, EpdFontFamily::BOLD);
+    r.drawText(SMALL_FONT_ID, x + 8, y + 4, label.c_str(), fg, EpdFontFamily::BOLD);
   }
   return pw;
 }
@@ -715,7 +735,7 @@ void HomeActivity::onEnter() {
                                  : inkcards::kDefaultDailyGoalMinutes;
     }
     lastLoadedEpochDay = today;
-    homeMorningEdReady = scanMorningEditionReady();
+    homeMorningEdReady = scanMorningEditionReady(today, RECENT_BOOKS.getBooks());
 
     // Per-book reading time lookup from books_stats.rev (BKLD v2) + omnibus sub-book title.
     if (!recentBooks.empty()) {
@@ -1137,7 +1157,7 @@ void HomeActivity::render(RenderLock&&) {
   const bool isPortrait = pageHeight > 600;
   constexpr int sidePad = 20;
   const int innerW = pageWidth - 2 * sidePad;  // 440 (x = 20..460)
-  const int headerBottom = isPortrait ? 42 : 38;
+  const int headerBottom = isPortrait ? 44 : 38;
   const uint16_t battPct = powerManager.getBatteryPercentage();
   const bool showBattPct =
       SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
@@ -1200,7 +1220,7 @@ void HomeActivity::render(RenderLock&&) {
   const int pillW = drawHomeBracketPill(renderer, infoX, eyY, resumeTxt, cardSelected, p.ink, p.bg);
   if (!recentBooks.empty()) {
     const int chx = infoX + pillW + 10;
-    const int chy = eyY + (smallLh + 2) / 2;
+    const int chy = eyY + (smallLh + 6) / 2;
     renderer.drawLine(chx, chy - 4, chx + 4, chy, 1, p.ink);
     renderer.drawLine(chx + 4, chy, chx, chy + 4, 1, p.ink);
   }
@@ -1253,7 +1273,7 @@ void HomeActivity::render(RenderLock&&) {
 
     const std::string& heroTitle = !homeLastBookPartTitle.empty() ? homeLastBookPartTitle : bk.title;
     const auto titleLines = renderer.wrappedText(UI_12_FONT_ID, heroTitle.c_str(), textW, 2);
-    int ty = eyY + smallLh + 6;
+    int ty = eyY + smallLh + 10;
     for (const auto& ln : titleLines) {
       renderer.drawText(UI_12_FONT_ID, infoX, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
       ty += titleLh;
@@ -1302,9 +1322,9 @@ void HomeActivity::render(RenderLock&&) {
   };
 
   const int listTop = heroRuleY + 2;      // 294
-  const int rowH = isPortrait ? 44 : 34;
-  const int listH = 5 * rowH;             // 220
-  const int listRuleY = listTop + listH;  // 514
+  const int rowH = isPortrait ? 46 : 34;
+  const int listH = 5 * rowH;             // 230
+  const int listRuleY = listTop + listH;  // 524
   const int activeMenuIdx = selectorIndex - static_cast<int>(recentBooks.size());
 
   for (int i = 0; i < 5; ++i) {
@@ -1330,13 +1350,13 @@ void HomeActivity::render(RenderLock&&) {
     const int idxX = infoRight - 4 - iw;
     renderer.drawText(UI_10_FONT_ID, idxX, ry + (rowH - ui10Lh) / 2, idxBuf, fg, EpdFontFamily::REGULAR);
 
-    // Parked [ READY ] pill centered vertically in its own right-hand slot clear of 02.
+    // Parked [ NEW ] pill centered vertically in its own right-hand slot clear of 02.
     if (i == 1 && homeMorningEdReady) {
-      const int rw = renderer.getTextWidth(SMALL_FONT_ID, "[ READY ]", EpdFontFamily::BOLD);
-      const int readyPillW = rw + 12;
+      const int rw = renderer.getTextWidth(SMALL_FONT_ID, "[ NEW ]", EpdFontFamily::BOLD);
+      const int readyPillW = rw + 16;
       const int readyPillX = idxX - 16 - readyPillW;
-      const int readyPillY = ry + (rowH - (smallLh + 2)) / 2;
-      drawHomeBracketPill(renderer, readyPillX, readyPillY, "READY", !sel, fg, bg);
+      const int readyPillY = ry + (rowH - (smallLh + 6)) / 2;
+      drawHomeBracketPill(renderer, readyPillX, readyPillY, "NEW", !sel, fg, bg);
     }
   }
   renderer.fillRect(0, listRuleY, pageWidth, 2, p.ink);
