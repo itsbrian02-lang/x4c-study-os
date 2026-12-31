@@ -1479,6 +1479,26 @@ def verify_sd_drive(sd_root: Path, assets_root: Path, require_sd: bool = False) 
     return 1 if errors > 0 else 0
 
 
+def collect_morning_edition_epubs(folder: Path) -> list[Path]:
+    """Return strictly dated Morning_Edition_YYYY-MM-DD.epub files sorted by name."""
+    if not folder.is_dir():
+        return []
+    pat = re.compile(r"^Morning_Edition_(\d{4}-\d{2}-\d{2})\.epub$")
+    matched: list[Path] = []
+    for p in sorted(folder.iterdir()):
+        if not p.is_file():
+            continue
+        m = pat.match(p.name)
+        if not m:
+            continue
+        try:
+            datetime.strptime(m.group(1), "%Y-%m-%d")
+        except ValueError:
+            continue
+        matched.append(p)
+    return matched
+
+
 def run_self_test() -> int:
     """Run offline self-test for dedupe, guards, native audit, stale lock, rollback, Calibre sync & schemas."""
     # 1. Lossless dedupe + filename checks
@@ -1743,6 +1763,16 @@ def run_self_test() -> int:
         r_miss = sync_ratings_to_calibre(parsed, runner=miss_runner, pending_path=p_file)
         assert r_miss["updated"] == 0 and r_miss["status"] == "calibredb_not_found"
 
+        # Morning Edition strict filename & leap-year date validation
+        me_dir = Path(td) / "morning_ed"
+        me_dir.mkdir(exist_ok=True)
+        (me_dir / "Morning_Edition_2026-12-30.epub").write_bytes(b"ok1")
+        (me_dir / "Morning_Edition_2024-02-29.epub").write_bytes(b"ok2")
+        (me_dir / "Morning_Edition_2026-02-30.epub").write_bytes(b"bad_date")
+        (me_dir / "Random_Book.epub").write_bytes(b"bad_name")
+        me_found = [p.name for p in collect_morning_edition_epubs(me_dir)]
+        assert me_found == ["Morning_Edition_2024-02-29.epub", "Morning_Edition_2026-12-30.epub"], me_found
+
     print(
         f"SELF-TEST OK: native audit ({audit['filesScanned']} files, {audit['safeCloseCalls']} safeClose), "
         "dedupe, 32 KB guard, stale-lock recovery, backup prune, mock-HTTP rollback, Calibre 41B prefix sync & schemas"
@@ -1771,6 +1801,7 @@ def main() -> int:
     parser.add_argument("--full", action="store_true", help="With --sync, also provision sleep slots, refsheets, and decks")
     parser.add_argument("--summarize-local", action="store_true", help="Build sync/study_status.json from local sync/state/*.rev")
     parser.add_argument("--dashboard", action="store_true", help="Generate offline HTML dashboard -> sync/dashboard.html")
+    parser.add_argument("--morning-edition", type=Path, default=None, help="Folder of Morning_Edition_YYYY-MM-DD.epub files to sync -> /MorningEdition")
     parser.add_argument("--state-dir", type=Path, default=Path("sync/state"))
     parser.add_argument("--dry-run", action="store_true", help="Show planned actions without modifying device")
     parser.add_argument("--force", action="store_true", help="Allow --pull-state to overwrite newer local state")
@@ -1818,6 +1849,20 @@ def main() -> int:
                     atomic_write_bytes(sd_root / "inkcards" / "decks" / dp.name, dp.read_bytes())
                     deck_cnt += 1
                 print(f"Synced {deck_cnt} deck(s) -> {sd_root / 'inkcards/decks'}")
+        if args.morning_edition is not None:
+            me_files = collect_morning_edition_epubs(args.morning_edition)
+            me_copied = 0
+            me_skip = 0
+            me_dst_dir = sd_root / "MorningEdition"
+            for mp in me_files:
+                dst = me_dst_dir / mp.name
+                raw = mp.read_bytes()
+                if dst.is_file() and dst.read_bytes() == raw:
+                    me_skip += 1
+                else:
+                    atomic_write_bytes(dst, raw)
+                    me_copied += 1
+            print(f"Synced Morning Edition -> {me_dst_dir}: copied={me_copied}, skipped={me_skip}")
         if not (args.verify or args.ip or args.summarize_local or args.snapshot or args.sync_ratings):
             return 0
 
@@ -1873,12 +1918,21 @@ def main() -> int:
     if not args.ip:
         parser.error("--ip is required unless using --self-test, --verify, --sync, --summarize-local, --dashboard, or --sync-ratings")
 
-    if not (args.decks or args.books is not None or args.pull_state or args.pull_reading or
-            args.pull_inbox or args.pull_highlights or args.sync_ratings):
+    if not (args.decks or args.books is not None or args.morning_edition is not None or
+            args.pull_state or args.pull_reading or args.pull_inbox or args.pull_highlights or args.sync_ratings):
         parser.error("Specify at least one action flag")
 
     base_url = f"http://{args.ip}:{args.port}"
     total_up = total_skip = total_fail = total_bytes = 0
+
+    if args.morning_edition is not None:
+        if not args.morning_edition.exists():
+            print(f"ERROR: morning-edition folder does not exist: {args.morning_edition}", file=sys.stderr)
+            return 1
+        me_files = collect_morning_edition_epubs(args.morning_edition)
+        if me_files:
+            u, s, f, b = sync_batch(base_url, "/MorningEdition", me_files, args.dry_run)
+            total_up += u; total_skip += s; total_fail += f; total_bytes += b
 
     if args.decks:
         u, s, f, b = sync_batch(base_url, "/inkcards", sorted(Path("decks").glob("*.deck")), args.dry_run)

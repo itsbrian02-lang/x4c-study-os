@@ -1849,6 +1849,31 @@ void testV20StudyFeatures() {
     inkcards::Session fsess(dr, st, fcfg);
     TEST_CHECK(fsess.build(500u) && fsess.queueSize() == 1u && fsess.currentCardId() == cid0);
   }
+
+  // Session::build() fails loudly when a non-empty deck has unreadable card offsets,
+  // while a valid 0-card deck still succeeds.
+  {
+    auto corruptDeck = makeDeckBytes("CorruptOffsets", 2u, {{"Q1", "A1"}, {"Q2", "A2"}});
+    inkcards::MemoryReader mr1(corruptDeck);
+    inkcards::DeckReader dr1(mr1);
+    TEST_CHECK(dr1.open() && dr1.cardCount() == 2u);
+    const uint32_t tblPos = dr1.header().offsetTablePos;
+    for (size_t i = 0u; i < 8u; ++i) corruptDeck[tblPos + i] = 0xFFu;
+    inkcards::MemoryReader mr2(corruptDeck);
+    inkcards::DeckReader dr2(mr2);
+    TEST_CHECK(dr2.open() && dr2.cardCount() == 2u);
+    inkcards::ReviewStore st;
+    inkcards::SessionConfig cfg;
+    inkcards::Session badSess(dr2, st, cfg);
+    TEST_CHECK(!badSess.build(500u));
+
+    auto emptyDeck = makeDeckBytes("EmptyOk", 0u, {});
+    inkcards::MemoryReader mr3(emptyDeck);
+    inkcards::DeckReader dr3(mr3);
+    TEST_CHECK(dr3.open() && dr3.cardCount() == 0u);
+    inkcards::Session emptySess(dr3, st, cfg);
+    TEST_CHECK(emptySess.build(500u) && emptySess.queueSize() == 0u);
+  }
 }
 
 }  // namespace

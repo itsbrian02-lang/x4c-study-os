@@ -2,10 +2,12 @@
 
 #include <GfxRenderer.h>
 #include <HalClock.h>
+#include <HalPowerManager.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
+#include <cstdio>
 #include <memory>
 
 #include "ClockSyncActivity.h"
@@ -13,7 +15,9 @@
 #include "MappedInputManager.h"
 #include "SetDateTimeActivity.h"
 #include "TimezonePickerActivity.h"
+#include "activities/X4cTheme.h"
 #include "components/UITheme.h"
+#include "fontIds.h"
 #include "util/Timezones.h"
 
 namespace fui = freeink::ui;
@@ -49,6 +53,16 @@ void ClockSettingsActivity::onEnter() {
 }
 
 const char* ClockSettingsActivity::headerTitle() const { return tr(STR_CLOCK); }
+
+void ClockSettingsActivity::drawChrome() {
+  const x4c::Palette p = x4c::makePalette(0u);
+  const uint16_t battPct = powerManager.getBatteryPercentage();
+  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
+  char pctBuf[8] = {};
+  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
+  x4c::chrome::drawHeader(renderer, renderer.getScreenWidth(), "SYS // CLOCK", nullptr, showPct ? pctBuf : nullptr,
+                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
+}
 
 void ClockSettingsActivity::activateIndex(const int index) {
   nav.selected = index;
@@ -93,7 +107,9 @@ void ClockSettingsActivity::activateIndex(const int index) {
 }
 
 void ClockSettingsActivity::buildScreen(UiScreen& screen) {
-  screen.setContentMarginFromScreen(fullWidthContentMargin());
+  auto margin = fullWidthContentMargin();
+  margin.top = static_cast<int16_t>(x4c::kHeaderH + 4);
+  screen.setContentMarginFromScreen(margin);
 
   // Every value is a flash/translation string or the member time buffer, so
   // the render pass allocates nothing.

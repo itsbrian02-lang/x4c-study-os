@@ -1,8 +1,15 @@
-# X4C Study OS v2.1.1 — Owner's Guide
+# X4C Study OS v2.2.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.1.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.2.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
 
-## What's New in v2.1.0
+## What's New in v2.2.0
+
+- **Optical Top-Bar Vertical Centering**: Home (`BOOKWORM`) and OS status bars now align text, flame streak, clock, separator, pill badges, and battery glyph to the cap-height optical midline of the top bar instead of raw `lineHeight`.
+- **Unified `07 Clock` Hub & `44px` Settings Chrome**: **05 SYSTEM -> Clock** now opens the complete Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time`, and `Sync Now (NTP)` on RTC boards). `Clock`, `About`, and `Status Bar` settings share the unified `44px` `SYS // ...` header (and `Status Bar` honors Night Ink cleanly).
+- **Consolidated Atomic Writers & Error Hardening**: `InkCards` config/deck-index cache and `Library` genre/sort caches now share `x4c::writeAtomicVerified()` (`.tmp` -> verify -> `.bak` -> replace) and `inkcards::crc32Bytes()`. `Session::build()` now fails loudly on non-empty decks whose card records are unreadable.
+- **Morning Edition Sync & Tooling Tests**: Added `python tools/sync_x4.py --morning-edition <dir>` (strict leap-year-validated `Morning_Edition_YYYY-MM-DD.epub` sync), expanded `test_storage_faults.cpp` (`RDST v3`, `X4PR v1`), and added `tools/test_deck_tools.py` to CI.
+
+## Highlights from v2.1.0
 
 - **Auto-Suspend Leeches (Optional Toggle)**: In **DECK // SETTINGS**, hold `Page Forward` (`650ms`) to toggle **Auto-Suspend Leeches** (`autoSuspendLeeches` in `/inkcards/config.ini`). When enabled, grading a card `Again` that hits `8+` lapses suspends it immediately (and `Page Back` undo cleanly restores it).
 - **Live Queue Counts**: `DECK // MODE` shows live `flag`, `weak`, and `susp` counts, and `DECK // OPTIONS -> 2. Cram Weak Cards` displays the exact weak-card count.
@@ -135,8 +142,8 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 4. **Reader** — Font, margin, spacing, and reading behavior.
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
-7. **Clock** — Set date and time with hold-to-repeat (`420ms`/`120ms`) and `lastKnownEpochDay` continuity.
-8. **Diagnostics** — Firmware version (`V2.1.1`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+7. **Clock** — Unified Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time` with hold-to-repeat `420ms`/`120ms`, and `Sync Now (NTP)`).
+8. **Diagnostics** — Firmware version (`V2.2.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
@@ -157,6 +164,7 @@ python tools/sync_x4.py --summarize-local --dashboard
 python tools/study_dashboard.py --status sync/study_status.json --out sync/dashboard.html
 python tools/sync_x4.py --ip <DEVICE_IP> --decks --books "C:\path\to\books"
 python tools/sync_x4.py --verify --sd-root D:\
+python tools/sync_x4.py --sync --sd-root D:\ --morning-edition "C:\path\to\MorningEdition"
 python tools/build_omni_covers.py --books-dir D:\Books --out-dir D:\inkcards\omni_covers
 ```
 

@@ -4,6 +4,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalFrontlight.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <HalSystem.h>
 #include <HalTiltSensor.h>
@@ -12,9 +13,12 @@
 
 #include <cstdio>
 
+#include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "activities/RenderLock.h"
+#include "activities/X4cTheme.h"
 #include "components/UITheme.h"
+#include "fontIds.h"
 
 namespace fui = freeink::ui;
 
@@ -135,6 +139,16 @@ AboutActivity::AboutActivity(GfxRenderer& renderer, MappedInputManager& mappedIn
 
 const char* AboutActivity::headerTitle() const { return "About"; }
 
+void AboutActivity::drawChrome() {
+  const x4c::Palette p = x4c::makePalette(0u);
+  const uint16_t battPct = powerManager.getBatteryPercentage();
+  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
+  char pctBuf[8] = {};
+  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
+  x4c::chrome::drawHeader(renderer, renderer.getScreenWidth(), "SYS // ABOUT", nullptr, showPct ? pctBuf : nullptr,
+                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
+}
+
 void AboutActivity::onEnter() {
   UiListActivity::onEnter();
   for (int i = 0; i < ITEM_COUNT; i++) {
@@ -203,7 +217,9 @@ void AboutActivity::onEnter() {
 }
 
 void AboutActivity::buildScreen(UiScreen& screen) {
-  screen.setContentMarginFromScreen(fullWidthContentMargin());
+  auto margin = fullWidthContentMargin();
+  margin.top = static_cast<int16_t>(x4c::kHeaderH + 4);
+  screen.setContentMarginFromScreen(margin);
 
   for (int i = 0; i < ITEM_COUNT; i++) {
     rowItems_[i].value = rowValues_[i].c_str();

@@ -129,26 +129,30 @@ uint32_t InkCardsActivity::effectiveDay() const {
 
 void InkCardsActivity::loadConfig() {
   config = Config{};
-  if (!Storage.exists(kConfigPath)) {
+  std::string text;
+  const char* const kCfgPaths[2] = {kConfigPath, "/inkcards/config.ini.bak"};
+  for (const char* cp : kCfgPaths) {
+    if (!Storage.exists(cp)) continue;
+    HalFile f;
+    if (!Storage.openFileForRead("INK", cp, f) || !f) {
+      x4c::safeClose(f);
+      continue;
+    }
+    const uint32_t sz = f.size();
+    LOG_INF("INK", "loadConfig: reading %u bytes from %s", static_cast<unsigned>(sz), cp);
+    if (sz > 0u && sz <= 2048u) {
+      text.resize(sz);
+      const int got = f.read(&text[0], sz);
+      if (got > 0) text.resize(static_cast<size_t>(got));
+      else text.clear();
+    }
+    x4c::safeClose(f);
+    if (!text.empty()) break;
+  }
+  if (text.empty()) {
     LOG_INF("INK", "loadConfig: missing");
     return;
   }
-  HalFile f;
-  if (!Storage.openFileForRead("INK", kConfigPath, f) || !f) {
-    LOG_INF("INK", "loadConfig: open failed");
-    x4c::safeClose(f);
-    return;
-  }
-  const uint32_t sz = f.size();
-  LOG_INF("INK", "loadConfig: reading %u bytes", static_cast<unsigned>(sz));
-  std::string text;
-  if (sz > 0 && sz <= 2048) {
-    text.resize(sz);
-    const int got = f.read(&text[0], sz);
-    if (got > 0) text.resize(static_cast<size_t>(got));
-    else text.clear();
-  }
-  x4c::safeClose(f);
   LOG_INF("INK", "loadConfig: closed");
 
   size_t start = 0;
@@ -172,31 +176,14 @@ void InkCardsActivity::loadConfig() {
 }
 
 bool InkCardsActivity::saveConfig() {
-  if (!x4c::batteryAllowsWrite()) return false;
   std::string out;
   out += "dailyNewCap=" + std::to_string(config.dailyNewCap) + "\n";
   out += "fullRefreshEvery=" + std::to_string(config.fullRefreshEvery) + "\n";
   out += "flipDirection=" + std::to_string(config.flipDirection) + "\n";
   out += "autoSuspendLeeches=" + std::string(config.autoSuspendLeeches ? "1" : "0") + "\n";
   out += "clocklessDay=" + std::to_string(config.clocklessDay) + "\n";
-
-  const std::string temp = std::string(kConfigPath) + ".tmp";
-  FileWriter writer;
-  if (!Storage.openFileForWrite("INK", temp, writer.file) || !writer.file) {
-    x4c::safeClose(writer.file);
-    return false;
-  }
-  const bool ok = writer.write(out.data(), out.size()) == out.size() && writer.ok;
-  x4c::safeClose(writer.file);
-  if (!ok) {
-    Storage.remove(temp.c_str());
-    return false;
-  }
-  if (!Storage.replaceFile(temp.c_str(), kConfigPath)) {
-    Storage.remove(temp.c_str());
-    return false;
-  }
-  return true;
+  return x4c::writeAtomicVerified("INK", kConfigPath, "/inkcards/config.ini.bak",
+                                  reinterpret_cast<const uint8_t*>(out.data()), out.size(), nullptr, true);
 }
 
 namespace {
@@ -315,7 +302,6 @@ void InkCardsActivity::scanDecks() {
   static_assert(sizeof(DeckIdxRec) == 84u, "DeckIdxRec must be 84 bytes");
   constexpr char kDeckIdxPath[] = "/inkcards/state/decks_index.bin";
   constexpr char kDeckIdxBak[] = "/inkcards/state/decks_index.bak";
-  constexpr char kDeckIdxTmp[] = "/inkcards/state/decks_index.tmp";
   constexpr uint8_t kDeckIdxMagic[4] = {'D', 'K', 'I', 'X'};
   constexpr uint32_t kDeckIdxVer = 2u;  // v2 includes dailyNewCap in header [8..9]
   constexpr size_t kDeckIdxHdrSize = 12u;
@@ -483,61 +469,26 @@ void InkCardsActivity::scanDecks() {
   scanDir(kDecks);
   scanDir(kRoot);
   if (nextCache.size() != cached.size()) cacheDirty = true;
-  if (cacheDirty && x4c::batteryAllowsWrite()) {
+  if (cacheDirty) {
     const uint16_t cnt = static_cast<uint16_t>(nextCache.size());
-    std::vector<uint8_t> payload(kDeckIdxHdrSize + static_cast<size_t>(cnt) * sizeof(DeckIdxRec));
-    std::memcpy(payload.data(), kDeckIdxMagic, 4u);
-    payload[4] = static_cast<uint8_t>(cnt & 0xFFu);
-    payload[5] = static_cast<uint8_t>((cnt >> 8) & 0xFFu);
-    payload[6] = static_cast<uint8_t>(kDeckIdxVer & 0xFFu);
-    payload[7] = static_cast<uint8_t>((kDeckIdxVer >> 8) & 0xFFu);
-    payload[8] = static_cast<uint8_t>(config.dailyNewCap & 0xFFu);
-    payload[9] = static_cast<uint8_t>((config.dailyNewCap >> 8) & 0xFFu);
-    payload[10] = 0u;
-    payload[11] = 0u;
+    const size_t payloadSize = kDeckIdxHdrSize + static_cast<size_t>(cnt) * sizeof(DeckIdxRec);
+    std::vector<uint8_t> outBuf(payloadSize + 4u);
+    std::memcpy(outBuf.data(), kDeckIdxMagic, 4u);
+    outBuf[4] = static_cast<uint8_t>(cnt & 0xFFu);
+    outBuf[5] = static_cast<uint8_t>((cnt >> 8) & 0xFFu);
+    outBuf[6] = static_cast<uint8_t>(kDeckIdxVer & 0xFFu);
+    outBuf[7] = static_cast<uint8_t>((kDeckIdxVer >> 8) & 0xFFu);
+    outBuf[8] = static_cast<uint8_t>(config.dailyNewCap & 0xFFu);
+    outBuf[9] = static_cast<uint8_t>((config.dailyNewCap >> 8) & 0xFFu);
+    outBuf[10] = 0u;
+    outBuf[11] = 0u;
     if (cnt > 0u) {
-      std::memcpy(payload.data() + kDeckIdxHdrSize, nextCache.data(),
+      std::memcpy(outBuf.data() + kDeckIdxHdrSize, nextCache.data(),
                   static_cast<size_t>(cnt) * sizeof(DeckIdxRec));
     }
-    const uint32_t crc = inkcards::crc32Finalize(inkcards::crc32Update(0xFFFFFFFFu, payload.data(), payload.size()));
-    const uint8_t cb[4] = {
-        static_cast<uint8_t>(crc & 0xFFu),
-        static_cast<uint8_t>((crc >> 8) & 0xFFu),
-        static_cast<uint8_t>((crc >> 16) & 0xFFu),
-        static_cast<uint8_t>((crc >> 24) & 0xFFu),
-    };
-    HalFile out;
-    if (Storage.openFileForWrite("INK", kDeckIdxTmp, out) && out) {
-      const bool ok = out.write(payload.data(), payload.size()) == payload.size() && out.write(cb, 4u) == 4u;
-      x4c::safeClose(out);
-      bool verified = false;
-      if (ok) {
-        HalFile vf;
-        if (Storage.openFileForRead("INK", kDeckIdxTmp, vf) && vf &&
-            static_cast<size_t>(vf.fileSize()) == payload.size() + 4u) {
-          std::vector<uint8_t> vbuf(payload.size());
-          uint8_t vc[4] = {};
-          if (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) && vf.read(vc, 4u) == 4) {
-            const uint32_t stored = static_cast<uint32_t>(vc[0]) | (static_cast<uint32_t>(vc[1]) << 8) |
-                                    (static_cast<uint32_t>(vc[2]) << 16) | (static_cast<uint32_t>(vc[3]) << 24);
-            verified = (inkcards::crc32Finalize(inkcards::crc32Update(0xFFFFFFFFu, vbuf.data(), vbuf.size())) == stored);
-          }
-        }
-        x4c::safeClose(vf);
-      }
-      if (verified) {
-        bool rot = false;
-        if (Storage.exists(kDeckIdxPath)) rot = Storage.replaceFile(kDeckIdxPath, kDeckIdxBak);
-        if (!Storage.replaceFile(kDeckIdxTmp, kDeckIdxPath)) {
-          if (rot) (void)Storage.replaceFile(kDeckIdxBak, kDeckIdxPath);
-          Storage.remove(kDeckIdxTmp);
-        }
-      } else {
-        Storage.remove(kDeckIdxTmp);
-      }
-    } else {
-      x4c::safeClose(out);
-    }
+    const uint32_t crc = inkcards::crc32Bytes(outBuf.data(), payloadSize);
+    inkcards::writeU32Le(outBuf.data() + payloadSize, crc);
+    (void)x4c::writeAtomicVerified("INK", kDeckIdxPath, kDeckIdxBak, outBuf.data(), outBuf.size(), nullptr, true);
   }
   sortDecks();
 }

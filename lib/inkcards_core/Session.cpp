@@ -39,16 +39,19 @@ bool Session::build(uint32_t todayDay) {
   if (!deck_.isOpen()) return false;
 
   const uint32_t total = deck_.cardCount();
+  uint32_t readOk = 0u;
   if (config_.flaggedOnly) {
     for (uint32_t i = 0u; i < total; ++i) {
       uint32_t cardId = 0u;
       if (!deck_.readCardId(i, cardId)) continue;
+      ++readOk;
       if (store_.isSuspended(cardId)) continue;
       if (store_.isFlagged(cardId)) {
         queue_.push_back(QueueItem{i, cardId, 0u, 0u});
         ++dueReviews_;
       }
     }
+    if (total > 0u && readOk == 0u) return false;
     shuffleQueue();
     return true;
   }
@@ -62,8 +65,10 @@ bool Session::build(uint32_t todayDay) {
         allIds.push_back(0u);
         continue;
       }
+      ++readOk;
       allIds.push_back(cardId);
     }
+    if (total > 0u && readOk == 0u) return false;
     std::vector<uint32_t> weakIndices;
     filterWeakCardIndices(allIds, store_, weakIndices);
     for (uint32_t idx : weakIndices) {
@@ -80,12 +85,14 @@ bool Session::build(uint32_t todayDay) {
     for (uint32_t i = 0u; i < total; ++i) {
       uint32_t cardId = 0u;
       if (!deck_.readCardId(i, cardId)) continue;
+      ++readOk;
       const CardSchedule* sched = store_.find(cardId);
       const bool isNew = (sched == nullptr || !isStudied(*sched));
       queue_.push_back(QueueItem{i, cardId, isNew ? uint8_t{1u} : uint8_t{0u}, 0u});
       if (isNew) ++newCards_;
       else ++dueReviews_;
     }
+    if (total > 0u && readOk == 0u) return false;
     shuffleQueue();
     return true;
   }
@@ -101,6 +108,7 @@ bool Session::build(uint32_t todayDay) {
   for (uint32_t i = 0u; i < total; ++i) {
     uint32_t cardId = 0u;
     if (!deck_.readCardId(i, cardId)) continue;
+    ++readOk;
     if (store_.isSuspended(cardId)) continue;
 
     const CardSchedule* sched = store_.find(cardId);
@@ -118,6 +126,7 @@ bool Session::build(uint32_t todayDay) {
     }
   }
 
+  if (total > 0u && readOk == 0u) return false;
   for (const auto& it : newItems) queue_.push_back(it);
   shuffleQueue();
   return true;

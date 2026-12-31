@@ -159,8 +159,10 @@ void drawHomeFlameGlyph(const GfxRenderer& r, int x, int y, bool ink) {
 void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePad, uint32_t streakDays, bool goalMet,
                       const char* clockStr, const char* battPctStr, bool showBattPct, uint16_t battPct,
                       const x4c::Palette& p) {
-  const int smallLh = r.getLineHeight(SMALL_FONT_ID);
-  const int smallY = std::max(2, (barBottom - smallLh) / 2);
+  const int barMidY = (barBottom + 2) / 2;
+  const int smallAsc = r.getFontAscenderSize(SMALL_FONT_ID);
+  // Center optically on cap height rather than full lineHeight (which includes descender/leading).
+  const int smallY = std::max(2, barMidY - (smallAsc * 3) / 5);
 
   int lx = sidePad;
   r.drawText(SMALL_FONT_ID, lx, smallY, "BOOKWORM", p.ink, EpdFontFamily::BOLD);
@@ -177,7 +179,7 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
     rx -= 6;
   }
   rx -= 36;
-  x4c::drawBatteryGlyph(r, rx, std::max(2, (barBottom - 12) / 2) + 1, battPct, p.ink);
+  x4c::drawBatteryGlyph(r, rx, std::max(2, barMidY - 6), battPct, p.ink);
   rx -= 8;
   if (clockStr && clockStr[0] != '\0') {
     const int cw = r.getTextWidth(SMALL_FONT_ID, clockStr, EpdFontFamily::REGULAR);
@@ -195,7 +197,7 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
     if (cx < minCenterX) cx = minCenterX;
     if (cx + totalCw > rx) cx = rx - totalCw;
     if (cx >= minCenterX && cx + totalCw <= rx) {
-      drawHomeFlameGlyph(r, cx, std::max(2, (barBottom - 14) / 2), p.ink);
+      drawHomeFlameGlyph(r, cx, std::max(2, barMidY - 7), p.ink);
       r.drawText(SMALL_FONT_ID, cx + 14, smallY, stTxt.c_str(), p.ink, EpdFontFamily::BOLD);
     }
   }

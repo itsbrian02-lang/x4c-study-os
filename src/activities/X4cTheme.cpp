@@ -244,14 +244,18 @@ bool formatHeaderClock(char* buf, size_t bufSize, bool use12Hour) {
 void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const char* leftMuted,
                    const char* centerBadge, const char* rightText, bool showBattery, uint16_t battPct,
                    const Palette& p, int fontBold, int fontSmall) {
-  const int midY = 12;
+  const int barMidY = (kHeaderH + 1) / 2;
+  const int boldAsc = r.getFontAscenderSize(fontBold);
+  const int smallAsc = r.getFontAscenderSize(fontSmall);
+  const int boldY = std::max(2, barMidY - (boldAsc * 3) / 5);
+  const int smallY = std::max(2, barMidY - (smallAsc * 3) / 5);
   int lx = kEdgeMargin;
   if (leftBold && leftBold[0] != '\0') {
-    r.drawText(fontBold, lx, midY, leftBold, p.ink, EpdFontFamily::BOLD);
+    r.drawText(fontBold, lx, boldY, leftBold, p.ink, EpdFontFamily::BOLD);
     lx += r.getTextWidth(fontBold, leftBold, EpdFontFamily::BOLD) + 6;
   }
   if (leftMuted && leftMuted[0] != '\0') {
-    r.drawText(fontSmall, lx, midY + 2, leftMuted, p.ink, EpdFontFamily::REGULAR);
+    r.drawText(fontSmall, lx, smallY, leftMuted, p.ink, EpdFontFamily::REGULAR);
     lx += r.getTextWidth(fontSmall, leftMuted, EpdFontFamily::REGULAR);
   }
   // Draw right cluster first so centerBadge and clock always respect both edges without overlap.
@@ -259,12 +263,12 @@ void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const 
   if (rightText && rightText[0] != '\0') {
     const int rw = r.getTextWidth(fontSmall, rightText, EpdFontFamily::REGULAR);
     rx -= rw;
-    r.drawText(fontSmall, rx, midY + 2, rightText, p.ink, EpdFontFamily::REGULAR);
+    r.drawText(fontSmall, rx, smallY, rightText, p.ink, EpdFontFamily::REGULAR);
     rx -= 8;
   }
   if (showBattery) {
     rx -= 36;
-    drawBatteryGlyph(r, rx, midY + 5, battPct, p.ink);
+    drawBatteryGlyph(r, rx, std::max(2, barMidY - 6), battPct, p.ink);
     rx -= 8;
   }
   const int minLeftX = lx + 10;
@@ -274,7 +278,7 @@ void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const 
     const int tw = r.getTextWidth(fontSmall, centerBadge, EpdFontFamily::BOLD);
     const int pillW = tw + 14;
     const int pillH = r.getLineHeight(fontSmall) + 4;
-    const int pillY = std::max(2, (kHeaderH - 1 - pillH) / 2);
+    const int pillY = std::max(2, barMidY - pillH / 2);
     int bx = (width - pillW) / 2;
     if (bx < minLeftX) bx = minLeftX;
     if (bx + pillW > maxRightX) bx = maxRightX - pillW;
@@ -291,12 +295,12 @@ void drawStatusBar(const GfxRenderer& r, int width, const char* leftBold, const 
     if (rx - reserve >= minClockX) {
       if (hasRight) {
         const int sepX = rx + 2;
-        const int sepY = midY + std::max(2, (r.getLineHeight(fontSmall) - 10) / 2) + 2;
+        const int sepY = std::max(2, barMidY - 5);
         r.fillRect(sepX, sepY, 1, 10, p.ink);
         rx -= 8;
       }
       rx -= cw;
-      r.drawText(fontSmall, rx, midY + 2, clkBuf, p.ink, EpdFontFamily::REGULAR);
+      r.drawText(fontSmall, rx, smallY, clkBuf, p.ink, EpdFontFamily::REGULAR);
     }
   }
   r.fillRect(0, kHeaderH - 1, width, 1, p.ink);

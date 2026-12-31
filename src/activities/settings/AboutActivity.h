@@ -21,6 +21,7 @@ class AboutActivity final : public UiListActivity {
   int listCount() const override { return ITEM_COUNT; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int) override {}
+  void drawChrome() override;
   const char* headerTitle() const override;
 
   std::string rowValues_[ITEM_COUNT];

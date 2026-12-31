@@ -2,14 +2,17 @@
 
 #include <GfxRenderer.h>
 #include <HalClock.h>
+#include <HalPowerManager.h>
 #include <I18n.h>
 
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "SettingLabels.h"
+#include "activities/X4cTheme.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -181,6 +184,7 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
   const auto previewFooter =
       static_cast<int16_t>(statusBarHeight + verticalPreviewTextPadding + metrics.verticalSpacing);
   auto margin = fullWidthContentMargin();
+  margin.top = static_cast<int16_t>(x4c::kHeaderH + 4);
   margin.bottom = static_cast<int16_t>(margin.bottom + previewFooter);
   screen.setContentMarginFromScreen(margin);
 
@@ -208,16 +212,20 @@ void StatusBarSettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 void StatusBarSettingsActivity::render(RenderLock&&) {
-  if (optionPopup.processRender(renderer, mappedInput)) return;
+  if (optionPopup.processRender(renderer, mappedInput, isNightInk())) return;
 
   renderer.clearScreen();
 
   auto metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
 
-  // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-  // indicator; the list renders through the app; the preview stays raw.
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_CUSTOMISE_STATUS_BAR));
+  const x4c::Palette p = x4c::makePalette(0u);
+  const uint16_t battPct = powerManager.getBatteryPercentage();
+  const bool showPct = SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
+  char pctBuf[8] = {};
+  if (showPct) snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(battPct > 100u ? 100u : battPct));
+  x4c::chrome::drawHeader(renderer, pageWidth, "SYS // STATUS BAR", nullptr, showPct ? pctBuf : nullptr,
+                          true, battPct, p, UI_10_FONT_ID, SMALL_FONT_ID);
 
   renderUi();
 
@@ -239,5 +247,6 @@ void StatusBarSettingsActivity::render(RenderLock&&) {
                                 metrics.buttonHintsHeight - verticalPreviewTextPadding,
                             tr(STR_PREVIEW));
 
+  if (isNightInk()) renderer.invertScreen();
   renderer.displayBuffer();
 }

@@ -10,8 +10,10 @@
 
 #include "BookLedger.h"
 #include "ByteStream.h"
+#include "ReadingStats.h"
 #include "ReviewState.h"
 #include "StudyLog.h"
+#include "SystemPrefs.h"
 
 #define TEST_CHECK(expr)                                                               \
   do {                                                                                 \
@@ -403,6 +405,112 @@ int main() {
     inkcards::StudyLog recovered;
     TEST_CHECK(recovered.load(br));
     TEST_CHECK(recovered.totalReviews == 2u && recovered.streakDays == 2u && recovered.totalStudySeconds == 65u);
+  }
+
+  // Verify ReadingStats (RDST v3) atomic .tmp/.bak rollback preserves valid backup.
+  {
+    const std::string kRdstPath = "/inkcards/state/reading_stats.rev";
+    auto commitSafeRdst = [](MockFs& mfs, const std::string& path, const inkcards::ReadingStats& rs) -> bool {
+      const std::string tmp = path + ".tmp";
+      const std::string bak = path + ".bak";
+      inkcards::MemoryWriter mw;
+      if (!rs.save(mw)) return false;
+      if (!mfs.writeFile(tmp, mw.bytes())) {
+        mfs.remove(tmp);
+        return false;
+      }
+      inkcards::MemoryReader vf(mfs.files[tmp]);
+      if (vf.size() != inkcards::ReadingStats::expectedSerializedSize() || !inkcards::ReadingStats::verifyCrc(vf)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (mfs.exists(path)) {
+        inkcards::MemoryReader pf(mfs.files[path]);
+        if (inkcards::ReadingStats::verifyCrc(pf)) {
+          if (!mfs.replaceFile(path, bak, false, false)) {
+            mfs.remove(tmp);
+            return false;
+          }
+        }
+      }
+      if (!mfs.replaceFile(tmp, path, false, true)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      return true;
+    };
+
+    MockFs fs;
+    inkcards::ReadingStats good;
+    good.recordSession(20820u, 24u, 65u, "Dune", 40u, false);
+    TEST_CHECK(commitSafeRdst(fs, kRdstPath, good));
+    TEST_CHECK(fs.replaceFile(kRdstPath, kRdstPath + ".bak", false, false));
+    fs.files[kRdstPath] = {0xDE, 0xAD, 0x00, 0x01};
+
+    inkcards::ReadingStats next = good;
+    next.recordSession(20821u, 10u, 20u, "Dune", 48u, false);
+    fs.faults.failPromoteTmp = true;
+    TEST_CHECK(!commitSafeRdst(fs, kRdstPath, next));
+    TEST_CHECK(!fs.exists(kRdstPath + ".tmp"));
+
+    inkcards::MemoryReader br(fs.files[kRdstPath + ".bak"]);
+    inkcards::ReadingStats recovered;
+    TEST_CHECK(recovered.load(br));
+    TEST_CHECK(recovered.totalPages == 24u && recovered.totalMinutes == 65u && recovered.streakDays == 1u);
+  }
+
+  // Verify SystemPrefs (X4PR v1) atomic .tmp/.bak rollback preserves valid backup.
+  {
+    const std::string kPrefsPath = "/inkcards/state/system_prefs.rev";
+    auto commitSafePrefs = [](MockFs& mfs, const std::string& path, const inkcards::SystemPrefs& prefs) -> bool {
+      const std::string tmp = path + ".tmp";
+      const std::string bak = path + ".bak";
+      inkcards::MemoryWriter mw;
+      if (!prefs.save(mw)) return false;
+      if (!mfs.writeFile(tmp, mw.bytes())) {
+        mfs.remove(tmp);
+        return false;
+      }
+      inkcards::MemoryReader vf(mfs.files[tmp]);
+      if (vf.size() != inkcards::SystemPrefs::expectedSerializedSize() || !inkcards::SystemPrefs::verifyCrc(vf)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      if (mfs.exists(path)) {
+        inkcards::MemoryReader pf(mfs.files[path]);
+        if (inkcards::SystemPrefs::verifyCrc(pf)) {
+          if (!mfs.replaceFile(path, bak, false, false)) {
+            mfs.remove(tmp);
+            return false;
+          }
+        }
+      }
+      if (!mfs.replaceFile(tmp, path, false, true)) {
+        mfs.remove(tmp);
+        return false;
+      }
+      return true;
+    };
+
+    MockFs fs;
+    inkcards::SystemPrefs good;
+    good.themeId = 0u;
+    good.refreshCadenceIdx = 2u;
+    good.sleepArtMask = 0x0555u;
+    TEST_CHECK(commitSafePrefs(fs, kPrefsPath, good));
+    TEST_CHECK(fs.replaceFile(kPrefsPath, kPrefsPath + ".bak", false, false));
+    fs.files[kPrefsPath] = {0xFF, 0x00, 0xAA, 0x55};
+
+    inkcards::SystemPrefs next = good;
+    next.themeId = 1u;
+    fs.faults.failPromoteTmp = true;
+    TEST_CHECK(!commitSafePrefs(fs, kPrefsPath, next));
+    TEST_CHECK(!fs.exists(kPrefsPath + ".tmp"));
+
+    inkcards::MemoryReader br(fs.files[kPrefsPath + ".bak"]);
+    inkcards::SystemPrefs recovered;
+    TEST_CHECK(recovered.load(br));
+    TEST_CHECK(recovered.themeId == 0u && recovered.refreshCadenceIdx == 2u && recovered.sleepArtMask == 0x0555u);
   }
 
   std::cout << "ALL STORAGE FAULT-INJECTION TESTS PASSED\n";

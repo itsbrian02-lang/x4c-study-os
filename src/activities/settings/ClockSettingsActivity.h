@@ -16,6 +16,7 @@ class ClockSettingsActivity final : public UiListActivity {
   int listCount() const override { return ITEM_COUNT; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  void drawChrome() override;
   const char* headerTitle() const override;
 
   // Row values are flash/translation strings assigned directly into rowItems_;

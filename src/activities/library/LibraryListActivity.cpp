@@ -8,6 +8,7 @@
 #include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <InkCardsSerialization.h>
 #include <LibraryBuilder.h>
 #include <LibraryText.h>
 #include <Logging.h>
@@ -63,10 +64,8 @@ constexpr int TAB_SLOTS = READ_TAB + 1;
 
 constexpr char GENRE_CACHE_PATH[] = "/.crosspoint/library_genres.bin";
 constexpr char GENRE_CACHE_BAK[] = "/.crosspoint/library_genres.bak";
-constexpr char GENRE_CACHE_TMP[] = "/.crosspoint/library_genres.tmp";
 constexpr char SORT_CFG_PATH[] = "/.crosspoint/library_sort.cfg";
 constexpr char SORT_CFG_BAK[] = "/.crosspoint/library_sort.bak";
-constexpr char SORT_CFG_TMP[] = "/.crosspoint/library_sort.tmp";
 constexpr char GENRE_MAGIC[4] = {'G', 'R', 'N', '1'};
 constexpr uint16_t GENRE_VERSION = 1;
 constexpr char UNCATEGORIZED_GENRE[] = "Uncategorized";
@@ -75,15 +74,21 @@ inline void safeClose(HalFile& f) { x4c::safeClose(f); }
 
 uint32_t libTodayEpochDay() { return x4c::rtcTodayEpochDay(); }
 
-uint32_t genreCrc32(const uint8_t* data, size_t len) {
-  uint32_t crc = 0xFFFFFFFFu;
-  for (size_t i = 0; i < len; ++i) {
-    crc ^= data[i];
-    for (int b = 0; b < 8; ++b) {
-      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-  }
-  return ~crc;
+template <typename RecordT>
+bool writeGenreCacheAtomic(const std::vector<RecordT>& records) {
+  const uint16_t count = static_cast<uint16_t>(records.size());
+  const size_t bodyBytes = static_cast<size_t>(count) * sizeof(RecordT);
+  const size_t payloadSize = 8u + bodyBytes;
+  std::vector<uint8_t> full(payloadSize + 4u);
+  std::memcpy(full.data(), GENRE_MAGIC, 4u);
+  full[4] = static_cast<uint8_t>(count & 0xFFu);
+  full[5] = static_cast<uint8_t>((count >> 8) & 0xFFu);
+  full[6] = static_cast<uint8_t>(GENRE_VERSION & 0xFFu);
+  full[7] = static_cast<uint8_t>((GENRE_VERSION >> 8) & 0xFFu);
+  if (count > 0u) std::memcpy(full.data() + 8u, records.data(), bodyBytes);
+  const uint32_t crc = inkcards::crc32Bytes(full.data(), payloadSize);
+  inkcards::writeU32Le(full.data() + payloadSize, crc);
+  return x4c::writeAtomicVerified("LIB", GENRE_CACHE_PATH, GENRE_CACHE_BAK, full.data(), full.size(), nullptr, true);
 }
 
 std::string normalizeGenre(const std::string& raw) {
@@ -342,55 +347,7 @@ void LibraryListActivity::onEnter() {
         std::sort(nextCache.begin(), nextCache.end(),
                   [](const GenreRecord& a, const GenreRecord& b) { return a.pathHash < b.pathHash; });
         genreCache = std::move(nextCache);
-        if (powerManager.getBatteryPercentage() >= 10u) {
-          const uint16_t count = static_cast<uint16_t>(genreCache.size());
-          std::vector<uint8_t> payload(8u + static_cast<size_t>(count) * sizeof(GenreRecord));
-          memcpy(payload.data(), GENRE_MAGIC, 4);
-          payload[4] = static_cast<uint8_t>(count & 0xFFu);
-          payload[5] = static_cast<uint8_t>((count >> 8) & 0xFFu);
-          payload[6] = static_cast<uint8_t>(GENRE_VERSION & 0xFFu);
-          payload[7] = static_cast<uint8_t>((GENRE_VERSION >> 8) & 0xFFu);
-          if (count > 0) memcpy(payload.data() + 8u, genreCache.data(), static_cast<size_t>(count) * sizeof(GenreRecord));
-          const uint32_t crc = genreCrc32(payload.data(), payload.size());
-          const uint8_t crcBytes[4] = {
-              static_cast<uint8_t>(crc & 0xFFu),
-              static_cast<uint8_t>((crc >> 8) & 0xFFu),
-              static_cast<uint8_t>((crc >> 16) & 0xFFu),
-              static_cast<uint8_t>((crc >> 24) & 0xFFu),
-          };
-          HalFile out;
-          if (Storage.openFileForWrite("LIB", GENRE_CACHE_TMP, out) && out) {
-            const bool ok = out.write(payload.data(), payload.size()) == payload.size() && out.write(crcBytes, 4) == 4;
-            safeClose(out);
-            bool verified = false;
-            if (ok) {
-              HalFile vf;
-              if (Storage.openFileForRead("LIB", GENRE_CACHE_TMP, vf) && vf &&
-                  static_cast<size_t>(vf.fileSize()) == payload.size() + 4u) {
-                std::vector<uint8_t> vbuf(payload.size());
-                uint8_t vcrc[4] = {};
-                if (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) && vf.read(vcrc, 4) == 4) {
-                  const uint32_t stored = static_cast<uint32_t>(vcrc[0]) | (static_cast<uint32_t>(vcrc[1]) << 8) |
-                                          (static_cast<uint32_t>(vcrc[2]) << 16) | (static_cast<uint32_t>(vcrc[3]) << 24);
-                  verified = (genreCrc32(vbuf.data(), vbuf.size()) == stored);
-                }
-              }
-              safeClose(vf);
-            }
-            if (verified) {
-              bool rot = false;
-              if (Storage.exists(GENRE_CACHE_PATH)) rot = Storage.replaceFile(GENRE_CACHE_PATH, GENRE_CACHE_BAK);
-              if (!Storage.replaceFile(GENRE_CACHE_TMP, GENRE_CACHE_PATH)) {
-                if (rot) (void)Storage.replaceFile(GENRE_CACHE_BAK, GENRE_CACHE_PATH);
-                Storage.remove(GENRE_CACHE_TMP);
-              }
-            } else {
-              Storage.remove(GENRE_CACHE_TMP);
-            }
-          } else {
-            safeClose(out);
-          }
-        }
+        (void)writeGenreCacheAtomic(genreCache);
       }
     }
   }
@@ -1877,7 +1834,7 @@ bool LibraryListActivity::loadGenreCache() {
     safeClose(f);
     const uint32_t storedCrc = static_cast<uint32_t>(crcBytes[0]) | (static_cast<uint32_t>(crcBytes[1]) << 8) |
                                (static_cast<uint32_t>(crcBytes[2]) << 16) | (static_cast<uint32_t>(crcBytes[3]) << 24);
-    if (genreCrc32(buf.data(), buf.size()) != storedCrc) continue;
+    if (inkcards::crc32Bytes(buf.data(), buf.size()) != storedCrc) continue;
 
     genreCache.resize(count);
     if (bodyBytes > 0) memcpy(genreCache.data(), buf.data() + sizeof(hdr), bodyBytes);
@@ -1928,63 +1885,7 @@ bool LibraryListActivity::rebuildGenreCache() {
   std::sort(genreCache.begin(), genreCache.end(),
             [](const GenreRecord& a, const GenreRecord& b) { return a.pathHash < b.pathHash; });
 
-  const uint16_t count = static_cast<uint16_t>(genreCache.size());
-  std::vector<uint8_t> payload(8u + static_cast<size_t>(count) * sizeof(GenreRecord));
-  memcpy(payload.data(), GENRE_MAGIC, 4);
-  payload[4] = static_cast<uint8_t>(count & 0xFFu);
-  payload[5] = static_cast<uint8_t>((count >> 8) & 0xFFu);
-  payload[6] = static_cast<uint8_t>(GENRE_VERSION & 0xFFu);
-  payload[7] = static_cast<uint8_t>((GENRE_VERSION >> 8) & 0xFFu);
-  if (count > 0) memcpy(payload.data() + 8u, genreCache.data(), static_cast<size_t>(count) * sizeof(GenreRecord));
-  const uint32_t crc = genreCrc32(payload.data(), payload.size());
-  const uint8_t crcBytes[4] = {
-      static_cast<uint8_t>(crc & 0xFFu),
-      static_cast<uint8_t>((crc >> 8) & 0xFFu),
-      static_cast<uint8_t>((crc >> 16) & 0xFFu),
-      static_cast<uint8_t>((crc >> 24) & 0xFFu),
-  };
-
-  if (powerManager.getBatteryPercentage() < 10u) return false;
-  HalFile out;
-  if (!Storage.openFileForWrite("LIB", GENRE_CACHE_TMP, out) || !out) {
-    safeClose(out);
-    return false;
-  }
-  const bool ok = out.write(payload.data(), payload.size()) == payload.size() && out.write(crcBytes, 4) == 4;
-  safeClose(out);
-  if (!ok) {
-    Storage.remove(GENRE_CACHE_TMP);
-    return false;
-  }
-  // Read-back size + CRC32 verification before rotating previous cache to .bak.
-  bool verified = false;
-  HalFile vf;
-  if (Storage.openFileForRead("LIB", GENRE_CACHE_TMP, vf) && vf) {
-    const size_t expectedSz = payload.size() + 4u;
-    if (static_cast<size_t>(vf.fileSize()) == expectedSz) {
-      std::vector<uint8_t> vbuf(payload.size());
-      uint8_t vcrc[4] = {};
-      if (vf.read(vbuf.data(), vbuf.size()) == static_cast<int>(vbuf.size()) && vf.read(vcrc, 4) == 4) {
-        const uint32_t stored = static_cast<uint32_t>(vcrc[0]) | (static_cast<uint32_t>(vcrc[1]) << 8) |
-                                (static_cast<uint32_t>(vcrc[2]) << 16) | (static_cast<uint32_t>(vcrc[3]) << 24);
-        verified = (genreCrc32(vbuf.data(), vbuf.size()) == stored);
-      }
-    }
-  }
-  safeClose(vf);
-  if (!verified) {
-    Storage.remove(GENRE_CACHE_TMP);
-    return false;
-  }
-  bool rotatedBak = false;
-  if (Storage.exists(GENRE_CACHE_PATH)) {
-    rotatedBak = Storage.replaceFile(GENRE_CACHE_PATH, GENRE_CACHE_BAK);
-  }
-  if (!Storage.replaceFile(GENRE_CACHE_TMP, GENRE_CACHE_PATH)) {
-    if (rotatedBak) (void)Storage.replaceFile(GENRE_CACHE_BAK, GENRE_CACHE_PATH);
-    Storage.remove(GENRE_CACHE_TMP);
-    return false;
-  }
+  if (!writeGenreCacheAtomic(genreCache)) return false;
   genreCacheLoaded = true;
   return true;
 }
@@ -2009,38 +1910,8 @@ void LibraryListActivity::loadSortPreference() {
 }
 
 void LibraryListActivity::saveSortPreference() const {
-  if (powerManager.getBatteryPercentage() < 10u) return;
   const uint8_t buf[4] = {'L', 'S', static_cast<uint8_t>(activeTabIndex & 0xFF), descendingTabs};
-  HalFile out;
-  if (!Storage.openFileForWrite("LIB", SORT_CFG_TMP, out) || !out) {
-    safeClose(out);
-    return;
-  }
-  const bool ok = out.write(buf, sizeof(buf)) == sizeof(buf);
-  safeClose(out);
-  if (!ok) {
-    Storage.remove(SORT_CFG_TMP);
-    return;
-  }
-  bool verified = false;
-  HalFile vf;
-  if (Storage.openFileForRead("LIB", SORT_CFG_TMP, vf) && vf && vf.fileSize() == 4u) {
-    uint8_t vbuf[4] = {};
-    verified = (vf.read(vbuf, sizeof(vbuf)) == 4 && memcmp(vbuf, buf, sizeof(buf)) == 0);
-  }
-  safeClose(vf);
-  if (!verified) {
-    Storage.remove(SORT_CFG_TMP);
-    return;
-  }
-  bool rotatedBak = false;
-  if (Storage.exists(SORT_CFG_PATH)) {
-    rotatedBak = Storage.replaceFile(SORT_CFG_PATH, SORT_CFG_BAK);
-  }
-  if (!Storage.replaceFile(SORT_CFG_TMP, SORT_CFG_PATH)) {
-    if (rotatedBak) (void)Storage.replaceFile(SORT_CFG_BAK, SORT_CFG_PATH);
-    Storage.remove(SORT_CFG_TMP);
-  }
+  (void)x4c::writeAtomicVerified("LIB", SORT_CFG_PATH, SORT_CFG_BAK, buf, sizeof(buf), nullptr, true);
 }
 
 std::string LibraryListActivity::genreForPathHash(const uint64_t pathHash) const {

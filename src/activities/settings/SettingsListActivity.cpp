@@ -7,9 +7,11 @@
 
 #include <algorithm>
 
+#include "ClockSettingsActivity.h"
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
 #include "SetDateTimeActivity.h"
+#include <HalClock.h>
 #include "activities/ActivityManager.h"
 #include "activities/X4cTheme.h"
 #include "components/UITheme.h"
@@ -116,7 +118,11 @@ void SettingsListActivity::activateIndex(const int index) {
     return;
   }
   if (index == 6) {
-    activityManager.pushActivity(std::make_unique<SetDateTimeActivity>(renderer, mappedInput));
+    if (halClock.isAvailable()) {
+      activityManager.pushActivity(std::make_unique<ClockSettingsActivity>(renderer, mappedInput));
+    } else {
+      activityManager.pushActivity(std::make_unique<SetDateTimeActivity>(renderer, mappedInput));
+    }
     return;
   }
   if (index == 7) {

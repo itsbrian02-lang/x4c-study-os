@@ -92,6 +92,7 @@ jobs:
           test "$h1" = "$h2"
           python3 tools/sync_x4.py --self-test
           python3 tools/study_dashboard.py --self-test
+          python3 tools/test_deck_tools.py
           python3 tools/sync_x4.py --verify
 
   build:
