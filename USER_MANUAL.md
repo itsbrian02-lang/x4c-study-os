@@ -1,13 +1,24 @@
-# X4C Study OS v2.5.0 — Owner's Guide
+# X4C Study OS v2.6.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.5.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.6.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.6.0
+
+- **3D Bookshelf Always Accessible**: Removed the sticky session toggle that could trap `01 BOOKS` inside the 5-tab Library Index. `01 BOOKS` on Home now always opens the **3D Bookshelf**, and pressing `Back` (`Shelf`) from the top-level Library Index unwinds cleanly back to the 3D Bookshelf (while `3D Bookshelf` remains available in the Library View menu too).
+- **Linked Reference Sheets (`03 STUDY` <-> `/refsheets/ref1..4.bin`)**: Study decks now pair automatically with their full-screen `800×480` landscape 1-bit reference plates (`REF 01` Macroeconomics CLEP, `REF 02` College Algebra, `REF 03` Logic, Fallacies & Biases, `REF 04` Field, Stoic & NATO) with native Paper Classic and Night Ink polarity:
+  - Open from **DECK // OPTIONS -> 1. Reference Sheet**
+  - Hold `Confirm` (`650ms`) on **DECK // MODE**
+  - Hold `Page Forward` (Side Down, `650ms`) on **STUDY // DECKS**
+  - Hold `Page Back` (Side Up, `650ms`) mid-card during study to quick-peek and return straight to the same card
+  - Inside the viewer: `Prev`/`Next` (or Side Up/Down) flips across all 4 sheets, `Confirm` hides/shows the compact bottom HUD bar, and `Back` restores portrait cleanly.
+- **Streamlined 6-Button UI (Highlights, Bookmarks & Clippings Removed)**: Removed the unused Highlights viewer (`05 SYSTEM` `13 -> 12` rows), Quick Highlight hold gesture, EPUB Bookmark/Clipping menu entries & triggers, and replaced the `Book Inspector` Highlights card with **Book Details** (reading status, Up Next pin, whole-omnibus summary, and file path).
 
 ## What's New in v2.5.0
 
 - **Per-Volume Omnibus Progress & ETA**: Home, the `01 BOOKS` 3D Shelf, and the Reader top-right HUD pill now track exact byte-level progress (`%`) and remaining reading time (`left`) for your *active omnibus volume* using cached spine boundaries instead of only whole-anthology percentage.
 - **Real Passage Highlights**: Hold `Left` (`0.65s`) while reading an EPUB to save up to ~150 characters of real page text plus chapter title (and active omnibus volume title) to `/sync/highlights.md` with atomic `.bak` rotation and 4s undo (`PASSAGE SAVED`).
 - **Up Next Queue & End-of-Book Integration**: Pin books from `01 BOOKS` Library row options (`Pin to Up Next` / `Remove from Up Next`, persisted at `/inkcards/state/up_next.txt`) or the Book Inspector; pinned books appear first on the End-of-Book screen and automatically unpin when opened.
-- **Book Inspector (`BOOKS // INSPECT`)**: Hold `Select` (`0.65s`) on the `01 BOOKS` 3D Shelf (or pick `Inspect Book` in **Ratings Log**) to view woodcut cover emblem, rating, Up Next pin, per-volume progress/ETA, omnibus volume breakdown (`[x]`/`[>]`/`[ ]`), and scrollable saved highlights for that book.
+- **Book Inspector (`BOOKS // INSPECT`)**: Hold `Select` (`0.65s`) on the `01 BOOKS` 3D Shelf (or pick `Inspect Book` in **Ratings Log**) to view woodcut cover emblem, rating, Up Next pin, per-volume progress/ETA, omnibus volume breakdown (`[x]`/`[>]`/`[ ]`), and **Book Details** (status, whole-omnibus summary, and file path).
 - **`-46 KB` Font Flash Optimization**: Dropped kerning tables from built-in Bitter `8/10/12pt` UI fonts (`--no-kerning`) with identical glyphs and layout, keeping firmware comfortably below the `75.0%` CI Flash budget.
 
 ## What's New in v2.4.2
@@ -154,7 +165,7 @@ Below the hero progress bar is the deliberate **5-item editorial index**:
 2. **02 NEWS** — **Morning Edition** daily briefing EPUB reader. A flush-right `READY` tag lights up cleanly left of `02` whenever a valid `Morning_Edition_YYYY-MM-DD.epub` is waiting in `/MorningEdition/`.
 3. **03 STUDY** — Spaced-repetition flashcard studio backed by pure integer SM-2 v1.5 scheduling, Practice mode, quizzes, timed mock exams, multi-cloze, leech detection, and card suspend.
 4. **04 STATS** — Unified 5-tab analytics dashboard (`WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS`). Pressing `Back` returns directly to whichever screen opened it (`Home` or `STUDY`).
-5. **05 SYSTEM** — Device, files, logs, and settings: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, and `Device & Network` (`General`, `Library`, `Network`).
+5. **05 SYSTEM** — Device, files, logs, and settings: `File Transfer`, `File Browser`, `Display & Theme`, `Reader`, `Controls`, `Sleep Art (12 Slots)`, `Clock`, `Diagnostics`, `User Manual`, `Field Notes`, `Ratings Log`, and `Device & Network` (`General`, `Library`, `Network`).
 
 The bottom band uses symmetric `20px` outer margins: your flush-right tabular **ALL-TIME** ledger (`BOOKS`, `PAGES`, `TIME`, `BEST STREAK`) beside the centered botanical leaf plate.
 
@@ -170,7 +181,7 @@ Holding `Confirm` on Home opens 5 instant actions:
 
 ## 01 BOOKS — Unified Shelf & 5-Tab Index
 
-`01 BOOKS` remembers whether you last used the **3D Shelf** or the **5-Tab Index** during the current session (defaulting to **3D Shelf** on cold boot). Both views share the exact same `44px` header and `52px` footer, and pressing `Back` from either view exits straight back to **Home**.
+`01 BOOKS` on Home always opens the **3D Shelf**. Both views share the exact same `44px` header and `52px` footer: pressing `Index` switches from the 3D Shelf to the 5-Tab Index, and pressing `Back` (`Shelf`) from the top-level Index unwinds cleanly back to the 3D Shelf (and `Back` on the 3D Shelf returns straight to **Home**).
 
 ### 3D Shelf View
 
@@ -184,17 +195,16 @@ Holding `Confirm` on Home opens 5 instant actions:
 - **Header**: `BOOKS // RECENT (N)`, `BOOKS // TITLE (N)`, `BOOKS // AUTHOR (N)`, `BOOKS // GENRE (N)`, or `BOOKS // READ (N)` with crisp vector search icon. Inside a drilled-in section, the header shows `BOOKS // <TAB>: <SECTION> (N)`.
 - **Auto-Condensed Sections**: `RECENT` shows opened (unfinished) books only. `TITLE` (letters), `AUTHOR`, and `GENRE` auto-condense into section rows with book counts; press `Confirm` to open a section and view its books.
 - **Bottom buttons**:
-  - On book/section rows: `Back` | `Open` | `Filter` (tap to cycle `RECENT`/`TITLE`/`AUTHOR`/`GENRE`/`READ`; hold for **Library View** picker & **3D Bookshelf**) | `Search` (filters across all 5 tabs including `READ`).
+  - On book/section rows: `Shelf` (`Back` returns to 3D Shelf) | `Open` | `Filter` (tap to cycle `RECENT`/`TITLE`/`AUTHOR`/`GENRE`/`READ`; hold for **Library View** picker & **3D Bookshelf**) | `Search` (filters across all 5 tabs including `READ`).
   - Inside a drilled-in section: `Sections` (`Back`) | `Open` | `Prev` (`Left`) | `Next` (`Right`) to step between sections without backing out.
-  - On the 5-tab strip: `Back` (or `Sections`) | `Sort` (reverses direction) | `< Tab` (`Left`) | `Tab >` (`Right`).
+  - On the 5-tab strip: `Shelf` (or `Sections`) | `Sort` (reverses direction) | `< Tab` (`Left`) | `Tab >` (`Right`).
 - **Side keys**: `Page Back` / `Page Forward` move through rows and up to the 5 vector-icon tab strip.
-- **Row Options** (hold `Confirm` on a book row): `Mark as Read` / `Move to Library`, `Rate Book (1–5*)`, `Delete`, `Rebuild Index`.
+- **Row Options** (hold `Confirm` on a book row): `Mark as Read` / `Move to Library`, `Rate Book (1–5*)`, `Pin to Up Next` / `Remove from Up Next`, `Delete`, `Rebuild Index`.
 
 ## Reading Mode Controls
 
-- **Top-Right Timer Pill**: Classic bold boxed pill (`0m` or `12m | ~1h 18m`) with a tight 4px gap above line 1 (no double-stacked blank margin).
+- **Top-Right Timer Pill**: Classic bold boxed pill (`0m` or `12m · 1h 18m left`) with a tight 4px gap above line 1 (no double-stacked blank margin).
 - **Side Page Keys**: turn pages backward or forward (`0` SD writes on page turns).
-- **Hold Left (0.65s)**: capture a **Quick Highlight** into `/sync/highlights.md` (with 32 KB non-truncating safety guard and `HL UNDONE` undo).
 - **Hold Confirm (0.65s)**: toggle **Focus Mode** — hides the inline timer and reclaims the full book margin.
 - **Sleep / Wake**: elapsed reading time flushes cleanly before sleep and resumes tracking automatically on wake.
 - **System Docs**: opening `/inkcards/docs/user_manual.epub` does not pollute your personal reading stats or last-book hero.
@@ -219,7 +229,10 @@ Eight built-in decks are included in `decks/` (`World Trivia`, `Science Foundati
 - **Tap `Page Forward`**: toggle flag on current card.
 - **Hold `Page Forward` (`650ms`)**: suspend current card out of normal/flagged/weak study queues.
 - **Tap `Page Back`**: undo the previous grade (restores both `.rev` schedule and `study_log.rev` telemetry).
-- **DECK // OPTIONS (6 rows)**: `Cram Flagged Cards`, `Cram Weak Cards` (with live weak count), `Timed Mock Exam`, `Deck Settings` (including **Auto-Suspend Leeches** via Hold `Page Forward`), `Reset .rev Progress`, `Unsuspend Cards`.
+- **Hold `Page Back` (`650ms`)**: quick-peek the deck's linked `800×480` landscape **Reference Sheet** (returns straight to the same card on `Back`).
+- **Hold `Confirm` on `DECK // MODE` / Hold `Page Forward` on `STUDY // DECKS`**: open the linked Reference Sheet directly (`REF 01` Macroeconomics CLEP, `REF 02` College Algebra, `REF 03` Logic, Fallacies & Biases, `REF 04` Field, Stoic & NATO).
+- **Inside Reference Sheet Viewer**: `Prev`/`Next` (or Side Up/Down) flips across all 4 plates, `Confirm` toggles the slim bottom HUD bar, and `Back` restores portrait cleanly.
+- **DECK // OPTIONS (7 rows)**: `Reference Sheet`, `Cram Flagged Cards`, `Cram Weak Cards` (with live weak count), `Timed Mock Exam`, `Deck Settings` (including **Auto-Suspend Leeches** via Hold `Page Forward`), `Reset .rev Progress`, `Unsuspend Cards`.
 
 ## 04 STATS — Unified 5-Tab Analytics
 
@@ -241,12 +254,11 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Unified Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time` with hold-to-repeat `420ms`/`120ms`, and `Sync Now (NTP)`).
-8. **Diagnostics** — Firmware version (`V2.2.2`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V2.6.0`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
-10. **Highlights** — Excerpts from `/sync/highlights.md`.
-11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
-12. **Ratings Log** — Rated and finished books (including individual completed omnibus parts) cached from `BookLedger` with inline 1–5★ rating, clear, per-volume time tracking (`~` marks a proportional legacy estimate), and quick `Open` into Reader.
-13. **Device & Network** — Submenu opening `General` (language, keyboard, OTA/SD update, About), `Library` (rebuild index, metadata, recents), and `Network` (Wi-Fi, Bluetooth page turner, KOReader sync, OPDS).
+10. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
+11. **Ratings Log** — Rated and finished books (including individual completed omnibus parts) cached from `BookLedger` with inline 1–5★ rating, clear, per-volume time tracking (`~` marks a proportional legacy estimate), and quick `Open` / `Inspect Book`.
+12. **Device & Network** — Submenu opening `General` (language, keyboard, OTA/SD update, About), `Library` (rebuild index, metadata, recents), and `Network` (Wi-Fi, Bluetooth page turner, KOReader sync, OPDS).
 
 ## Night Ink & Paper Classic Polarity
 

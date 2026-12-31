@@ -66,10 +66,6 @@ void ReaderActivity::applyInitialOrientation() { ReaderUtils::applyOrientation(r
 void ReaderActivity::disableFastInitialRefresh() { pagesUntilFullRefresh = 0; }
 
 namespace {
-constexpr char kHighlightsPath[] = "/sync/highlights.md";
-constexpr char kHighlightsBak[] = "/sync/highlights.md.bak";
-constexpr char kHighlightsTmp[] = "/sync/highlights.md.tmp";
-
 bool startsWithCi(const std::string& path, const char* prefix) {
   const size_t n = std::strlen(prefix);
   if (path.size() < n) return false;
@@ -96,11 +92,7 @@ int32_t s_etaStartBp = -1;
 uint32_t s_etaStartMs = 0u;
 uint32_t s_etaStartPages = 0u;
 bool s_focusMode = false;
-uint32_t s_hlBannerUntilMs = 0u;
 uint32_t s_focusBannerUntilMs = 0u;
-uint32_t s_lastHlUndoUntilMs = 0u;
-const char* s_hlPillText = "SAVED";
-std::string s_lastHlEntry;
 uint8_t s_readerThemeId = 1u;
 uint8_t s_readerLastThemeId = 0xFFu;
 
@@ -231,204 +223,6 @@ size_t buildUtcMidnightSegments(time_t startUtc, time_t endUtc, uint32_t totalSe
 uint32_t nextNonZeroDeadlineMs(uint32_t durationMs) {
   const uint32_t until = static_cast<uint32_t>(millis()) + durationMs;
   return (until == 0u) ? 1u : until;
-}
-
-bool undoLastQuickHighlight() {
-  const char* readPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
-                         : (Storage.exists(kHighlightsBak) ? kHighlightsBak : nullptr);
-  if (s_lastHlEntry.empty() || readPath == nullptr || !x4c::batteryAllowsWrite()) return false;
-  HalFile rf;
-  if (!Storage.openFileForRead("HL", readPath, rf) || !rf) {
-    x4c::safeClose(rf);
-    return false;
-  }
-  const size_t sz = rf.size();
-  const size_t tailLen = s_lastHlEntry.size();
-  if (sz == 0u || sz > 32768u || sz < tailLen) {
-    x4c::safeClose(rf);
-    return false;
-  }
-  // Verify suffix in place (only allocates tailLen bytes, never 32 KB).
-  std::string tail(tailLen, '\0');
-  const bool seekOk = rf.seek(static_cast<uint32_t>(sz - tailLen));
-  const int gotTail = seekOk ? rf.read(tail.data(), tailLen) : -1;
-  if (gotTail != static_cast<int>(tailLen) || tail != s_lastHlEntry || !rf.seek(0u)) {
-    x4c::safeClose(rf);
-    return false;
-  }
-  const size_t keepSz = sz - tailLen;
-  HalFile wf;
-  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
-    x4c::safeClose(rf);
-    x4c::safeClose(wf);
-    return false;
-  }
-  // Stream-copy remaining prefix in 256 B chunks (zero 32 KB heap spike).
-  uint8_t chunk[256] = {};
-  size_t copied = 0u;
-  bool copyOk = true;
-  while (copied < keepSz) {
-    const size_t want = std::min(sizeof(chunk), keepSz - copied);
-    const int got = rf.read(chunk, want);
-    if (got <= 0 || wf.write(chunk, static_cast<size_t>(got)) != static_cast<size_t>(got)) {
-      copyOk = false;
-      break;
-    }
-    copied += static_cast<size_t>(got);
-  }
-  x4c::safeClose(rf);
-  x4c::safeClose(wf);
-  if (!copyOk || copied != keepSz) {
-    Storage.remove(kHighlightsTmp);
-    return false;
-  }
-  {
-    HalFile vf;
-    const bool sizeOk = Storage.openFileForRead("HL", kHighlightsTmp, vf) && vf && (vf.size() == keepSz);
-    x4c::safeClose(vf);
-    if (!sizeOk) {
-      Storage.remove(kHighlightsTmp);
-      return false;
-    }
-  }
-  bool rotatedBak = false;
-  if (Storage.exists(kHighlightsPath)) {
-    rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
-    if (!rotatedBak) {
-      Storage.remove(kHighlightsTmp);
-      return false;
-    }
-  }
-  if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
-    if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
-    Storage.remove(kHighlightsTmp);
-    return false;
-  }
-  s_lastHlEntry.clear();
-  s_lastHlUndoUntilMs = 0u;
-  s_hlPillText = "HL UNDONE";
-  s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
-  return true;
-}
-
-bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins,
-                          const char* chapter, const char* excerpt) {
-  if (!x4c::batteryAllowsWrite()) {
-    s_hlPillText = "LOW BATT";
-    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
-    return false;
-  }
-  Storage.mkdir("/sync");
-  const std::string entry = inkcards::formatQuickHighlightEntry(title, pct, sessionMins, chapter, excerpt);
-  const bool hasExcerpt = (excerpt != nullptr && excerpt[0] != '\0');
-  const char* existingPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
-                             : (Storage.exists(kHighlightsBak) ? kHighlightsBak : nullptr);
-  const bool hasExisting = (existingPath != nullptr);
-  size_t existingSz = 0u;
-  if (hasExisting) {
-    HalFile rf;
-    if (!Storage.openFileForRead("HL", existingPath, rf) || !rf) {
-      x4c::safeClose(rf);
-      return false;
-    }
-    existingSz = rf.size();
-    x4c::safeClose(rf);
-    if (existingSz > 32768u) {
-      LOG_ERR("HL", "highlights.md exceeds 32KB cap (%u B); skipping write", static_cast<unsigned>(existingSz));
-      return false;
-    }
-  }
-  if (existingSz + entry.size() > 32768u) {
-    s_hlPillText = "HL FULL";
-    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
-    LOG_ERR("HL", "highlights.md would exceed 32KB cap; skipping write");
-    return false;
-  }
-  HalFile wf;
-  if (!Storage.openFileForWrite("HL", kHighlightsTmp, wf) || !wf) {
-    x4c::safeClose(wf);
-    return false;
-  }
-  bool copyOk = true;
-  uint8_t lastByte = '\n';
-  size_t copied = 0u;
-  if (hasExisting && existingSz > 0u) {
-    HalFile rf;
-    if (!Storage.openFileForRead("HL", existingPath, rf) || !rf) {
-      x4c::safeClose(rf);
-      x4c::safeClose(wf);
-      Storage.remove(kHighlightsTmp);
-      return false;
-    }
-    uint8_t chunk[256] = {};
-    while (copied < existingSz) {
-      const size_t want = std::min(sizeof(chunk), existingSz - copied);
-      const int got = rf.read(chunk, want);
-      if (got <= 0) {
-        copyOk = false;
-        break;
-      }
-      if (wf.write(chunk, static_cast<size_t>(got)) != static_cast<size_t>(got)) {
-        copyOk = false;
-        break;
-      }
-      lastByte = chunk[got - 1];
-      copied += static_cast<size_t>(got);
-    }
-    x4c::safeClose(rf);
-  }
-  if (!copyOk || copied != existingSz) {
-    x4c::safeClose(wf);
-    Storage.remove(kHighlightsTmp);
-    return false;
-  }
-  const bool needNl = (existingSz > 0u && lastByte != '\n');
-  const size_t expectedSz = existingSz + (needNl ? 1u : 0u) + entry.size();
-  if (expectedSz > 32768u) {
-    x4c::safeClose(wf);
-    Storage.remove(kHighlightsTmp);
-    s_hlPillText = "HL FULL";
-    s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
-    return false;
-  }
-  bool writeOk = true;
-  if (needNl) {
-    const char nl = '\n';
-    writeOk = (wf.write(&nl, 1u) == 1u);
-  }
-  if (writeOk) writeOk = (wf.write(entry.data(), entry.size()) == entry.size());
-  x4c::safeClose(wf);
-  if (!writeOk) {
-    Storage.remove(kHighlightsTmp);
-    return false;
-  }
-  {
-    HalFile vf;
-    const bool sizeOk = Storage.openFileForRead("HL", kHighlightsTmp, vf) && vf && (vf.size() == expectedSz);
-    x4c::safeClose(vf);
-    if (!sizeOk) {
-      Storage.remove(kHighlightsTmp);
-      return false;
-    }
-  }
-  bool rotatedBak = false;
-  if (Storage.exists(kHighlightsPath)) {
-    rotatedBak = Storage.replaceFile(kHighlightsPath, kHighlightsBak);
-    if (!rotatedBak) {
-      Storage.remove(kHighlightsTmp);
-      return false;
-    }
-  }
-  if (!Storage.replaceFile(kHighlightsTmp, kHighlightsPath)) {
-    if (rotatedBak) (void)Storage.replaceFile(kHighlightsBak, kHighlightsPath);
-    Storage.remove(kHighlightsTmp);
-    return false;
-  }
-  s_lastHlEntry = entry;
-  s_lastHlUndoUntilMs = nextNonZeroDeadlineMs(4000u);
-  s_hlPillText = hasExcerpt ? "PASSAGE SAVED" : "SAVED";
-  s_hlBannerUntilMs = nextNonZeroDeadlineMs(2500u);
-  return true;
 }
 
 void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingStats& st, uint32_t sessionMins,
@@ -633,13 +427,10 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
     s_etaStartPages = s_readSessionPages;
   }
   const bool showFocusAck = s_focusBannerUntilMs != 0u && static_cast<int32_t>(s_focusBannerUntilMs - nowMs) > 0;
-  const bool showHlAck = s_hlBannerUntilMs != 0u && static_cast<int32_t>(s_hlBannerUntilMs - nowMs) > 0;
-  if (showFocusAck || showHlAck || (!s_focusMode && s_readSessionActive)) {
+  if (showFocusAck || (!s_focusMode && s_readSessionActive)) {
     std::string pill;
     if (showFocusAck) {
       pill = s_focusMode ? "FOCUS ON" : "FOCUS OFF";
-    } else if (showHlAck) {
-      pill = s_hlPillText;
     } else {
       const uint32_t elapsedSec = (nowMs - s_readStartMs) / 1000u;
       const uint32_t elapsedMins = elapsedSec / 60u;
@@ -650,7 +441,7 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
     // using a clean middot + `left` label (no stray `+` or `~` that looks like `-` on 1-bit e-ink).
     const uint32_t etaPages = (s_readSessionPages >= s_etaStartPages) ? (s_readSessionPages - s_etaStartPages) : 0u;
     const uint32_t etaElapsedSec = (nowMs - s_etaStartMs) / 1000u;
-    if (!showFocusAck && !showHlAck && s_readSessionActive && etaPages >= 3u && etaElapsedSec >= 120u &&
+    if (!showFocusAck && s_readSessionActive && etaPages >= 3u && etaElapsedSec >= 120u &&
         s_etaStartBp >= 0 && curBpRaw > s_etaStartBp + 100) {
       const uint32_t deltaBp = static_cast<uint32_t>(curBpRaw - s_etaStartBp);
       const uint32_t remBp = curBpRaw < 10000 ? static_cast<uint32_t>(10000 - curBpRaw) : 0u;
@@ -662,7 +453,7 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
     }
     const int pw = renderer.getTextWidth(SMALL_FONT_ID, pill.c_str(), EpdFontFamily::BOLD) + 12;
     const int px = renderer.getScreenWidth() - pw - 8;
-    if (s_focusMode && (showFocusAck || showHlAck)) {
+    if (s_focusMode && showFocusAck) {
       renderer.fillRect(std::max(0, px - 2), 2, pw + 4, renderer.getLineHeight(SMALL_FONT_ID) + 6, false);
     }
     x4c::drawPillTag(renderer, SMALL_FONT_ID, px, 4, pill.c_str(), true, false, 6, 1);
@@ -714,10 +505,7 @@ void ReaderActivity::onEnter() {
   }
   armReadSessionTimer();
   s_focusMode = false;
-  s_hlBannerUntilMs = 0u;
   s_focusBannerUntilMs = 0u;
-  s_lastHlUndoUntilMs = 0u;
-  s_lastHlEntry.clear();
   s_readerThemeId = x4c::loadActiveThemeId();
   // Force a single clean FULL_REFRESH on Night Ink entry or theme polarity change (keeps turn cadence unchanged).
   if (s_readerThemeId == 1u || s_readerLastThemeId != s_readerThemeId) {
@@ -796,9 +584,6 @@ void ReaderActivity::onExit() {
 
   s_focusMode = false;
   s_focusBannerUntilMs = 0u;
-  s_hlBannerUntilMs = 0u;
-  s_lastHlUndoUntilMs = 0u;
-  s_lastHlEntry.clear();
 
   endOfBookOptions.reset();
   endOfBookOptionsReady.store(false, std::memory_order_release);
@@ -988,26 +773,6 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
   return true;
 }
 
-bool ReaderActivity::handleQuickHighlightLongPress() {
-  if (!mappedInput.wasLongPressed(MappedInputManager::Button::Left, 650)) return false;
-  if (s_lastHlUndoUntilMs != 0u &&
-      static_cast<int32_t>(s_lastHlUndoUntilMs - static_cast<uint32_t>(millis())) > 0 && !s_lastHlEntry.empty()) {
-    (void)undoLastQuickHighlight();
-  } else {
-    const ScreenshotInfo hi = getScreenshotInfo();
-    const uint32_t sMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
-    std::string chapter;
-    std::string excerpt;
-    getQuickHighlightContext(chapter, excerpt);
-    const std::string hlTitle = getQuickHighlightTitle();
-    (void)appendQuickHighlight(hlTitle.c_str(), hi.progressPercent, sMins,
-                               chapter.empty() ? nullptr : chapter.c_str(),
-                               excerpt.empty() ? nullptr : excerpt.c_str());
-  }
-  requestUpdate();
-  return true;
-}
-
 bool ReaderActivity::handleFocusModeLongPress() {
   if (!mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) return false;
   s_focusMode = !s_focusMode;
@@ -1028,9 +793,6 @@ void ReaderActivity::loop() {
   if (!isAtEndOfBook() && handleTapZone()) return;
 #endif
 
-  // Long-press Left saves a quick highlight; second hold within 4s undoes the last appended line.
-  // Checked BEFORE the page-turn early return so long-press always fires even without a turn event.
-  if (handleQuickHighlightLongPress()) return;
   // Long-press Confirm toggles Focus Mode with brief pill confirmation.
   if (handleFocusModeLongPress()) return;
 

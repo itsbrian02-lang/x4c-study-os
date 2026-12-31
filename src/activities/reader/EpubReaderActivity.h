@@ -318,8 +318,6 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderBook() override;
   void onEndOfBookRendered() override;
   void onFocusModeToggled() override;
-  std::string getQuickHighlightTitle() const override;
-  void getQuickHighlightContext(std::string& outChapter, std::string& outExcerpt) const override;
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,

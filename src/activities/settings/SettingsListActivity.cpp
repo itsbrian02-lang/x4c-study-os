@@ -25,24 +25,23 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr int kSystemRowH = 52;
-// X4C OS SYS // SYSTEM (13 items; device, files, highlights/notes/ratings, more sections):
+// X4C OS SYS // SYSTEM (12 items; device, files, notes/ratings, more sections):
 // 01 File Transfer, 02 File Browser, 03 Display & Theme, 04 Reader, 05 Controls,
 // 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual,
-// 10 Highlights, 11 Field Notes, 12 Ratings Log, 13 Device & Network
+// 10 Field Notes, 11 Ratings Log, 12 Device & Network
 constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
     "File Transfer",        "File Browser", "Display & Theme", "Reader",      "Controls",
-    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual", "Highlights",
-    "Field Notes",          "Ratings Log",  "Device & Network",
+    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual", "Field Notes",
+    "Ratings Log",          "Device & Network",
 };
 constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
     "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper,
-    "EPUB",     "/SYNC",   "/NOTES", "LEDGER", "MORE",
+    "EPUB",     "/NOTES",  "LEDGER", "MORE",
 };
 constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
     SettingsSection::End,     SettingsSection::End, SettingsSection::Display, SettingsSection::Reader,
     SettingsSection::Controls, SettingsSection::End, SettingsSection::End,    SettingsSection::End,
     SettingsSection::End,     SettingsSection::End, SettingsSection::End,     SettingsSection::End,
-    SettingsSection::End,
 };
 }  // namespace
 
@@ -134,18 +133,14 @@ void SettingsListActivity::activateIndex(const int index) {
     return;
   }
   if (index == 9) {
-    activityManager.goToHighlights(true);
-    return;
-  }
-  if (index == 10) {
     activityManager.goToFieldNotes(true);
     return;
   }
-  if (index == 11) {
+  if (index == 10) {
     activityManager.goToRatingsLog(true);
     return;
   }
-  if (index == 12) {
+  if (index == 11) {
     static constexpr const char* kMoreOptions[3] = {"General", "Library", "Network"};
     morePopup.show("Device & Network", kMoreOptions, 3, 0, [this](const int idx) {
       const SettingsSection target = (idx == 0)   ? SettingsSection::General
@@ -160,7 +155,7 @@ void SettingsListActivity::activateIndex(const int index) {
 void SettingsListActivity::openSection(const SettingsSection section) {
   if (section == SettingsSection::General || section == SettingsSection::Library ||
       section == SettingsSection::Network) {
-    nav.selected = 12;
+    nav.selected = 11;
   } else {
     for (int i = 2; i < kSystemMenuCount; ++i) {
       if (kSysSections[i] == section) {

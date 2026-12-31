@@ -94,7 +94,6 @@ class ActivityManager {
   void goToBooks();
   void goToReadShelf();
   void goToMorningEdition();
-  void goToHighlights(bool push = false);
   void goToFieldNotes(bool push = false);
   void goToRatingsLog(bool push = false);
   void goToStatsFromHome();

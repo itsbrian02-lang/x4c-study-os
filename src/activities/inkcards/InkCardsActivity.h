@@ -2,6 +2,7 @@
 #include <BookLedger.h>
 #include <DeckReader.h>
 #include <ReadingStats.h>
+#include <ReadingUxUtil.h>
 #include <ReviewState.h>
 #include <Session.h>
 #include <StudyEngine.h>
@@ -33,6 +34,7 @@ class InkCardsActivity final : public Activity {
     Exam,
     ExamSummary,
     SessionSummary,
+    RefSheet,
     Message
   };
   enum class Mode { Study, Choice, TrueFalse, Exam };
@@ -142,6 +144,11 @@ class InkCardsActivity final : public Activity {
   uint32_t modeSuspendedCount = 0;
   uint8_t modeReadiness = 0;
   bool suppressPageFwdRelease = false;
+  bool suppressPageBackRelease = false;
+  bool suppressModesConfirmRelease = false;
+  uint8_t refSheetIdx = 1u;
+  bool refSheetHudVisible = true;
+  Screen refReturnScreen = Screen::Modes;
   bool hintShown = false;
   int flipsSinceFullRefresh = 0;
   std::string options[4];
@@ -170,6 +177,7 @@ class InkCardsActivity final : public Activity {
   void startExam();
   void loadStudyCard();
   void loadQuestion();
+  void openRefSheet(uint8_t sheetIdx, Screen returnTo);
   void advanceDay();
   void resetDeckProgress();
   bool saveState();

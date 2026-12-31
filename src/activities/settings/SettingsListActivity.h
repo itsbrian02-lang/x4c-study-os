@@ -10,7 +10,7 @@
 // SettingsActivity with that group's settings.
 class SettingsListActivity final : public UiListActivity {
  public:
-  static constexpr int kSystemMenuCount = 13;
+  static constexpr int kSystemMenuCount = 12;
 
  private:
   // Section opened on the first loop pass (End = none), e.g. returning to

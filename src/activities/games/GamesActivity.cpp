@@ -608,17 +608,6 @@ void GamesActivity::refreshMorningHeadlines() {
   }
 }
 
-void GamesActivity::loadHighlights() {
-  std::vector<uint8_t> raw;
-  if (x4c::readFileAll("GAM", "/sync/highlights.md", raw, 32768u) ||
-      x4c::readFileAll("GAM", "/sync/highlights.md.bak", raw, 32768u)) {
-    highlightsContent.assign(reinterpret_cast<const char*>(raw.data()), raw.size());
-  } else {
-    highlightsContent = "No highlights yet.\nHold Left (0.65s) while reading to bookmark a highlight.";
-  }
-  highlightsOffset = 0u;
-}
-
 void GamesActivity::loadReadShelf() {
   shelfItems.clear();
   std::string lastTitle;
@@ -713,8 +702,6 @@ void GamesActivity::openBookInspector(const ShelfItem& item, Screen returnTo) {
   inspectorReturnScreen = returnTo;
   inspectorOmniTitles.clear();
   for (uint8_t i = 0u; i < inkcards::kMaxOmnibusSubBooks; ++i) inspectorOmniRatings[i] = 0u;
-  inspectorQuotes.clear();
-  inspectorQuoteTop = 0u;
   inspectorItem.upNext = x4c::isPathInUpNext(item.path);
 
   inkcards::BookLedger ledger;
@@ -737,12 +724,6 @@ void GamesActivity::openBookInspector(const ShelfItem& item, Screen returnTo) {
     }
   }
 
-  std::vector<uint8_t> hlRaw;
-  if (x4c::readFileAll("HL", "/sync/highlights.md", hlRaw, 32768u) ||
-      x4c::readFileAll("HL", "/sync/highlights.md.bak", hlRaw, 32768u)) {
-    const std::string md(reinterpret_cast<const char*>(hlRaw.data()), hlRaw.size());
-    inkcards::extractHighlightsForBook(md, item.title, item.coverTitle, inspectorQuotes, 24u);
-  }
   x4c::warmBookIcon(item.bookHash, item.omniTotal >= 2u ? item.activeOmniPart : 0u);
   show(Screen::BookInspector);
 }
@@ -911,10 +892,6 @@ void GamesActivity::onEnter() {
       loadMorningEditions();
       show(Screen::MorningEdition);
       return;
-    case LaunchMode::HighlightsView:
-      loadHighlights();
-      show(Screen::HighlightsView);
-      return;
     case LaunchMode::FieldNotesView:
       loadFieldNotes();
       show(Screen::FieldNotesView);
@@ -952,10 +929,6 @@ void GamesActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
     switch (screen) {
       case Screen::BookInspector:
-        if (inspectorQuoteTop > 0u) {
-          --inspectorQuoteTop;
-          requestUpdate();
-        }
         return;
       case Screen::ReadShelf:
         if (!shelfVisible.empty()) {
@@ -1009,28 +982,12 @@ void GamesActivity::loop() {
         savePrefs();
         requestUpdate();
         return;
-      case Screen::HighlightsView: {
-        constexpr size_t kStep = 420u;
-        if (highlightsOffset > 0u) {
-          highlightsOffset = highlightsOffset >= kStep ? (highlightsOffset - kStep) : 0u;
-          while (highlightsOffset > 0u &&
-                 inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
-            --highlightsOffset;
-          }
-          requestUpdate();
-        }
-        return;
-      }
     }
   }
 
   if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
     switch (screen) {
       case Screen::BookInspector:
-        if (inspectorQuoteTop + 1u < inspectorQuotes.size()) {
-          ++inspectorQuoteTop;
-          requestUpdate();
-        }
         return;
       case Screen::ReadShelf:
         if (!shelfVisible.empty()) {
@@ -1078,18 +1035,6 @@ void GamesActivity::loop() {
           requestUpdate();
         }
         return;
-      case Screen::HighlightsView: {
-        constexpr size_t kStep = 420u;
-        if (highlightsOffset + kStep < highlightsContent.size()) {
-          highlightsOffset += kStep;
-          while (highlightsOffset < highlightsContent.size() &&
-                 inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
-            ++highlightsOffset;
-          }
-          requestUpdate();
-        }
-        return;
-      }
       case Screen::SleepManager: {
         const int artN = SleepActivity::artCount();
         if (artN > 0) sleepMgrSel = (sleepMgrSel + 1) % artN;
@@ -1170,32 +1115,6 @@ void GamesActivity::loop() {
         refreshMorningHeadlines();
       }
       return requestUpdate();
-
-    case Screen::HighlightsView: {
-      constexpr size_t kStep = 420u;
-      if (slot == 0) return returnFromSubScreen();
-      if (slot == 1) {
-        if (highlightsOffset == 0u) return;
-        highlightsOffset = 0u;
-        return requestUpdate();
-      }
-      const size_t prev = highlightsOffset;
-      if (slot == 2) {
-        highlightsOffset = highlightsOffset >= kStep ? (highlightsOffset - kStep) : 0u;
-        while (highlightsOffset > 0u &&
-               inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
-          --highlightsOffset;
-        }
-      } else if (highlightsOffset + kStep < highlightsContent.size()) {
-        highlightsOffset += kStep;
-        while (highlightsOffset < highlightsContent.size() &&
-               inkcards::isUtf8Continuation(static_cast<unsigned char>(highlightsContent[highlightsOffset]))) {
-          ++highlightsOffset;
-        }
-      }
-      if (highlightsOffset == prev) return;
-      return requestUpdate();
-    }
 
     case Screen::FieldNotesView: {
       constexpr size_t kStep = 420u;
@@ -1952,23 +1871,6 @@ void GamesActivity::render(RenderLock&&) {
       break;
     }
 
-    case Screen::HighlightsView: {
-      x4c::drawStatusBar(renderer, screenW, "HIGHLIGHTS", "// .MD", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
-                         SMALL_FONT_ID);
-      const int lh = renderer.getLineHeight(UI_10_FONT_ID);
-      const std::string slice = highlightsOffset < highlightsContent.size()
-                                    ? inkcards::utf8Truncate(highlightsContent.substr(highlightsOffset), 900u)
-                                    : "";
-      const auto lines = renderer.wrappedText(UI_10_FONT_ID, slice.c_str(), innerW, 24);
-      for (const auto& ln : lines) {
-        if (y + lh > screenH - footerH - 12) break;
-        renderer.drawText(UI_10_FONT_ID, pad, y, ln.c_str(), p.ink);
-        y += lh;
-      }
-      set("Back", "Top", "Prev", "Next");
-      break;
-    }
-
     case Screen::ReadShelf: {
       const char* fTag = shelfFilterMode == 1u ? "// READING" : (shelfFilterMode == 2u ? "// READ" : "// SHELF");
       const char* fWord = shelfFilterMode == 1u ? "READING" : (shelfFilterMode == 2u ? "READ" : "SHELF");
@@ -2384,32 +2286,48 @@ void GamesActivity::render(RenderLock&&) {
         y += omniH + 12;
       }
 
-      // Per-book highlights card (scrollable with Side Up/Down)
+      // Book Details card (zero SD reads inside render)
       const int availH = (screenH - footerH - 12) - y;
       if (availH >= 80) {
         x4c::drawCardFrame(renderer, pad, y, innerW, availH, p, false);
-        const std::string hlHdr = "HIGHLIGHTS (" + std::to_string(inspectorQuotes.size()) + ")";
-        renderer.drawText(SMALL_FONT_ID, pad + 12, y + 8, hlHdr.c_str(), p.ink, EpdFontFamily::BOLD);
+        renderer.drawText(SMALL_FONT_ID, pad + 12, y + 8, "BOOK DETAILS", p.ink, EpdFontFamily::BOLD);
         renderer.fillRect(pad + 12, y + smallLh + 10, innerW - 24, 1, p.ink);
-        int hy = y + smallLh + 16;
-        if (inspectorQuotes.empty()) {
-          renderer.drawText(PRESS_FONT_ID, pad + 12, hy + 4,
-                            "No saved highlights yet. Hold Left while reading to capture a passage.", p.ink);
-        } else {
-          const int maxHy = y + availH - 10;
-          for (size_t qi = inspectorQuoteTop; qi < inspectorQuotes.size(); ++qi) {
-            if (hy + pressLh > maxHy) break;
-            const auto qLines = renderer.wrappedText(PRESS_FONT_ID, inspectorQuotes[qi].c_str(), innerW - 24, 3);
-            for (const auto& qln : qLines) {
-              if (hy + pressLh > maxHy) break;
-              renderer.drawText(PRESS_FONT_ID, pad + 12, hy, qln.c_str(), p.ink);
-              hy += pressLh;
-            }
-            hy += 6;
-            if (hy + 2 < maxHy && qi + 1u < inspectorQuotes.size()) {
-              renderer.fillRect(pad + 28, hy - 3, innerW - 56, 1, p.ink);
-            }
+        int dy = y + smallLh + 18;
+        const int maxDy = y + availH - 10;
+        const char* statusTxt =
+            (inspectorItem.progress >= 99) ? "Finished" : (inspectorItem.progress > 0 ? "Reading" : "Unopened");
+        const std::string line1 = std::string("Status: ") + statusTxt +
+                                  "  ·  Up Next: " + (inspectorItem.upNext ? "Pinned" : "Not queued");
+        if (dy + pressLh <= maxDy) {
+          renderer.drawText(PRESS_FONT_ID, pad + 12, dy,
+                            renderer.truncatedText(PRESS_FONT_ID, line1.c_str(), innerW - 24).c_str(), p.ink);
+          dy += pressLh + 6;
+        }
+        if (inspectorItem.omniTotal >= 2u && dy + pressLh <= maxDy) {
+          std::string omniTot = "Whole Omnibus: " + std::to_string(inspectorItem.progress) + "%";
+          if (inspectorItem.minutes > 0u) {
+            omniTot += " · " + inkcards::ReadingStats::formatDuration(inspectorItem.minutes);
           }
+          omniTot += " · " + std::to_string(static_cast<unsigned>(inspectorItem.omniDone)) + "/" +
+                     std::to_string(static_cast<unsigned>(inspectorItem.omniTotal)) + " done";
+          renderer.drawText(PRESS_FONT_ID, pad + 12, dy,
+                            renderer.truncatedText(PRESS_FONT_ID, omniTot.c_str(), innerW - 24).c_str(), p.ink);
+          dy += pressLh + 6;
+        }
+        if (!inspectorItem.path.empty() && dy + pressLh <= maxDy) {
+          renderer.drawText(PRESS_FONT_ID, pad + 12, dy, "File:", p.ink, EpdFontFamily::BOLD);
+          dy += pressLh + 2;
+          const auto pLines = renderer.wrappedText(PRESS_FONT_ID, inspectorItem.path.c_str(), innerW - 24, 3);
+          for (const auto& pln : pLines) {
+            if (dy + pressLh > maxDy) break;
+            renderer.drawText(PRESS_FONT_ID, pad + 12, dy, pln.c_str(), p.ink);
+            dy += pressLh;
+          }
+          dy += 8;
+        }
+        if (dy + pressLh <= maxDy) {
+          renderer.drawText(PRESS_FONT_ID, pad + 12, std::min(dy + 4, maxDy - pressLh),
+                            "Sel: Read · Left: Up Next · Right: Cycle Rating", p.ink);
         }
       }
       set("Back", "Read", inspectorItem.upNext ? "Unpin" : "Up Next", "Rate");

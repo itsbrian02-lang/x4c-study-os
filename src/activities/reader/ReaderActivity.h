@@ -89,14 +89,8 @@ class ReaderActivity : public Activity {
   void disableFastInitialRefresh();
   void notePageTurn(bool forward, bool succeeded);
   void flushReaderSession();
-  bool handleQuickHighlightLongPress();
   bool handleFocusModeLongPress();
   virtual void onFocusModeToggled() {}
-  virtual std::string getQuickHighlightTitle() const { return getBookTitle(); }
-  virtual void getQuickHighlightContext(std::string& outChapter, std::string& outExcerpt) const {
-    outChapter.clear();
-    outExcerpt.clear();
-  }
 
  public:
   ~ReaderActivity() override = default;

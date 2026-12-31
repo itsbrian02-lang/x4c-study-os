@@ -1518,9 +1518,12 @@ def run_self_test() -> int:
     audit = audit_native_tree(Path("."))
     assert audit["rawCloseCalls"] == 0 and audit["largeBuffers"] == 0 and audit["deadHooks"] == 0
     reader_src = Path("src/activities/reader/ReaderActivity.cpp").read_text(encoding="utf-8")
-    assert "32768" in reader_src and "kHighlightsPath" in reader_src
-    assert "HL UNDONE" in reader_src and "undoLastQuickHighlight" in reader_src
     assert "batteryAllowsWrite()" in reader_src
+    assert "handleFocusModeLongPress" in reader_src
+    inkcards_src = Path("src/activities/inkcards/InkCardsActivity.cpp").read_text(encoding="utf-8")
+    assert "Screen::RefSheet" in inkcards_src and "linkedRefSheetForDeck" in inkcards_src
+    act_mgr_src = Path("src/activities/ActivityManager.cpp").read_text(encoding="utf-8")
+    assert "s_booksUseIndexView" not in act_mgr_src
 
     def make_valid_inkr_v2(last_day: int, streak: int) -> bytes:
         hdr = b"INKR" + struct.pack("<BBHIII", 2, 0, 0, last_day, streak, 0)

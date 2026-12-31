@@ -64,90 +64,57 @@ inline std::string trimReadingUxText(const std::string& s) {
   return s.substr(a, b - a);
 }
 
-// Collapses whitespace/newlines, strips stray quotes/bullets, and truncates UTF-8 safely
-// at a word boundary with trailing "..." when needed.
-inline std::string sanitizeHighlightSnippet(const std::string& raw, size_t maxBytes = 150u) {
-  std::string collapsed;
-  collapsed.reserve(std::min(raw.size(), maxBytes + 32u));
-  bool prevSpace = true;
-  for (size_t i = 0u; i < raw.size(); ++i) {
-    const unsigned char u = static_cast<unsigned char>(raw[i]);
-    if (u == '\r' || u == '\n' || u == '\t' || u == ' ') {
-      if (!prevSpace) {
-        collapsed.push_back(' ');
-        prevSpace = true;
-      }
-      continue;
-    }
-    if (u == '"') continue;
-    collapsed.push_back(raw[i]);
-    prevSpace = false;
+constexpr uint8_t kRefSheetCount = 4u;
+
+// Maps a deck filename or display title to its paired 800x480 landscape reference sheet (1..4).
+//   1: /refsheets/ref1.bin  Macroeconomics CLEP
+//   2: /refsheets/ref2.bin  College Algebra
+//   3: /refsheets/ref3.bin  Logic, Fallacies & Biases
+//   4: /refsheets/ref4.bin  Field, Stoic & NATO (default fallback)
+inline uint8_t linkedRefSheetForDeck(const std::string& filenameOrTitle) {
+  const std::string key = toLowerAscii(filenameOrTitle);
+  if (key.find("macro") != std::string::npos || key.find("econ") != std::string::npos) return 1u;
+  if (key.find("algebra") != std::string::npos || key.find("math") != std::string::npos ||
+      key.find("calc") != std::string::npos) {
+    return 2u;
   }
-  while (!collapsed.empty() &&
-         (collapsed.front() == ' ' || collapsed.front() == '-' || collapsed.front() == '*')) {
-    collapsed.erase(collapsed.begin());
+  if (key.find("logic") != std::string::npos || key.find("fallac") != std::string::npos ||
+      key.find("vocab") != std::string::npos || key.find("bias") != std::string::npos) {
+    return 3u;
   }
-  while (!collapsed.empty() && collapsed.back() == ' ') collapsed.pop_back();
-  if (collapsed.size() <= maxBytes) return collapsed;
-  if (maxBytes <= 3u) return utf8Truncate(collapsed, maxBytes);
-  std::string cut = utf8Truncate(collapsed, maxBytes - 3u);
-  const size_t sp = cut.rfind(' ');
-  if (sp != std::string::npos && sp + 20u >= cut.size()) {
-    cut.resize(sp);
-  }
-  while (!cut.empty() && (cut.back() == ' ' || cut.back() == ',' || cut.back() == ';' || cut.back() == ':')) {
-    cut.pop_back();
-  }
-  return cut + "...";
+  return 4u;
 }
 
-// Formats a single markdown highlight entry for /sync/highlights.md.
-// Preserves legacy duration-only format when excerpt is empty.
-inline std::string formatQuickHighlightEntry(const char* title, int pct, uint32_t sessionMins,
-                                             const char* chapter, const char* excerpt) {
-  const std::string safeTitle = (title != nullptr && title[0] != '\0') ? std::string(title) : std::string("Book");
-  const int safePct = std::max(0, std::min(100, pct));
-  const std::string snippet = (excerpt != nullptr) ? sanitizeHighlightSnippet(excerpt, 150u) : std::string();
-  if (!snippet.empty()) {
-    const std::string chap = (chapter != nullptr) ? sanitizeHighlightSnippet(chapter, 48u) : std::string();
-    std::string line = "- **" + safeTitle + "** (" + std::to_string(safePct) + "%";
-    if (!chap.empty()) line += ", " + chap;
-    line += "): \"" + snippet + "\"\n";
-    return line;
-  }
-  const std::string dur = ReadingStats::formatDuration(sessionMins);
-  return "- **" + safeTitle + "** (" + std::to_string(safePct) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
+inline uint8_t normalizeRefSheetIndex(uint8_t sheetIdx) {
+  if (sheetIdx < 1u || sheetIdx > kRefSheetCount) return 4u;
+  return sheetIdx;
 }
 
-// Parses `- **<Title>** ...` lines from /sync/highlights.md matching primaryTitle or altTitle
-// (case-insensitive), returning newest-first display strings up to maxEntries.
-inline void extractHighlightsForBook(const std::string& markdown, const std::string& primaryTitle,
-                                     const std::string& altTitle, std::vector<std::string>& outEntries,
-                                     size_t maxEntries = 24u) {
-  outEntries.clear();
-  const std::string pKey = toLowerAscii(trimReadingUxText(primaryTitle));
-  const std::string aKey = toLowerAscii(trimReadingUxText(altTitle));
-  if (pKey.empty() && aKey.empty()) return;
-
-  std::vector<std::string> matched;
-  size_t pos = 0u;
-  while (pos < markdown.size()) {
-    const size_t nl = markdown.find('\n', pos);
-    const size_t len = (nl == std::string::npos) ? (markdown.size() - pos) : (nl - pos);
-    std::string line = markdown.substr(pos, len);
-    pos = (nl == std::string::npos) ? markdown.size() : (nl + 1u);
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.size() < 8u || line.compare(0u, 4u, "- **") != 0) continue;
-    const size_t closeBold = line.find("**", 4u);
-    if (closeBold == std::string::npos) continue;
-    const std::string recTitle = toLowerAscii(trimReadingUxText(line.substr(4u, closeBold - 4u)));
-    const bool hit = (!pKey.empty() && recTitle == pKey) || (!aKey.empty() && recTitle == aKey);
-    if (!hit) continue;
-    std::string rest = trimReadingUxText(line.substr(closeBold + 2u));
-    if (!rest.empty()) matched.push_back(std::move(rest));
+inline const char* refSheetTitle(uint8_t sheetIdx) {
+  switch (normalizeRefSheetIndex(sheetIdx)) {
+    case 1u:
+      return "Macroeconomics CLEP";
+    case 2u:
+      return "College Algebra";
+    case 3u:
+      return "Logic, Fallacies & Biases";
+    case 4u:
+    default:
+      return "Field, Stoic & NATO";
   }
-  for (size_t i = matched.size(); i > 0u && outEntries.size() < maxEntries; --i) {
-    outEntries.push_back(std::move(matched[i - 1u]));
+}
+
+inline const char* refSheetShortBadge(uint8_t sheetIdx) {
+  switch (normalizeRefSheetIndex(sheetIdx)) {
+    case 1u:
+      return "REF 01";
+    case 2u:
+      return "REF 02";
+    case 3u:
+      return "REF 03";
+    case 4u:
+    default:
+      return "REF 04";
   }
 }
 

@@ -1385,7 +1385,7 @@ void LibraryListActivity::handleBackAction() {
   } else if (activeGroupIndex >= 0) {
     exitGroupToSections();
   } else {
-    activityManager.goHome(HomeMenuItem::FILE_BROWSER);
+    activityManager.goToReadShelf();
   }
 }
 
@@ -1859,12 +1859,12 @@ void LibraryListActivity::drawFooter() {
 
   const x4c::Palette p = x4c::makePalette(0u);  // White canvas; UiListActivity inverts once for Night Ink.
   const int count = listCount();
-  const char* backLabel = "Back";
+  const char* backLabel = query.empty() ? "Shelf" : "Back";
   const char* confirmLabel = "Open";
   const char* leftLabel = degraded ? "Shelf" : "Filter";
   const char* rightLabel = degraded ? "" : "Search";
   if (tabsFocused()) {
-    backLabel = (activeGroupIndex >= 0) ? "Sections" : "Back";
+    backLabel = (activeGroupIndex >= 0) ? "Sections" : (query.empty() ? "Shelf" : "Back");
     confirmLabel = (!degraded && !isReadTab()) ? "Sort" : (count > 0 ? "Open" : "");
     leftLabel = degraded ? "" : "< Tab";
     rightLabel = degraded ? "" : "Tab >";

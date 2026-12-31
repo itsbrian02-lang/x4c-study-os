@@ -333,33 +333,20 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   }
 }
 
-static bool s_booksUseIndexView = false;  // Session-RAM toggle between 3D Shelf (default) and 5-tab Index.
-
 void ActivityManager::goToInkCards() {
   replaceActivity(std::make_unique<InkCardsActivity>(renderer, mappedInput));
 }
 
 void ActivityManager::goToBooks() {
-  if (s_booksUseIndexView) {
-    (void)goToLibrary();
-  } else {
-    goToReadShelf();
-  }
+  goToReadShelf();
 }
 
 void ActivityManager::goToReadShelf() {
-  s_booksUseIndexView = false;
   replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::ReadShelf));
 }
 
 void ActivityManager::goToMorningEdition() {
   replaceActivity(std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::MorningEdition));
-}
-
-void ActivityManager::goToHighlights(bool push) {
-  auto act = std::make_unique<GamesActivity>(renderer, mappedInput, GamesActivity::LaunchMode::HighlightsView);
-  if (push) pushActivity(std::move(act));
-  else replaceActivity(std::move(act));
 }
 
 void ActivityManager::goToFieldNotes(bool push) {
@@ -423,7 +410,6 @@ void ActivityManager::goToFileBrowser(std::string path) {
 }
 
 bool ActivityManager::goToLibrary() {
-  s_booksUseIndexView = true;
   auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
   if (!activity) {
     LOG_ERR("ACT", "OOM: library activity");

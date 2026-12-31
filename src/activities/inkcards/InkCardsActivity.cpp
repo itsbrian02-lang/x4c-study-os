@@ -921,6 +921,13 @@ bool InkCardsActivity::expireExam() {
   return true;
 }
 
+void InkCardsActivity::openRefSheet(uint8_t sheetIdx, Screen returnTo) {
+  refSheetIdx = inkcards::normalizeRefSheetIndex(sheetIdx);
+  refReturnScreen = returnTo;
+  refSheetHudVisible = true;
+  show(Screen::RefSheet);
+}
+
 void InkCardsActivity::loop() {
   if (screen == Screen::Exam) {
     if (expireExam()) return;
@@ -929,6 +936,28 @@ void InkCardsActivity::loop() {
       lastTimerTick = tick;
       requestUpdate();
     }
+  }
+  if (screen == Screen::Decks && mappedInput.wasLongPressed(MappedInputManager::Button::PageForward, 650)) {
+    suppressPageFwdRelease = true;
+    uint8_t targetSheet = 1u;
+    if (!decks.empty() && deckSel >= 0 && deckSel < static_cast<int>(decks.size())) {
+      const auto& d = decks[static_cast<size_t>(deckSel)];
+      targetSheet = inkcards::linkedRefSheetForDeck(d.filename + " " + d.title);
+    }
+    return openRefSheet(targetSheet, Screen::Decks);
+  }
+  if ((screen == Screen::Front || screen == Screen::Back) &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::PageBack, 650)) {
+    suppressPageBackRelease = true;
+    return openRefSheet(inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle), screen);
+  }
+  if (screen == Screen::Modes && mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
+    suppressModesConfirmRelease = true;
+    return openRefSheet(inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle), Screen::Modes);
+  }
+  if (suppressModesConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    suppressModesConfirmRelease = false;
+    return;
   }
   if ((screen == Screen::Front || screen == Screen::Back) && session && session->hasCurrent() &&
       mappedInput.wasLongPressed(MappedInputManager::Button::PageForward, 650)) {
@@ -957,6 +986,10 @@ void InkCardsActivity::loop() {
     if (suppressPageFwdRelease) {
       suppressPageFwdRelease = false;
       return;
+    }
+    if (screen == Screen::RefSheet) {
+      refSheetIdx = static_cast<uint8_t>((refSheetIdx % inkcards::kRefSheetCount) + 1u);
+      return requestUpdate();
     }
     if (screen == Screen::Decks) {
       statsFromHome = false;
@@ -1001,6 +1034,14 @@ void InkCardsActivity::loop() {
     }
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
+    if (suppressPageBackRelease) {
+      suppressPageBackRelease = false;
+      return;
+    }
+    if (screen == Screen::RefSheet) {
+      refSheetIdx = (refSheetIdx <= 1u) ? inkcards::kRefSheetCount : static_cast<uint8_t>(refSheetIdx - 1u);
+      return requestUpdate();
+    }
     if ((screen == Screen::Front || screen == Screen::Back) && hasUndo && session) {
       RenderLock lock(*this);
       session->restore(lastSnap);
@@ -1126,23 +1167,26 @@ void InkCardsActivity::loop() {
         return show(Screen::Modes);
       }
       if (slot == 2) {
-        toolsSel = (toolsSel + 5) % 6;
+        toolsSel = (toolsSel + 6) % 7;
         return requestUpdate();
       }
       if (slot == 3) {
-        toolsSel = (toolsSel + 1) % 6;
+        toolsSel = (toolsSel + 1) % 7;
         return requestUpdate();
       }
-      if (toolsSel == 0) return startStudy(true, false, false);
-      if (toolsSel == 1) return startStudy(false, false, true);
-      if (toolsSel == 2) return startExam();
-      if (toolsSel == 3) {
+      if (toolsSel == 0) {
+        return openRefSheet(inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle), Screen::Tools);
+      }
+      if (toolsSel == 1) return startStudy(true, false, false);
+      if (toolsSel == 2) return startStudy(false, false, true);
+      if (toolsSel == 3) return startExam();
+      if (toolsSel == 4) {
         savedConfig = config;
         savedRefreshCadenceIdx = refreshCadenceIdx;
         savedDeckShuffle = deckShuffle;
         return show(Screen::Settings);
       }
-      if (toolsSel == 4) return show(Screen::ConfirmReset);
+      if (toolsSel == 5) return show(Screen::ConfirmReset);
       if (store.suspendedCount() == 0u) return fail("No suspended cards");
       auto prevStore = store;
       const uint32_t count = store.unsuspendAll();
@@ -1280,6 +1324,21 @@ void InkCardsActivity::loop() {
       if (slot == 1 && !missed.empty()) return startQuiz(mode, missed);
       return;
     }
+    case Screen::RefSheet:
+      if (slot == 0) {
+        flipsSinceFullRefresh = 999;
+        return show(refReturnScreen);
+      }
+      if (slot == 1) {
+        refSheetHudVisible = !refSheetHudVisible;
+        return requestUpdate();
+      }
+      if (slot == 2) {
+        refSheetIdx = (refSheetIdx <= 1u) ? inkcards::kRefSheetCount : static_cast<uint8_t>(refSheetIdx - 1u);
+      } else {
+        refSheetIdx = static_cast<uint8_t>((refSheetIdx % inkcards::kRefSheetCount) + 1u);
+      }
+      return requestUpdate();
     case Screen::Message:
       if (deck && deck->isOpen()) {
         refreshModeStats();
@@ -1305,6 +1364,64 @@ int InkCardsActivity::drawBlock(int font, int y, const std::string& text, int ma
 void InkCardsActivity::render(RenderLock&&) {
   const auto p = x4c::makePalette(uiThemeId);
   display.setInverted(false);
+
+  if (screen == Screen::RefSheet) {
+    constexpr int kRefW = 800;
+    constexpr int kRefH = 480;
+    constexpr size_t kRefBytes = 48000u;
+    const auto prevOrientation = renderer.getOrientation();
+    renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
+    const uint8_t idx = inkcards::normalizeRefSheetIndex(refSheetIdx);
+    const std::string refPath = "/refsheets/ref" + std::to_string(static_cast<unsigned>(idx)) + ".bin";
+    bool loaded = false;
+    uint8_t* fb = renderer.getFrameBuffer();
+    if (fb != nullptr && renderer.getDisplayWidth() == kRefW && renderer.getDisplayHeight() == kRefH &&
+        renderer.getBufferSize() >= kRefBytes) {
+      HalFile rf;
+      if (Storage.exists(refPath.c_str()) && Storage.openFileForRead("REF", refPath.c_str(), rf) && rf) {
+        if (rf.size() == kRefBytes && rf.read(fb, kRefBytes) == static_cast<int>(kRefBytes)) {
+          loaded = true;
+        }
+      }
+      x4c::safeClose(rf);
+    }
+    if (loaded) {
+      if (uiThemeId == 1u) {
+        renderer.invertScreen();
+      }
+    } else {
+      renderer.clearScreen(p.bgByte);
+      renderer.drawRect(20, 20, kRefW - 40, kRefH - 40, 3, p.ink);
+      renderer.drawRect(30, 30, kRefW - 60, kRefH - 60, 1, p.ink);
+      renderer.drawCenteredText(UI_12_FONT_ID, kRefH / 2 - 28, "Reference Sheet Not Found", p.ink, EpdFontFamily::BOLD);
+      renderer.drawCenteredText(UI_10_FONT_ID, kRefH / 2 + 12, refPath.c_str(), p.ink);
+    }
+    if (refSheetHudVisible) {
+      constexpr int kHudH = 28;
+      const int hy = kRefH - kHudH;
+      renderer.fillRect(0, hy, kRefW, kHudH, p.bg);
+      renderer.fillRect(0, hy, kRefW, 1, p.ink);
+      const uint8_t linkedIdx =
+          (deck && deck->isOpen()) ? inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle) : 0u;
+      std::string leftTxt = std::string(inkcards::refSheetShortBadge(idx)) + "/0" +
+                            std::to_string(static_cast<unsigned>(inkcards::kRefSheetCount)) + " // " +
+                            inkcards::refSheetTitle(idx);
+      if (linkedIdx == idx) leftTxt += "  [LINKED]";
+      const char* rightTxt = "Back | Sel:Hide | Prev | Next";
+      const int rw = renderer.getTextWidth(SMALL_FONT_ID, rightTxt, EpdFontFamily::BOLD);
+      const int textY = hy + std::max(2, (kHudH - renderer.getLineHeight(SMALL_FONT_ID)) / 2);
+      renderer.drawText(SMALL_FONT_ID, kRefW - rw - 14, textY, rightTxt, p.ink, EpdFontFamily::BOLD);
+      const std::string leftShown = renderer.truncatedText(SMALL_FONT_ID, leftTxt.c_str(), std::max(80, kRefW - rw - 38));
+      renderer.drawText(SMALL_FONT_ID, 14, textY, leftShown.c_str(), p.ink, EpdFontFamily::BOLD);
+    }
+    x4c::noteDisplayRefresh(true);
+    renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+    renderer.setOrientation(prevOrientation);
+    flipsSinceFullRefresh = 0;
+    lastRenderedThemeId = uiThemeId;
+    return;
+  }
+
   renderer.clearScreen(p.bgByte);
 
   const int screenW = renderer.getScreenWidth();
@@ -1387,7 +1504,9 @@ void InkCardsActivity::render(RenderLock&&) {
           y += rowH;
         }
         if (y + 24 <= maxBottomY) {
-          renderer.drawText(SMALL_FONT_ID, pad, y + 6, "Hold Select: Sort A-Z / Recent · Side Dn: Stats", p.ink);
+          const std::string deckHint =
+              renderer.truncatedText(SMALL_FONT_ID, "Hold Sel: Sort · Side Dn: Stats · Hold Dn: Ref", innerW);
+          renderer.drawText(SMALL_FONT_ID, pad, y + 6, deckHint.c_str(), p.ink);
           y += 28;
         }
         const int vigSpace = maxBottomY - y;
@@ -1814,11 +1933,19 @@ void InkCardsActivity::render(RenderLock&&) {
                         SMALL_FONT_ID);
       y += 68;
       if (y + 20 < maxBottomY) {
-        std::string optLine = "Side Next: Options (" + std::to_string(modeFlaggedCount) + " flag, " +
+        std::string optLine = "Side Dn: Options (" + std::to_string(modeFlaggedCount) + " flag, " +
                               std::to_string(modeWeakCount) + " weak";
         if (modeSuspendedCount > 0u) optLine += ", " + std::to_string(modeSuspendedCount) + " susp";
         optLine += ")";
         renderer.drawText(SMALL_FONT_ID, pad, y, optLine.c_str(), p.ink);
+        y += renderer.getLineHeight(SMALL_FONT_ID) + 6;
+      }
+      if (y + 20 < maxBottomY) {
+        const uint8_t linkedIdx = inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle);
+        const std::string refLine = "Hold Sel: " + std::string(inkcards::refSheetShortBadge(linkedIdx)) + " (" +
+                                    inkcards::refSheetTitle(linkedIdx) + ")";
+        const std::string refShown = renderer.truncatedText(SMALL_FONT_ID, refLine.c_str(), innerW);
+        renderer.drawText(SMALL_FONT_ID, pad, y, refShown.c_str(), p.ink);
       }
       set("Back", "Study", "Quiz", "T/F");
       break;
@@ -1826,24 +1953,30 @@ void InkCardsActivity::render(RenderLock&&) {
     case Screen::Tools: {
       x4c::drawStatusBar(renderer, screenW, "DECK", "// OPTIONS", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,
                          SMALL_FONT_ID);
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 1, "Cram Flagged Cards",
-                        std::to_string(modeFlaggedCount).c_str(), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 2, "Cram Weak Cards",
-                        std::to_string(modeWeakCount).c_str(), toolsSel == 1, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 3, "Timed Mock Exam", "EXAM", toolsSel == 2, p, UI_10_FONT_ID,
+      const uint8_t linkedIdx = inkcards::linkedRefSheetForDeck(deckKey + " " + deckTitle);
+      const int rowH = 44;
+      const int rowStep = 46;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 1, "Reference Sheet",
+                        inkcards::refSheetShortBadge(linkedIdx), toolsSel == 0, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 2, "Cram Flagged Cards",
+                        std::to_string(modeFlaggedCount).c_str(), toolsSel == 1, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 3, "Cram Weak Cards",
+                        std::to_string(modeWeakCount).c_str(), toolsSel == 2, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 4, "Timed Mock Exam", "EXAM", toolsSel == 3, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
-      y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 4, "Deck Settings",
-                        std::to_string(config.dailyNewCap).c_str(), toolsSel == 3, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 5, "Reset .rev Progress", "WARN", toolsSel == 4, p, UI_10_FONT_ID,
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 5, "Deck Settings",
+                        std::to_string(config.dailyNewCap).c_str(), toolsSel == 4, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 6, "Reset .rev Progress", "WARN", toolsSel == 5, p, UI_10_FONT_ID,
                         SMALL_FONT_ID);
-      y += 50;
-      x4c::drawIndexRow(renderer, pad, y, innerW, 48, 6, "Unsuspend Cards",
-                        std::to_string(modeSuspendedCount).c_str(), toolsSel == 5, p, UI_10_FONT_ID, SMALL_FONT_ID);
-      renderer.drawText(SMALL_FONT_ID, pad, y + 58, "Side Next: Practice / Offline Day", p.ink);
+      y += rowStep;
+      x4c::drawIndexRow(renderer, pad, y, innerW, rowH, 7, "Unsuspend Cards",
+                        std::to_string(modeSuspendedCount).c_str(), toolsSel == 6, p, UI_10_FONT_ID, SMALL_FONT_ID);
+      renderer.drawText(SMALL_FONT_ID, pad, y + rowStep + 10, "Side Dn: Practice / Offline Day", p.ink);
       set("Back", "Open", "Up", "Down");
       break;
     }
@@ -2084,6 +2217,8 @@ void InkCardsActivity::render(RenderLock&&) {
       x4c::drawSegmentedBar(renderer, pad + 24, y + 124, innerW - 48, 12, static_cast<uint32_t>(score),
                             static_cast<uint32_t>(queue.size()), 12, p.ink);
       set("Done", missed.empty() ? "" : "Missed", "", "");
+      break;
+    case Screen::RefSheet:
       break;
     case Screen::Message:
       x4c::drawStatusBar(renderer, screenW, "INKCARDS", "// NOTICE", nullptr, nullptr, false, 0u, p, UI_10_FONT_ID,

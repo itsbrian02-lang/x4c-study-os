@@ -2203,28 +2203,31 @@ void testReadingUxUtil() {
   TEST_CHECK(inkcards::estimateRemainingMinutes(60u, 25u) == 180u);
   TEST_CHECK(inkcards::estimateRemainingMinutes(100u, 50u) == 100u);
 
-  TEST_CHECK(inkcards::sanitizeHighlightSnippet("  - \"Hello\n\tworld\"   test  ") == "Hello world test");
-  const std::string longSnip = inkcards::sanitizeHighlightSnippet(
-      "The quick brown fox jumps over the lazy dog again and again across the open valley until we definitely exceed one hundred fifty characters cleanly at a word boundary and keep going.");
-  TEST_CHECK(longSnip.size() <= 150u && longSnip.size() > 100u && longSnip.substr(longSnip.size() - 3u) == "...");
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("macro_econ.deck") == 1u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("MACROECONOMICS CLEP") == 1u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("college_algebra.deck") == 2u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("Calculus & Math") == 2u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("logic_fallacies_vocab.deck") == 3u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("Cognitive Biases") == 3u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("literature_philosophy.deck") == 4u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("science_foundations.deck") == 4u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("trivia.deck") == 4u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("us_history.deck") == 4u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("world_geography.deck") == 4u);
+  TEST_CHECK(inkcards::linkedRefSheetForDeck("") == 4u);
 
-  const std::string legacyHl = inkcards::formatQuickHighlightEntry("Dune", 42, 75u, nullptr, "");
-  TEST_CHECK(legacyHl == "- **Dune** (42%, 1h 15m)\n");
-  const std::string richHl =
-      inkcards::formatQuickHighlightEntry("Dune", 42, 75u, "Chapter 4", "Fear is the mind-killer.");
-  TEST_CHECK(richHl == "- **Dune** (42%, Chapter 4): \"Fear is the mind-killer.\"\n");
-
-  const std::string md =
-      "- **Other** (10%, 5m)\n"
-      "- **Dune** (12%, Ch 1): \"First quote.\"\n"
-      "- **dune** (42%, Ch 4): \"Second quote.\"\n"
-      "- **Messiah** (8%, Ch 2): \"Alt title hit.\"\n";
-  std::vector<std::string> hits;
-  inkcards::extractHighlightsForBook(md, "Dune", "Messiah", hits, 10u);
-  TEST_CHECK(hits.size() == 3u);
-  TEST_CHECK(hits[0].find("Alt title hit") != std::string::npos);
-  TEST_CHECK(hits[1].find("Second quote") != std::string::npos);
-  TEST_CHECK(hits[2].find("First quote") != std::string::npos);
+  TEST_CHECK(std::string(inkcards::refSheetTitle(1u)) == "Macroeconomics CLEP");
+  TEST_CHECK(std::string(inkcards::refSheetTitle(2u)) == "College Algebra");
+  TEST_CHECK(std::string(inkcards::refSheetTitle(3u)) == "Logic, Fallacies & Biases");
+  TEST_CHECK(std::string(inkcards::refSheetTitle(4u)) == "Field, Stoic & NATO");
+  TEST_CHECK(std::string(inkcards::refSheetTitle(0u)) == "Field, Stoic & NATO");
+  TEST_CHECK(std::string(inkcards::refSheetTitle(5u)) == "Field, Stoic & NATO");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(1u)) == "REF 01");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(2u)) == "REF 02");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(3u)) == "REF 03");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(4u)) == "REF 04");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(0u)) == "REF 04");
+  TEST_CHECK(std::string(inkcards::refSheetShortBadge(9u)) == "REF 04");
 
   std::vector<std::string> q;
   inkcards::parseUpNextText("\r\n /Books/A.epub \n/Books/B.epub\n/Books/A.epub\n\n", q);

@@ -1026,9 +1026,6 @@ void EpubReaderActivity::loop() {
   const bool confirmReleased = mappedInput.wasReleased(MappedInputManager::Button::Confirm);
   if (confirmLongPressed) {
     switch (SETTINGS.longPressMenuFunction) {
-      case CrossPointSettings::LP_MENU_BOOKMARK:
-        addBookmark();
-        break;
       case CrossPointSettings::LP_MENU_KOSYNC:
         if (launchKOReaderSync()) {
           return;
@@ -1037,9 +1034,6 @@ void EpubReaderActivity::loop() {
       case CrossPointSettings::LP_MENU_DICTIONARY:
         openDictionaryWordSelect();
         return;
-      case CrossPointSettings::LP_MENU_CREATE_CLIPPING:
-        startClipSelection();
-        return;
       case CrossPointSettings::LP_MENU_FOOTNOTES:
         if (footnoteDepth > 0) {
           restoreSavedPosition();
@@ -1047,6 +1041,8 @@ void EpubReaderActivity::loop() {
           openFootnoteSelect(false);
         }
         return;
+      case CrossPointSettings::LP_MENU_BOOKMARK:
+      case CrossPointSettings::LP_MENU_CREATE_CLIPPING:
       case CrossPointSettings::LP_MENU_READER_MENU:
       case CrossPointSettings::LP_MENU_DISABLED:
       default:
@@ -1062,7 +1058,6 @@ void EpubReaderActivity::loop() {
   if (!endOfBookMenuOpen) {
     switch (mappedInput.homeButtonAction()) {
       case HomeButtonAction::Bookmark:
-        if (!showBookmarkMessage) addBookmark();
         return;
       case HomeButtonAction::Sync:
         launchKOReaderSync();
@@ -1166,12 +1161,6 @@ void EpubReaderActivity::loop() {
       if (queuedTurnTouch) haptic_feedback::touchAction();
       return;
     }
-  }
-
-  if (!endOfBookMenuOpen && !atEndOfBook && handleQuickHighlightLongPress()) {
-    automaticPageTurnActive = false;
-    pendingManualTurn = 0;
-    return;
   }
 
   auto [prevTriggered, nextTriggered, fromTilt] = ReaderUtils::detectPageTurn(mappedInput);
@@ -3001,7 +2990,7 @@ void EpubReaderActivity::renderStatusBar() const {
     title = epub ? epub->getTitle() : "";
   }
 
-  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
+  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, false,
                     section ? section->isBuilding() : false);
 }
 
@@ -4103,55 +4092,4 @@ void EpubReaderActivity::refreshOmnibusVolumeCache() const {
     omniPartEndBytes = ovi.partEndBytes;
     omniActiveTitle = ovi.partTitle;
   }
-}
-
-std::string EpubReaderActivity::getQuickHighlightTitle() const {
-  refreshOmnibusVolumeCache();
-  return !omniActiveTitle.empty() ? omniActiveTitle : getBookTitle();
-}
-
-void EpubReaderActivity::getQuickHighlightContext(std::string& outChapter, std::string& outExcerpt) const {
-  outChapter.clear();
-  outExcerpt.clear();
-  if (!epub || !section) return;
-
-  int tocIdx = section->getTocIndexForPage(section->currentPage);
-  if (tocIdx < 0) tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
-  if (tocIdx >= 0) {
-    const auto te = epub->getTocItem(tocIdx);
-    if (!te.title.empty()) outChapter = inkcards::sanitizeHighlightSnippet(te.title, 48u);
-  }
-
-  auto page = section->loadPage(section->currentPage);
-  if (!page) return;
-  std::vector<std::string> lineTexts;
-  lineTexts.reserve(12u);
-  size_t totalChars = 0u;
-  for (const auto& el : page->elements) {
-    if (!el || el->getTag() != TAG_PageLine) continue;
-    const TextBlock* blk = static_cast<const PageLine*>(el.get())->getBlock();
-    if (!blk || blk->wordCount() == 0u) continue;
-    std::string line;
-    for (uint16_t wi = 0u; wi < blk->wordCount(); ++wi) {
-      const char* wt = blk->wordText(wi);
-      if (!wt || wt[0] == '\0') continue;
-      if (!line.empty()) line.push_back(' ');
-      line += wt;
-    }
-    if (line.empty()) continue;
-    totalChars += line.size();
-    lineTexts.push_back(std::move(line));
-    if (totalChars >= 280u || lineTexts.size() >= 10u) break;
-  }
-  if (lineTexts.empty()) return;
-  size_t startIdx = 0u;
-  if (lineTexts.size() >= 2u && lineTexts[0].size() <= 28u && lineTexts[1].size() >= 24u) {
-    startIdx = 1u;  // skip short chapter heading line when body prose follows
-  }
-  std::string raw;
-  for (size_t i = startIdx; i < lineTexts.size() && raw.size() < 200u; ++i) {
-    if (!raw.empty()) raw.push_back(' ');
-    raw += lineTexts[i];
-  }
-  outExcerpt = inkcards::sanitizeHighlightSnippet(raw, 150u);
 }

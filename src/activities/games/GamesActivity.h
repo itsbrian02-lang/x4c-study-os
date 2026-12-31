@@ -10,14 +10,13 @@
 
 // Focused X4C OS v14.1 screen host (filename retained to avoid churn across
 // upstream build/audit manifests):
-//   ReadShelf (01 BOOKS 3D shelf), MorningEdition (02 NEWS), HighlightsView,
+//   ReadShelf (01 BOOKS 3D shelf), MorningEdition (02 NEWS),
 //   FieldNotesView, RatingsLog, SleepManager/SleepGallery, Diagnostics.
 class GamesActivity final : public Activity {
  public:
   enum class LaunchMode : uint8_t {
     ReadShelf,
     MorningEdition,
-    HighlightsView,
     FieldNotesView,
     RatingsLog,
     SleepManager,
@@ -28,7 +27,6 @@ class GamesActivity final : public Activity {
   enum class Screen : uint8_t {
     ReadShelf,
     MorningEdition,
-    HighlightsView,
     FieldNotesView,
     RatingsLog,
     SleepGallery,
@@ -48,10 +46,6 @@ class GamesActivity final : public Activity {
   uint32_t fullRefreshes = 0u;
 
   inkcards::SystemPrefs prefs;
-
-  // Highlights viewer (/sync/highlights.md)
-  std::string highlightsContent;
-  size_t highlightsOffset = 0u;
 
   // Field Notes viewer (/notes)
   struct FieldNoteItem {
@@ -123,8 +117,6 @@ class GamesActivity final : public Activity {
   Screen inspectorReturnScreen = Screen::ReadShelf;
   std::vector<std::string> inspectorOmniTitles;
   uint8_t inspectorOmniRatings[inkcards::kMaxOmnibusSubBooks] = {};
-  std::vector<std::string> inspectorQuotes;
-  size_t inspectorQuoteTop = 0u;
   void openBookInspector(const ShelfItem& item, Screen returnTo);
   void applyInspectorRating(uint8_t stars);
 
@@ -156,7 +148,6 @@ class GamesActivity final : public Activity {
   void loadReadShelf();
   void loadMorningEditions();
   void refreshMorningHeadlines();
-  void loadHighlights();
   void loadFieldNotes();
   void openSelectedFieldNote();
   void loadRatingsLog();
