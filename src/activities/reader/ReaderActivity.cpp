@@ -9,6 +9,7 @@
 #include <HalStorage.h>
 #include <BookLedger.h>
 #include <ReadingStats.h>
+#include <ReadingUxUtil.h>
 #include <SystemPrefs.h>
 #include <TimeUtil.h>
 #include <KOReaderCredentialStore.h>
@@ -310,16 +311,16 @@ bool undoLastQuickHighlight() {
   return true;
 }
 
-bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
+bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins,
+                          const char* chapter, const char* excerpt) {
   if (!x4c::batteryAllowsWrite()) {
     s_hlPillText = "LOW BATT";
     s_hlBannerUntilMs = nextNonZeroDeadlineMs(2200u);
     return false;
   }
   Storage.mkdir("/sync");
-  const std::string dur = inkcards::ReadingStats::formatDuration(sessionMins);
-  const std::string entry = "- **" + std::string(title && title[0] != '\0' ? title : "Book") + "** (" +
-                            std::to_string(std::max(0, pct)) + "%" + (dur.empty() ? "" : (", " + dur)) + ")\n";
+  const std::string entry = inkcards::formatQuickHighlightEntry(title, pct, sessionMins, chapter, excerpt);
+  const bool hasExcerpt = (excerpt != nullptr && excerpt[0] != '\0');
   const char* existingPath = Storage.exists(kHighlightsPath) ? kHighlightsPath
                              : (Storage.exists(kHighlightsBak) ? kHighlightsBak : nullptr);
   const bool hasExisting = (existingPath != nullptr);
@@ -425,7 +426,7 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
   }
   s_lastHlEntry = entry;
   s_lastHlUndoUntilMs = nextNonZeroDeadlineMs(4000u);
-  s_hlPillText = "SAVED";
+  s_hlPillText = hasExcerpt ? "PASSAGE SAVED" : "SAVED";
   s_hlBannerUntilMs = nextNonZeroDeadlineMs(2500u);
   return true;
 }
@@ -995,7 +996,13 @@ bool ReaderActivity::handleQuickHighlightLongPress() {
   } else {
     const ScreenshotInfo hi = getScreenshotInfo();
     const uint32_t sMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
-    (void)appendQuickHighlight(getBookTitle().c_str(), hi.progressPercent, sMins);
+    std::string chapter;
+    std::string excerpt;
+    getQuickHighlightContext(chapter, excerpt);
+    const std::string hlTitle = getQuickHighlightTitle();
+    (void)appendQuickHighlight(hlTitle.c_str(), hi.progressPercent, sMins,
+                               chapter.empty() ? nullptr : chapter.c_str(),
+                               excerpt.empty() ? nullptr : excerpt.c_str());
   }
   requestUpdate();
   return true;

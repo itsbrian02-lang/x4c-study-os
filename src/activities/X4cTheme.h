@@ -96,6 +96,22 @@ uint8_t loadOmnibusBreaks(uint32_t bookHash, std::vector<std::string>& outTitles
 uint8_t resolveOmnibusActivePart(uint32_t bookHash, const std::string& bookPath, int currentSpine,
                                  uint8_t progressPct, uint8_t finishedParts, uint8_t subCount,
                                  uint8_t* outResolvedDone = nullptr, std::string* outPartTitle = nullptr);
+struct OmnibusVolumeInfo {
+  uint8_t activePart = 0u;
+  uint8_t resolvedDone = 0u;
+  uint8_t subCount = 0u;
+  uint8_t partPct = 0u;
+  uint16_t partBp = 0u;
+  uint32_t partStartBytes = 0u;
+  uint32_t partEndBytes = 0u;
+  std::string partTitle;
+};
+// Resolves active omnibus part + byte-accurate per-volume progress (0..10000 bp, 0..100%) using
+// cached BookMetadataCache cumulative spine sizes. Falls back to proportional progress slice if
+// spine byte bounds are unavailable. Cached in RAM; call outside render().
+bool resolveOmnibusVolumeInfo(uint32_t bookHash, const std::string& bookPath, int currentSpine,
+                              float spineFraction, uint8_t progressPct, uint8_t finishedParts,
+                              uint8_t subCount, OmnibusVolumeInfo& outInfo);
 // Deterministic non-zero BKLD v2 hash for an individual 1-indexed omnibus sub-book rating record.
 uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part);
 

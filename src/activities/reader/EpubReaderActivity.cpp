@@ -1,6 +1,7 @@
 #include "EpubReaderActivity.h"
 
 #include <BlePageTurner.h>
+#include <BookLedger.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <FontCacheManager.h>
@@ -15,6 +16,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <ReadingUxUtil.h>
 #include <TrustedTime.h>
 #include <WiFi.h>
 #include <esp_system.h>
@@ -43,6 +45,7 @@
 #include "EpubReaderPercentSelectionActivity.h"
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
+#include "activities/X4cTheme.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
 #include "ProgressMapper.h"
@@ -349,6 +352,7 @@ bool EpubReaderActivity::loadBook() {
   // A finished book reopens on its last page.
   if (isAtEndOfBook()) onReturnFromEndOfBook();
 
+  refreshOmnibusVolumeCache();
   loadLinkStack();
   loadCachedBookmarks();
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
@@ -2461,21 +2465,32 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   renderStatusBar();
   {
     extern void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw);
-    // Align top-right timer telemetry with renderStatusBar()'s end-of-page progress (`pageEndPercent()`).
-    const int hudBp = (epub && section && section->estimatedTotalPages() > 0)
-                          ? (onLastPageOfBook()
-                                 ? 10000
-                                 : std::clamp(
-                                       static_cast<int>(
-                                           epub->calculateProgress(
-                                               currentSpineIndex,
-                                               std::clamp(static_cast<float>(section->currentPage + 1) /
-                                                              static_cast<float>(section->estimatedTotalPages()),
-                                                          0.0f, 1.0f)) *
-                                               10000.0f +
-                                           0.5f),
-                                       0, 9999))
-                          : getProgressBasisPoints();
+    refreshOmnibusVolumeCache();
+    // Align top-right timer telemetry with renderStatusBar()'s end-of-page progress (`pageEndPercent()`),
+    // and track the ACTIVE omnibus volume's progress/ETA when inside a multi-book anthology.
+    int hudBp = getProgressBasisPoints();
+    if (epub && section && section->estimatedTotalPages() > 0) {
+      const float spFrac = std::clamp(static_cast<float>(section->currentPage + 1) /
+                                          static_cast<float>(section->estimatedTotalPages()),
+                                      0.0f, 1.0f);
+      if (omniSubCount >= 2u && omniPartEndBytes > omniPartStartBytes) {
+        const uint32_t spStart = (currentSpineIndex > 0)
+                                     ? static_cast<uint32_t>(epub->getCumulativeSpineItemSize(currentSpineIndex - 1))
+                                     : 0u;
+        const uint32_t spEnd = static_cast<uint32_t>(epub->getCumulativeSpineItemSize(currentSpineIndex));
+        uint16_t partBp = 0u;
+        uint8_t partPct = 0u;
+        if (inkcards::computeOmnibusPartProgress(spStart, spEnd, spFrac, omniPartStartBytes, omniPartEndBytes,
+                                                 partBp, partPct)) {
+          hudBp = static_cast<int>(partBp);
+        }
+      } else {
+        hudBp = onLastPageOfBook()
+                    ? 10000
+                    : std::clamp(static_cast<int>(epub->calculateProgress(currentSpineIndex, spFrac) * 10000.0f + 0.5f),
+                                 0, 9999);
+      }
+    }
     x4cDrawReaderHudPill(renderer, hudBp);
   }
   const auto tBwRender = millis();
@@ -4052,4 +4067,91 @@ CrossPointPosition EpubReaderActivity::getCurrentPosition() const {
     localPos.hasParagraphIndex = true;
   }
   return localPos;
+}
+
+void EpubReaderActivity::refreshOmnibusVolumeCache() const {
+  if (!epub) return;
+  const std::string& pth = epub->getPath();
+  const std::string& ttl = epub->getTitle();
+  const uint32_t bh = inkcards::BookLedger::computeBookHash(pth, ttl);
+  if (bh == 0u) return;
+  if (omniBookHash == bh && omniCachedSpine == currentSpineIndex) return;
+
+  omniBookHash = bh;
+  omniCachedSpine = currentSpineIndex;
+  omniSubCount = 0u;
+  omniActivePart = 0u;
+  omniPartStartBytes = 0u;
+  omniPartEndBytes = 0u;
+  omniActiveTitle.clear();
+
+  std::string unused;
+  const uint8_t sc = x4c::loadOmnibusMeta(bh, 0u, unused);
+  if (sc < 2u) return;
+  omniSubCount = sc;
+
+  const int pct = std::clamp(getProgressPercent(), 0, 100);
+  const float spFrac = (section && section->estimatedTotalPages() > 0)
+                           ? std::clamp(static_cast<float>(section->currentPage + 1) /
+                                            static_cast<float>(section->estimatedTotalPages()),
+                                        0.0f, 1.0f)
+                           : 0.0f;
+  x4c::OmnibusVolumeInfo ovi;
+  if (x4c::resolveOmnibusVolumeInfo(bh, pth, currentSpineIndex, spFrac, static_cast<uint8_t>(pct), 0u, sc, ovi)) {
+    omniActivePart = ovi.activePart;
+    omniPartStartBytes = ovi.partStartBytes;
+    omniPartEndBytes = ovi.partEndBytes;
+    omniActiveTitle = ovi.partTitle;
+  }
+}
+
+std::string EpubReaderActivity::getQuickHighlightTitle() const {
+  refreshOmnibusVolumeCache();
+  return !omniActiveTitle.empty() ? omniActiveTitle : getBookTitle();
+}
+
+void EpubReaderActivity::getQuickHighlightContext(std::string& outChapter, std::string& outExcerpt) const {
+  outChapter.clear();
+  outExcerpt.clear();
+  if (!epub || !section) return;
+
+  int tocIdx = section->getTocIndexForPage(section->currentPage);
+  if (tocIdx < 0) tocIdx = epub->getTocIndexForSpineIndex(currentSpineIndex);
+  if (tocIdx >= 0) {
+    const auto te = epub->getTocItem(tocIdx);
+    if (!te.title.empty()) outChapter = inkcards::sanitizeHighlightSnippet(te.title, 48u);
+  }
+
+  auto page = section->loadPage(section->currentPage);
+  if (!page) return;
+  std::vector<std::string> lineTexts;
+  lineTexts.reserve(12u);
+  size_t totalChars = 0u;
+  for (const auto& el : page->elements) {
+    if (!el || el->getTag() != TAG_PageLine) continue;
+    const TextBlock* blk = static_cast<const PageLine*>(el.get())->getBlock();
+    if (!blk || blk->wordCount() == 0u) continue;
+    std::string line;
+    for (uint16_t wi = 0u; wi < blk->wordCount(); ++wi) {
+      const char* wt = blk->wordText(wi);
+      if (!wt || wt[0] == '\0') continue;
+      if (!line.empty()) line.push_back(' ');
+      line += wt;
+    }
+    if (line.empty()) continue;
+    totalChars += line.size();
+    lineTexts.push_back(std::move(line));
+    if (totalChars >= 280u || lineTexts.size() >= 10u) break;
+  }
+  if (lineTexts.empty()) return;
+  size_t startIdx = 0u;
+  if (lineTexts.size() >= 2u && lineTexts[0].size() <= 28u && lineTexts[1].size() >= 24u) {
+    startIdx = 1u;  // skip short chapter heading line when body prose follows
+  }
+  std::string raw;
+  for (size_t i = startIdx; i < lineTexts.size() && raw.size() < 200u; ++i) {
+    if (!raw.empty()) raw.push_back(' ');
+    raw += lineTexts[i];
+  }
+  outExcerpt = inkcards::sanitizeHighlightSnippet(raw, 150u);
 }

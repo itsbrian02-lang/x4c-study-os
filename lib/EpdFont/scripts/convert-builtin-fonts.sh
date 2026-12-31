@@ -69,7 +69,7 @@ for size in ${UI_FONT_SIZES[@]}; do
     viet_path="../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-${style}.ttf"
     output_path="../builtinFonts/${font_name}.h"
     python fontconvert.py $font_name $size $font_path $latin_fallback_path $hebrew_path $arabic_path $viet_path \
-      --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --force-autohint > $output_path
+      --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" --no-kerning --force-autohint > $output_path
     echo "Generated $output_path"
   done
 done
@@ -82,7 +82,7 @@ python fontconvert.py bitter_8_regular 8 \
   ../builtinFonts/source/NotoSansArabic/NotoSansArabic-SemiBold.ttf \
   ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-Regular.ttf \
   --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" \
-  --force-autohint > ../builtinFonts/bitter_8_regular.h
+  --no-kerning --force-autohint > ../builtinFonts/bitter_8_regular.h
 
 # Compact 6pt Bitter SemiBold face for high-density broadsheet press preview copy
 # (press-Latin subset, no kerning tables, keeping firmware under the 75% Flash gate).

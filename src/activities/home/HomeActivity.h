@@ -40,6 +40,8 @@ class HomeActivity final : public Activity {
   uint8_t homeLastBookOmniDone = 0u;
   uint8_t homeLastBookOmniTotal = 0u;
   uint8_t homeLastBookActivePart = 0u;
+  uint8_t homeLastBookPartPct = 0u;
+  uint32_t homeLastBookPartMins = 0u;
   bool homeMorningEdReady = false;
   std::string homeLastBookTitle;
   std::string homeLastBookPartTitle;

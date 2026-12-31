@@ -92,6 +92,15 @@ class EpubReaderActivity final : public ReaderActivity {
   bool recentsEntryRemoved = false;
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
+  // Cached per-volume omnibus bounds (resolved outside render(), 0 SD reads on page turns).
+  mutable uint32_t omniBookHash = 0u;
+  mutable int omniCachedSpine = -2;
+  mutable uint8_t omniSubCount = 0u;
+  mutable uint8_t omniActivePart = 0u;
+  mutable uint32_t omniPartStartBytes = 0u;
+  mutable uint32_t omniPartEndBytes = 0u;
+  mutable std::string omniActiveTitle;
+  void refreshOmnibusVolumeCache() const;
   // Latched when a plugin replaced the end-of-book screen: the handoff steps back
   // off the end state, so this keeps the finished-book handling committed instead
   // of letting the step-back undo it.
@@ -309,6 +318,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderBook() override;
   void onEndOfBookRendered() override;
   void onFocusModeToggled() override;
+  std::string getQuickHighlightTitle() const override;
+  void getQuickHighlightContext(std::string& outChapter, std::string& outExcerpt) const override;
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,

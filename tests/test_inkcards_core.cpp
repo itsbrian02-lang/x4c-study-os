@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "BookLedger.h"
+#include "ReadingUxUtil.h"
 #include "ByteStream.h"
 #include "DeckReader.h"
 #include "Fnv.h"
@@ -2185,6 +2186,58 @@ void testOmnibusSpineMatchingAndSync() {
   TEST_CHECK(brec != nullptr && brec->omnibusSubCount == 5u && brec->omnibusDoneMask == 0x0003u);
 }
 
+void testReadingUxUtil() {
+  uint16_t bp = 0u;
+  uint8_t pct = 0u;
+  TEST_CHECK(!inkcards::computeOmnibusPartProgress(0u, 100u, 0.5f, 500u, 500u, bp, pct));
+  TEST_CHECK(inkcards::computeOmnibusPartProgress(1000u, 2000u, 0.5f, 1000u, 3000u, bp, pct));
+  TEST_CHECK(bp == 2500u && pct == 25u);
+  TEST_CHECK(inkcards::computeOmnibusPartProgress(0u, 1000u, -0.5f, 500u, 1500u, bp, pct));
+  TEST_CHECK(bp == 0u && pct == 0u);
+  TEST_CHECK(inkcards::computeOmnibusPartProgress(1000u, 2000u, 1.5f, 500u, 1500u, bp, pct));
+  TEST_CHECK(bp == 10000u && pct == 100u);
+
+  TEST_CHECK(inkcards::estimateRemainingMinutes(4u, 20u) == 0u);
+  TEST_CHECK(inkcards::estimateRemainingMinutes(30u, 4u) == 0u);
+  TEST_CHECK(inkcards::estimateRemainingMinutes(30u, 99u) == 0u);
+  TEST_CHECK(inkcards::estimateRemainingMinutes(60u, 25u) == 180u);
+  TEST_CHECK(inkcards::estimateRemainingMinutes(100u, 50u) == 100u);
+
+  TEST_CHECK(inkcards::sanitizeHighlightSnippet("  - \"Hello\n\tworld\"   test  ") == "Hello world test");
+  const std::string longSnip = inkcards::sanitizeHighlightSnippet(
+      "The quick brown fox jumps over the lazy dog again and again across the open valley until we definitely exceed one hundred fifty characters cleanly at a word boundary and keep going.");
+  TEST_CHECK(longSnip.size() <= 150u && longSnip.size() > 100u && longSnip.substr(longSnip.size() - 3u) == "...");
+
+  const std::string legacyHl = inkcards::formatQuickHighlightEntry("Dune", 42, 75u, nullptr, "");
+  TEST_CHECK(legacyHl == "- **Dune** (42%, 1h 15m)\n");
+  const std::string richHl =
+      inkcards::formatQuickHighlightEntry("Dune", 42, 75u, "Chapter 4", "Fear is the mind-killer.");
+  TEST_CHECK(richHl == "- **Dune** (42%, Chapter 4): \"Fear is the mind-killer.\"\n");
+
+  const std::string md =
+      "- **Other** (10%, 5m)\n"
+      "- **Dune** (12%, Ch 1): \"First quote.\"\n"
+      "- **dune** (42%, Ch 4): \"Second quote.\"\n"
+      "- **Messiah** (8%, Ch 2): \"Alt title hit.\"\n";
+  std::vector<std::string> hits;
+  inkcards::extractHighlightsForBook(md, "Dune", "Messiah", hits, 10u);
+  TEST_CHECK(hits.size() == 3u);
+  TEST_CHECK(hits[0].find("Alt title hit") != std::string::npos);
+  TEST_CHECK(hits[1].find("Second quote") != std::string::npos);
+  TEST_CHECK(hits[2].find("First quote") != std::string::npos);
+
+  std::vector<std::string> q;
+  inkcards::parseUpNextText("\r\n /Books/A.epub \n/Books/B.epub\n/Books/A.epub\n\n", q);
+  TEST_CHECK(q.size() == 2u && q[0] == "/Books/A.epub" && q[1] == "/Books/B.epub");
+  TEST_CHECK(inkcards::toggleUpNextEntry(q, "/Books/C.epub"));
+  TEST_CHECK(q.size() == 3u && q[0] == "/Books/C.epub");
+  TEST_CHECK(!inkcards::toggleUpNextEntry(q, "/Books/B.epub"));
+  TEST_CHECK(q.size() == 2u);
+  TEST_CHECK(inkcards::removeUpNextEntry(q, "/Books/C.epub"));
+  TEST_CHECK(q.size() == 1u && q[0] == "/Books/A.epub");
+  TEST_CHECK(inkcards::serializeUpNextText(q) == "/Books/A.epub\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2213,6 +2266,7 @@ int main(int argc, char** argv) {
   testV20StudyFeatures();
   testMidnightAndRolloverHardening();
   testOmnibusSpineMatchingAndSync();
+  testReadingUxUtil();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

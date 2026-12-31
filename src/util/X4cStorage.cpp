@@ -2,6 +2,7 @@
 
 #include <HalClock.h>
 #include <HalPowerManager.h>
+#include <ReadingUxUtil.h>
 #include <TimeUtil.h>
 
 #include <ctime>
@@ -178,6 +179,51 @@ bool loadStudyLog(inkcards::StudyLog& out, bool* outUsedBackup) {
 
 bool saveStudyLog(const inkcards::StudyLog& log) {
   return saveWithBak("STLG", kStudyLogPath, kStudyLogBak, log);
+}
+
+bool loadUpNextQueue(std::vector<std::string>& outPaths) {
+  outPaths.clear();
+  std::vector<uint8_t> raw;
+  if (!readFileAll("NEXT", kUpNextPath, raw, 8192u) &&
+      !readFileAll("NEXT", kUpNextBak, raw, 8192u)) {
+    return false;
+  }
+  const std::string txt(reinterpret_cast<const char*>(raw.data()), raw.size());
+  inkcards::parseUpNextText(txt, outPaths);
+  return true;
+}
+
+bool saveUpNextQueue(const std::vector<std::string>& paths) {
+  if (!batteryAllowsWrite()) return false;
+  (void)ensureStateDirs();
+  const std::string txt = inkcards::serializeUpNextText(paths);
+  return writeAtomicVerified("NEXT", kUpNextPath, kUpNextBak,
+                             reinterpret_cast<const uint8_t*>(txt.data()), txt.size(), nullptr, false);
+}
+
+bool toggleUpNextPath(const std::string& path, bool& outNowQueued) {
+  std::vector<std::string> paths;
+  (void)loadUpNextQueue(paths);
+  outNowQueued = inkcards::toggleUpNextEntry(paths, path);
+  return saveUpNextQueue(paths);
+}
+
+bool removeUpNextPath(const std::string& path) {
+  std::vector<std::string> paths;
+  if (!loadUpNextQueue(paths)) return false;
+  if (!inkcards::removeUpNextEntry(paths, path)) return false;
+  return saveUpNextQueue(paths);
+}
+
+bool isPathInUpNext(const std::string& path) {
+  if (path.empty()) return false;
+  std::vector<std::string> paths;
+  if (!loadUpNextQueue(paths)) return false;
+  const std::string clean = inkcards::trimReadingUxText(path);
+  for (const auto& p : paths) {
+    if (p == clean) return true;
+  }
+  return false;
 }
 
 uint32_t rtcTodayEpochDay() {

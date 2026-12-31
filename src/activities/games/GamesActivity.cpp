@@ -12,6 +12,7 @@
 #include <LibraryIndexFile.h>
 #include <Logging.h>
 #include <ReadingStats.h>
+#include <ReadingUxUtil.h>
 #include <Utf8Util.h>
 
 #include <algorithm>
@@ -629,6 +630,8 @@ void GamesActivity::loadReadShelf() {
   }
   inkcards::BookLedger ledger;
   (void)x4c::loadBookLedger(ledger);
+  std::vector<std::string> upNextPaths;
+  (void)x4c::loadUpNextQueue(upNextPaths);
 
   for (const auto& bk : RECENT_BOOKS.getBooks()) {
     if (RecentBooksStore::isMissing(bk)) continue;
@@ -636,6 +639,7 @@ void GamesActivity::loadReadShelf() {
     it.path = bk.path;
     it.title = bk.title.empty() ? bk.path : bk.title;
     it.author = bk.author;
+    it.upNext = std::find(upNextPaths.begin(), upNextPaths.end(), it.path) != upNextPaths.end();
     int spine = -1;
     const int prog = loadBookProgress(bk.path, &spine);
     it.progress = prog > 0 ? std::min(100, prog) : 0;
@@ -644,6 +648,7 @@ void GamesActivity::loadReadShelf() {
     const auto* rec = (bh != 0u) ? ledger.find(bh) : nullptr;
     if (rec != nullptr) {
       it.minutes = rec->totalMinutes();
+      it.rating = rec->rating;
       if (rec->omnibusSubCount >= 2u) {
         it.omniDone = rec->completedSubBookCount();
         it.omniTotal = rec->omnibusSubCount;
@@ -658,11 +663,21 @@ void GamesActivity::loadReadShelf() {
     }
     uint8_t actPart = 0u;
     if (it.omniTotal >= 2u) {
-      uint8_t resolvedDone = it.omniDone;
-      actPart = x4c::resolveOmnibusActivePart(it.bookHash, it.path, spine, static_cast<uint8_t>(it.progress),
-                                              it.omniDone, it.omniTotal, &resolvedDone, &it.coverTitle);
-      if (resolvedDone > it.omniDone) it.omniDone = resolvedDone;
-      it.activeOmniPart = actPart;
+      x4c::OmnibusVolumeInfo ovi;
+      if (x4c::resolveOmnibusVolumeInfo(it.bookHash, it.path, spine, 0.0f,
+                                        static_cast<uint8_t>(it.progress), it.omniDone, it.omniTotal, ovi)) {
+        actPart = ovi.activePart;
+        if (ovi.resolvedDone > it.omniDone) it.omniDone = ovi.resolvedDone;
+        it.activeOmniPart = actPart;
+        it.coverTitle = ovi.partTitle;
+        it.partProgress = static_cast<int>(ovi.partPct);
+        if (const auto* subRec = ledger.find(x4c::computeOmnibusPartHash(it.bookHash, actPart))) {
+          it.partMinutes = subRec->totalMinutes();
+          if (subRec->rating > 0u) it.rating = subRec->rating;
+        } else if (actPart == 1u) {
+          it.partMinutes = it.minutes;
+        }
+      }
     }
     x4c::warmBookIcon(it.bookHash, it.omniTotal >= 2u ? actPart : 0u);
     shelfItems.push_back(std::move(it));
@@ -691,6 +706,75 @@ void GamesActivity::rebuildShelfView() {
   }
   if (shelfSel >= static_cast<int>(shelfVisible.size())) shelfSel = 0;
   s_lastShelfSel = shelfSel;
+}
+
+void GamesActivity::openBookInspector(const ShelfItem& item, Screen returnTo) {
+  inspectorItem = item;
+  inspectorReturnScreen = returnTo;
+  inspectorOmniTitles.clear();
+  for (uint8_t i = 0u; i < inkcards::kMaxOmnibusSubBooks; ++i) inspectorOmniRatings[i] = 0u;
+  inspectorQuotes.clear();
+  inspectorQuoteTop = 0u;
+  inspectorItem.upNext = x4c::isPathInUpNext(item.path);
+
+  inkcards::BookLedger ledger;
+  if (x4c::loadBookLedger(ledger)) {
+    if (item.omniTotal >= 2u) {
+      int16_t spines[inkcards::kMaxOmnibusSubBooks] = {};
+      (void)x4c::loadOmnibusBreaks(item.bookHash, inspectorOmniTitles, spines);
+      for (uint8_t p = 1u; p <= item.omniTotal && p <= inkcards::kMaxOmnibusSubBooks; ++p) {
+        if (const auto* sr = ledger.find(x4c::computeOmnibusPartHash(item.bookHash, p))) {
+          inspectorOmniRatings[p - 1u] = sr->rating;
+        }
+      }
+      if (item.activeOmniPart >= 1u && item.activeOmniPart <= inkcards::kMaxOmnibusSubBooks &&
+          inspectorOmniRatings[item.activeOmniPart - 1u] > 0u) {
+        inspectorItem.rating = inspectorOmniRatings[item.activeOmniPart - 1u];
+      }
+    } else if (const auto* br = ledger.find(item.bookHash)) {
+      inspectorItem.rating = br->rating;
+      if (inspectorItem.minutes == 0u) inspectorItem.minutes = br->totalMinutes();
+    }
+  }
+
+  std::vector<uint8_t> hlRaw;
+  if (x4c::readFileAll("HL", "/sync/highlights.md", hlRaw, 32768u) ||
+      x4c::readFileAll("HL", "/sync/highlights.md.bak", hlRaw, 32768u)) {
+    const std::string md(reinterpret_cast<const char*>(hlRaw.data()), hlRaw.size());
+    inkcards::extractHighlightsForBook(md, item.title, item.coverTitle, inspectorQuotes, 24u);
+  }
+  x4c::warmBookIcon(item.bookHash, item.omniTotal >= 2u ? item.activeOmniPart : 0u);
+  show(Screen::BookInspector);
+}
+
+void GamesActivity::applyInspectorRating(uint8_t stars) {
+  const uint32_t today = x4c::rtcTodayEpochDay();
+  const bool isOmniPart = (inspectorItem.omniTotal >= 2u && inspectorItem.activeOmniPart >= 1u);
+  const uint32_t targetHash = isOmniPart
+                                  ? x4c::computeOmnibusPartHash(inspectorItem.bookHash, inspectorItem.activeOmniPart)
+                                  : inspectorItem.bookHash;
+  const std::string& targetTitle =
+      (isOmniPart && !inspectorItem.coverTitle.empty()) ? inspectorItem.coverTitle : inspectorItem.title;
+  inkcards::BookLedger ledger;
+  (void)x4c::loadBookLedger(ledger);
+  const bool changed = isOmniPart
+                           ? ledger.setOmnibusPartRating(targetHash, targetTitle.c_str(), stars)
+                           : ledger.setRating(targetHash, targetTitle.c_str(), stars, today);
+  if (changed) {
+    if (isOmniPart && inspectorItem.activeOmniPart <= inkcards::kMaxOmnibusSubBooks) {
+      inspectorOmniRatings[inspectorItem.activeOmniPart - 1u] = stars;
+    }
+    if (x4c::batteryAllowsWrite()) {
+      (void)x4c::saveBookLedger(ledger);
+    }
+    inspectorItem.rating = stars;
+    for (auto& s : shelfItems) {
+      if (s.bookHash == inspectorItem.bookHash) s.rating = stars;
+    }
+    for (auto& s : shelfVisible) {
+      if (s.bookHash == inspectorItem.bookHash) s.rating = stars;
+    }
+  }
 }
 
 void GamesActivity::refreshDiagnosticsAssets(bool scanFreeSpace) {
@@ -858,8 +942,21 @@ void GamesActivity::onEnter() {
 void GamesActivity::onExit() { Activity::onExit(); }
 
 void GamesActivity::loop() {
+  if (screen == Screen::ReadShelf && !shelfVisible.empty() &&
+      mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
+    shelfSuppressSelectRelease = true;
+    openBookInspector(shelfVisible[static_cast<size_t>(shelfSel)], Screen::ReadShelf);
+    return;
+  }
+
   if (mappedInput.wasReleased(MappedInputManager::Button::PageBack)) {
     switch (screen) {
+      case Screen::BookInspector:
+        if (inspectorQuoteTop > 0u) {
+          --inspectorQuoteTop;
+          requestUpdate();
+        }
+        return;
       case Screen::ReadShelf:
         if (!shelfVisible.empty()) {
           const int n = static_cast<int>(shelfVisible.size());
@@ -872,7 +969,7 @@ void GamesActivity::loop() {
         if (!ratingsLog.empty()) {
           if (ratingPickerOpen) {
             const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
-            const int optCount = hasPath ? 7 : 6;
+            const int optCount = hasPath ? 8 : 6;
             ratingPickerSel = (ratingPickerSel + optCount - 1) % optCount;
           } else {
             const int n = static_cast<int>(ratingsLog.size());
@@ -929,6 +1026,12 @@ void GamesActivity::loop() {
 
   if (mappedInput.wasReleased(MappedInputManager::Button::PageForward)) {
     switch (screen) {
+      case Screen::BookInspector:
+        if (inspectorQuoteTop + 1u < inspectorQuotes.size()) {
+          ++inspectorQuoteTop;
+          requestUpdate();
+        }
+        return;
       case Screen::ReadShelf:
         if (!shelfVisible.empty()) {
           const int n = static_cast<int>(shelfVisible.size());
@@ -941,7 +1044,7 @@ void GamesActivity::loop() {
         if (!ratingsLog.empty()) {
           if (ratingPickerOpen) {
             const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
-            const int optCount = hasPath ? 7 : 6;
+            const int optCount = hasPath ? 8 : 6;
             ratingPickerSel = (ratingPickerSel + 1) % optCount;
           } else {
             const int n = static_cast<int>(ratingsLog.size());
@@ -1006,8 +1109,36 @@ void GamesActivity::loop() {
   if (slot < 0) return;
 
   switch (screen) {
+    case Screen::BookInspector:
+      if (slot == 0) return show(inspectorReturnScreen);
+      if (slot == 1) {
+        if (!inspectorItem.path.empty()) activityManager.goToReader(inspectorItem.path);
+        return;
+      }
+      if (slot == 2) {
+        bool nowQ = false;
+        (void)x4c::toggleUpNextPath(inspectorItem.path, nowQ);
+        inspectorItem.upNext = nowQ;
+        for (auto& s : shelfItems) {
+          if (s.path == inspectorItem.path) s.upNext = nowQ;
+        }
+        for (auto& s : shelfVisible) {
+          if (s.path == inspectorItem.path) s.upNext = nowQ;
+        }
+        return requestUpdate();
+      }
+      {
+        const uint8_t nextStars = (inspectorItem.rating == 0u) ? 5u : static_cast<uint8_t>(inspectorItem.rating - 1u);
+        applyInspectorRating(nextStars);
+        return requestUpdate();
+      }
+
     case Screen::ReadShelf:
       if (slot == 0) return returnFromSubScreen();
+      if (slot == 1 && shelfSuppressSelectRelease) {
+        shelfSuppressSelectRelease = false;
+        return;
+      }
       if (slot == 2) {
         shelfFilterMode = static_cast<uint8_t>((shelfFilterMode + 1u) % 3u);
         rebuildShelfView();
@@ -1103,8 +1234,9 @@ void GamesActivity::loop() {
 
     case Screen::RatingsLog:
       if (ratingPickerOpen && !ratingsLog.empty()) {
-        const bool hasPath = !ratingsLog[static_cast<size_t>(ratingsSel)].path.empty();
-        const int optCount = hasPath ? 7 : 6;
+        const auto& le = ratingsLog[static_cast<size_t>(ratingsSel)];
+        const bool hasPath = !le.path.empty();
+        const int optCount = hasPath ? 8 : 6;
         if (slot == 0) {
           ratingPickerOpen = false;
           return requestUpdate();
@@ -1115,9 +1247,23 @@ void GamesActivity::loop() {
           } else if (ratingPickerSel == 5) {
             applySelectedRating(0u);
           } else if (ratingPickerSel == 6 && hasPath) {
-            const std::string pth = ratingsLog[static_cast<size_t>(ratingsSel)].path;
+            const std::string pth = le.path;
             ratingPickerOpen = false;
             activityManager.goToReader(pth);
+            return;
+          } else if (ratingPickerSel == 7 && hasPath) {
+            ShelfItem si;
+            si.path = le.path;
+            si.title = le.title;
+            si.bookHash = le.parentHash != 0u ? le.parentHash : le.bookHash;
+            si.progress = le.progress;
+            si.minutes = le.minutes;
+            si.rating = le.rating;
+            si.omniDone = le.omniDone;
+            si.omniTotal = le.omniTotal;
+            si.activeOmniPart = le.omniPart;
+            ratingPickerOpen = false;
+            openBookInspector(si, Screen::RatingsLog);
             return;
           }
           return requestUpdate();
@@ -1317,20 +1463,20 @@ void GamesActivity::render(RenderLock&&) {
         renderer.drawText(SMALL_FONT_ID, pad + 14, subY, subTxt.c_str(), p.ink);
         y += cardH + 12;
 
-        static const char* const kRateLabels[7] = {
-            "5 Stars", "4 Stars", "3 Stars", "2 Stars", "1 Star", "Clear Rating", "Open Book",
+        static const char* const kRateLabels[8] = {
+            "5 Stars", "4 Stars", "3 Stars", "2 Stars", "1 Star", "Clear Rating", "Open Book", "Inspect Book",
         };
-        static const char* const kRateBadges[7] = {
-            "*****", "****", "***", "**", "*", "--", "READ",
+        static const char* const kRateBadges[8] = {
+            "*****", "****", "***", "**", "*", "--", "READ", "INFO",
         };
-        const int optCount = hasPath ? 7 : 6;
-        const int rowH = 52;
+        const int optCount = hasPath ? 8 : 6;
+        const int rowH = 48;
         for (int i = 0; i < optCount; ++i) {
           x4c::drawIndexRow(renderer, pad, y, innerW, rowH, i + 1, kRateLabels[i], kRateBadges[i],
                             i == ratingPickerSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
           y += rowH;
         }
-        set("Back", ratingPickerSel == 6 ? "Open" : "Save", "Up", "Down");
+        set("Back", ratingPickerSel == 6 ? "Open" : (ratingPickerSel == 7 ? "Inspect" : "Save"), "Up", "Down");
         break;
       }
       std::string countTag = std::to_string(ratingsLog.size());
@@ -1948,14 +2094,20 @@ void GamesActivity::render(RenderLock&&) {
           renderer.truncatedText(UI_12_FONT_ID, curHeroTitle.c_str(), innerW - 24, EpdFontFamily::BOLD);
       renderer.drawCenteredText(UI_12_FONT_ID, 366, shownHeroTitle.c_str(), p.ink, EpdFontFamily::BOLD);
       std::string teleLine;
-      if (curDone) {
+      const bool hasPartProg = (cur.omniTotal >= 2u && cur.partProgress >= 0);
+      const int shownProg = hasPartProg ? cur.partProgress : cur.progress;
+      const uint32_t shownMins = hasPartProg ? cur.partMinutes : cur.minutes;
+      const uint32_t shelfEta =
+          inkcards::estimateRemainingMinutes(shownMins, static_cast<uint8_t>(std::clamp(shownProg, 0, 100)));
+      if (curDone && !hasPartProg) {
         teleLine = "FINISHED";
         if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
-      } else if (cur.progress == 0) {
-        teleLine = "NEW · Unopened";
+      } else if (shownProg == 0 && shownMins == 0u) {
+        teleLine = "NEW · Hold Select: Info";
       } else {
-        teleLine = std::to_string(cur.progress) + "%";
-        if (cur.minutes > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(cur.minutes);
+        teleLine = std::to_string(shownProg) + "%";
+        if (shownMins > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(shownMins);
+        if (shelfEta > 0u) teleLine += " · " + inkcards::ReadingStats::formatDuration(shelfEta) + " left";
       }
       if (cur.omniTotal >= 2u) {
         const uint8_t curActPart =
@@ -1964,10 +2116,11 @@ void GamesActivity::render(RenderLock&&) {
                 : x4c::computeActiveOmnibusPart(cur.omniDone, cur.omniTotal,
                                                 static_cast<uint8_t>(std::max(0, std::min(100, cur.progress))));
         const unsigned shownPart = static_cast<unsigned>(curActPart > 0u ? curActPart : cur.omniDone);
-        teleLine += " · Book " + std::to_string(shownPart) + "/" + std::to_string(cur.omniTotal) + " Omnibus";
-      } else if (!cur.author.empty()) {
+        teleLine += " · Bk " + std::to_string(shownPart) + "/" + std::to_string(cur.omniTotal);
+      } else if (!cur.author.empty() && shelfEta == 0u) {
         teleLine += " · " + cur.author;
       }
+      if (cur.upNext) teleLine += " · NEXT";
       const std::string shownMeta =
           renderer.truncatedText(SMALL_FONT_ID, teleLine.c_str(), innerW - 16, EpdFontFamily::REGULAR);
       renderer.drawCenteredText(SMALL_FONT_ID, 400, shownMeta.c_str(), p.ink, EpdFontFamily::REGULAR);
@@ -1979,7 +2132,7 @@ void GamesActivity::render(RenderLock&&) {
       renderer.drawRect(pbX, kPbY, pbW, kPbH, 1, p.ink);
       const int pInW = pbW - 6;
       const int pSegs = std::max(1, (pInW + 2) / 6);
-      const int pFilled = (cur.progress > 0) ? std::max(1, (pSegs * std::min(100, cur.progress) + 50) / 100) : 0;
+      const int pFilled = (shownProg > 0) ? std::max(1, (pSegs * std::min(100, shownProg) + 50) / 100) : 0;
       for (int s = 0; s < pSegs; ++s) {
         const int sx = pbX + 3 + s * 6;
         if (sx + 4 > pbX + pbW - 2) break;
@@ -2150,6 +2303,116 @@ void GamesActivity::render(RenderLock&&) {
       }
 
       set("Back", "Open", "Filter", "Index");
+      break;
+    }
+
+    case Screen::BookInspector: {
+      const int pressLh = renderer.getLineHeight(PRESS_FONT_ID);
+      const int smallLh = renderer.getLineHeight(SMALL_FONT_ID);
+      const int ui12Lh = renderer.getLineHeight(UI_12_FONT_ID);
+      x4c::drawStatusBar(renderer, screenW, "BOOKS", "// INSPECT",
+                         inspectorItem.upNext ? "UP NEXT" : nullptr, nullptr, false, 0u, p,
+                         UI_10_FONT_ID, SMALL_FONT_ID);
+
+      // Top metadata card
+      const int metaH = 148;
+      x4c::drawCardFrame(renderer, pad, y, innerW, metaH, p, true);
+      const uint8_t fbIcon =
+          x4c::selectBookIconIndex(inspectorItem.title.c_str(), inspectorItem.author.c_str(), inspectorItem.bookHash);
+      x4c::drawBookCoverEmblem(renderer, inspectorItem.bookHash,
+                               inspectorItem.omniTotal >= 2u ? inspectorItem.activeOmniPart : 0u, fbIcon,
+                               pad + 38, y + 66, false, 0.0f, p.ink, false);
+      const int tx = pad + 76;
+      const int tw = innerW - 90;
+      const std::string& dispTitle = !inspectorItem.coverTitle.empty() ? inspectorItem.coverTitle : inspectorItem.title;
+      const auto tLines = renderer.wrappedText(UI_12_FONT_ID, dispTitle.c_str(), tw, 2);
+      int ty = y + 12;
+      for (const auto& ln : tLines) {
+        renderer.drawText(UI_12_FONT_ID, tx, ty, ln.c_str(), p.ink, EpdFontFamily::BOLD);
+        ty += ui12Lh - 2;
+      }
+      if (!inspectorItem.author.empty()) {
+        const std::string authShown = renderer.truncatedText(SMALL_FONT_ID, inspectorItem.author.c_str(), tw);
+        renderer.drawText(SMALL_FONT_ID, tx, ty + 2, authShown.c_str(), p.ink);
+      }
+      const bool hasPart = (inspectorItem.omniTotal >= 2u && inspectorItem.partProgress >= 0);
+      const int showPct = hasPart ? inspectorItem.partProgress : inspectorItem.progress;
+      const uint32_t showMins = hasPart ? inspectorItem.partMinutes : inspectorItem.minutes;
+      const uint32_t eta = inkcards::estimateRemainingMinutes(showMins, static_cast<uint8_t>(std::clamp(showPct, 0, 100)));
+      std::string statStr = std::to_string(showPct) + "%";
+      if (showMins > 0u) statStr += " · " + inkcards::ReadingStats::formatDuration(showMins);
+      if (eta > 0u) statStr += " · " + inkcards::ReadingStats::formatDuration(eta) + " left";
+      const std::string statShown = renderer.truncatedText(PRESS_FONT_ID, statStr.c_str(), tw);
+      renderer.drawText(PRESS_FONT_ID, tx, y + metaH - 52, statShown.c_str(), p.ink);
+
+      std::string starsStr = "Rating: ";
+      if (inspectorItem.rating >= 1u && inspectorItem.rating <= 5u) {
+        starsStr.append(inspectorItem.rating, '*');
+        starsStr += " (" + std::to_string(inspectorItem.rating) + "/5)";
+      } else {
+        starsStr += "Unrated";
+      }
+      renderer.drawText(PRESS_FONT_ID, tx, y + metaH - 34, starsStr.c_str(), p.ink);
+      x4c::drawSegmentedBar(renderer, tx, y + metaH - 16, tw, 8, static_cast<uint32_t>(showPct), 100u, 16, p.ink);
+      y += metaH + 12;
+
+      // Optional omnibus volume breakdown card
+      if (inspectorItem.omniTotal >= 2u && !inspectorOmniTitles.empty()) {
+        const int maxVols = std::min<int>(static_cast<int>(inspectorOmniTitles.size()), 6);
+        const int omniH = smallLh + 14 + maxVols * (pressLh + 2) + 8;
+        x4c::drawCardFrame(renderer, pad, y, innerW, omniH, p, false);
+        renderer.drawText(SMALL_FONT_ID, pad + 12, y + 8, "OMNIBUS VOLUMES", p.ink, EpdFontFamily::BOLD);
+        renderer.fillRect(pad + 12, y + smallLh + 10, innerW - 24, 1, p.ink);
+        int oy = y + smallLh + 16;
+        for (int vi = 0; vi < maxVols; ++vi) {
+          const uint8_t partNo = static_cast<uint8_t>(vi + 1);
+          const bool isActive = (partNo == inspectorItem.activeOmniPart);
+          const bool isDone = (inspectorItem.activeOmniPart > 0u && partNo < inspectorItem.activeOmniPart) ||
+                              (partNo <= inspectorItem.omniDone);
+          const char* mark = isActive ? "[>] " : (isDone ? "[x] " : "[ ] ");
+          std::string row = std::string(mark) + inspectorOmniTitles[static_cast<size_t>(vi)];
+          const uint8_t vr = (vi < static_cast<int>(inkcards::kMaxOmnibusSubBooks)) ? inspectorOmniRatings[vi] : 0u;
+          std::string rTag = (vr > 0u) ? (std::to_string(vr) + "*") : "";
+          const int rw = rTag.empty() ? 0 : renderer.getTextWidth(PRESS_FONT_ID, rTag.c_str());
+          const std::string rowShown = renderer.truncatedText(PRESS_FONT_ID, row.c_str(), innerW - 28 - rw - 8);
+          renderer.drawText(PRESS_FONT_ID, pad + 12, oy, rowShown.c_str(), p.ink);
+          if (!rTag.empty()) {
+            renderer.drawText(PRESS_FONT_ID, pad + innerW - 12 - rw, oy, rTag.c_str(), p.ink);
+          }
+          oy += pressLh + 2;
+        }
+        y += omniH + 12;
+      }
+
+      // Per-book highlights card (scrollable with Side Up/Down)
+      const int availH = (screenH - footerH - 12) - y;
+      if (availH >= 80) {
+        x4c::drawCardFrame(renderer, pad, y, innerW, availH, p, false);
+        const std::string hlHdr = "HIGHLIGHTS (" + std::to_string(inspectorQuotes.size()) + ")";
+        renderer.drawText(SMALL_FONT_ID, pad + 12, y + 8, hlHdr.c_str(), p.ink, EpdFontFamily::BOLD);
+        renderer.fillRect(pad + 12, y + smallLh + 10, innerW - 24, 1, p.ink);
+        int hy = y + smallLh + 16;
+        if (inspectorQuotes.empty()) {
+          renderer.drawText(PRESS_FONT_ID, pad + 12, hy + 4,
+                            "No saved highlights yet. Hold Left while reading to capture a passage.", p.ink);
+        } else {
+          const int maxHy = y + availH - 10;
+          for (size_t qi = inspectorQuoteTop; qi < inspectorQuotes.size(); ++qi) {
+            if (hy + pressLh > maxHy) break;
+            const auto qLines = renderer.wrappedText(PRESS_FONT_ID, inspectorQuotes[qi].c_str(), innerW - 24, 3);
+            for (const auto& qln : qLines) {
+              if (hy + pressLh > maxHy) break;
+              renderer.drawText(PRESS_FONT_ID, pad + 12, hy, qln.c_str(), p.ink);
+              hy += pressLh;
+            }
+            hy += 6;
+            if (hy + 2 < maxHy && qi + 1u < inspectorQuotes.size()) {
+              renderer.fillRect(pad + 28, hy - 3, innerW - 56, 1, p.ink);
+            }
+          }
+        }
+      }
+      set("Back", "Read", inspectorItem.upNext ? "Unpin" : "Up Next", "Rate");
       break;
     }
 

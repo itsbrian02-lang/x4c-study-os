@@ -7,6 +7,7 @@
 #include <HalStorage.h>
 #include <Memory.h>
 #include <MonogramUtil.h>
+#include <ReadingUxUtil.h>
 #include <Utf8Util.h>
 
 #include <algorithm>
@@ -46,8 +47,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.4.2";
-const char kVersionUpper[] = "V2.4.2";
+const char kVersionStr[] = "v2.5.0";
+const char kVersionUpper[] = "V2.5.0";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -827,8 +828,12 @@ struct CachedOmnibusBreaks {
   uint32_t bookHash = 0u;
   uint8_t subCount = 0u;
   bool tocResolved = false;
+  bool byteBoundsResolved = false;
+  uint32_t totalBookBytes = 0u;
   std::vector<std::string> titles;
   int16_t spines[inkcards::kMaxOmnibusSubBooks] = {};
+  uint32_t partStartBytes[inkcards::kMaxOmnibusSubBooks] = {};
+  uint32_t partEndBytes[inkcards::kMaxOmnibusSubBooks] = {};
 };
 
 std::vector<CachedOmnibusBreaks>& omnibusBreaksCache() {
@@ -1059,6 +1064,82 @@ uint8_t resolveOmnibusActivePart(uint32_t bookHash, const std::string& bookPath,
     *outPartTitle = entry->titles[static_cast<size_t>(activePart - 1u)];
   }
   return activePart;
+}
+
+bool resolveOmnibusVolumeInfo(uint32_t bookHash, const std::string& bookPath, int currentSpine,
+                              float spineFraction, uint8_t progressPct, uint8_t finishedParts,
+                              uint8_t subCount, OmnibusVolumeInfo& outInfo) {
+  outInfo = OmnibusVolumeInfo{};
+  outInfo.activePart = resolveOmnibusActivePart(bookHash, bookPath, currentSpine, progressPct, finishedParts,
+                                                subCount, &outInfo.resolvedDone, &outInfo.partTitle);
+  auto& cache = omnibusBreaksCache();
+  CachedOmnibusBreaks* entry = nullptr;
+  for (auto& c : cache) {
+    if (c.bookHash == bookHash) {
+      entry = &c;
+      break;
+    }
+  }
+  const uint8_t effSub = (entry != nullptr && entry->subCount >= 2u) ? entry->subCount : subCount;
+  outInfo.subCount = effSub;
+  if (effSub < 2u || outInfo.activePart == 0u) return false;
+
+  if (entry != nullptr && !entry->byteBoundsResolved && hasAnyPositiveBreakSpine(entry->spines, effSub) &&
+      !bookPath.empty()) {
+    BookMetadataCache meta(Epub::findCachePath(bookPath, "/.crosspoint"));
+    if (meta.load()) {
+      const int spCount = meta.getSpineCount();
+      if (spCount > 0) {
+        const uint32_t totalBytes = meta.getCumulativeSize(spCount - 1);
+        entry->totalBookBytes = totalBytes;
+        for (uint8_t i = 0u; i < effSub && i < inkcards::kMaxOmnibusSubBooks; ++i) {
+          const int16_t sIdx = entry->spines[i];
+          const uint32_t st = (sIdx > 0 && sIdx < spCount) ? meta.getCumulativeSize(sIdx - 1) : 0u;
+          uint32_t en = totalBytes;
+          if (static_cast<uint8_t>(i + 1u) < effSub &&
+              static_cast<uint8_t>(i + 1u) < inkcards::kMaxOmnibusSubBooks) {
+            const int16_t nextSp = entry->spines[i + 1u];
+            if (nextSp > 0 && nextSp < spCount) {
+              en = meta.getCumulativeSize(nextSp - 1);
+            }
+          }
+          entry->partStartBytes[i] = st;
+          entry->partEndBytes[i] = (en > st) ? en : st;
+        }
+        entry->byteBoundsResolved = true;
+      }
+    }
+  }
+
+  const uint8_t partIdx = static_cast<uint8_t>(outInfo.activePart - 1u);
+  bool computed = false;
+  if (entry != nullptr && entry->byteBoundsResolved && currentSpine >= 0 &&
+      partIdx < inkcards::kMaxOmnibusSubBooks &&
+      entry->partEndBytes[partIdx] > entry->partStartBytes[partIdx] && !bookPath.empty()) {
+    BookMetadataCache meta(Epub::findCachePath(bookPath, "/.crosspoint"));
+    if (meta.load() && currentSpine < meta.getSpineCount()) {
+      const uint32_t spStart = (currentSpine > 0) ? meta.getCumulativeSize(currentSpine - 1) : 0u;
+      const uint32_t spEnd = meta.getCumulativeSize(currentSpine);
+      outInfo.partStartBytes = entry->partStartBytes[partIdx];
+      outInfo.partEndBytes = entry->partEndBytes[partIdx];
+      computed = inkcards::computeOmnibusPartProgress(spStart, spEnd, spineFraction,
+                                                      outInfo.partStartBytes, outInfo.partEndBytes,
+                                                      outInfo.partBp, outInfo.partPct);
+    }
+  }
+
+  if (!computed) {
+    const int slice = static_cast<int>(progressPct) * static_cast<int>(effSub) -
+                      static_cast<int>(partIdx) * 100;
+    const int clamped = std::max(0, std::min(100, slice));
+    outInfo.partPct = static_cast<uint8_t>(clamped);
+    outInfo.partBp = static_cast<uint16_t>(clamped * 100);
+    if (entry != nullptr && entry->byteBoundsResolved && partIdx < inkcards::kMaxOmnibusSubBooks) {
+      outInfo.partStartBytes = entry->partStartBytes[partIdx];
+      outInfo.partEndBytes = entry->partEndBytes[partIdx];
+    }
+  }
+  return true;
 }
 
 uint32_t computeOmnibusPartHash(uint32_t parentHash, uint8_t part) {

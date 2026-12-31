@@ -27,6 +27,8 @@ constexpr char kStudyLogPath[] = "/inkcards/state/study_log.rev";
 constexpr char kStudyLogBak[] = "/inkcards/state/study_log.rev.bak";
 constexpr char kNewsSeenPath[] = "/inkcards/state/news_seen.txt";
 constexpr char kNewsSeenBak[] = "/inkcards/state/news_seen.txt.bak";
+constexpr char kUpNextPath[] = "/inkcards/state/up_next.txt";
+constexpr char kUpNextBak[] = "/inkcards/state/up_next.txt.bak";
 
 // Reset HalFile without calling HalFile::close() (avoids impl==nullptr assert & double-close).
 inline void safeClose(HalFile& f) {
@@ -80,6 +82,12 @@ bool saveBookLedger(const inkcards::BookLedger& ledger);
 
 bool loadStudyLog(inkcards::StudyLog& out, bool* outUsedBackup = nullptr);
 bool saveStudyLog(const inkcards::StudyLog& log);
+
+bool loadUpNextQueue(std::vector<std::string>& outPaths);
+bool saveUpNextQueue(const std::vector<std::string>& paths);
+bool toggleUpNextPath(const std::string& path, bool& outNowQueued);
+bool removeUpNextPath(const std::string& path);
+bool isPathInUpNext(const std::string& path);
 
 uint32_t rtcTodayEpochDay();
 

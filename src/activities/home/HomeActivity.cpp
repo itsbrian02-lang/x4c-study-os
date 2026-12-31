@@ -11,6 +11,7 @@
 #include <HalStorage.h>
 #include <BookLedger.h>
 #include <ReadingStats.h>
+#include <ReadingUxUtil.h>
 #include <ReviewState.h>
 #include <SystemPrefs.h>
 #include <TimeUtil.h>
@@ -759,26 +760,37 @@ void HomeActivity::onEnter() {
         if (sc >= 2u) homeLastBookOmniTotal = sc;
       }
       uint8_t actPart = 0u;
+      homeLastBookPartPct = 0u;
+      homeLastBookPartMins = 0u;
       if (homeLastBookOmniTotal >= 2u) {
         const int prog = (continueReadingProgress >= 0) ? std::min(100, continueReadingProgress) : 0;
-        uint8_t resolvedDone = homeLastBookOmniDone;
-        actPart = x4c::resolveOmnibusActivePart(bh, recentBooks.front().path, continueReadingSpine,
-                                                static_cast<uint8_t>(prog), homeLastBookOmniDone,
-                                                homeLastBookOmniTotal, &resolvedDone, &homeLastBookPartTitle);
-        homeLastBookActivePart = actPart;
-        // Self-heal stale BKLD v2 omnibus completion on first boot once exact spine boundaries match.
-        if (resolvedDone > homeLastBookOmniDone) {
-          homeLastBookOmniDone = resolvedDone;
-          if (x4c::batteryAllowsWrite()) {
-            if (ledger.syncOmnibusDoneCount(bh, recentBooks.front().title.c_str(), today, resolvedDone,
-                                            homeLastBookOmniTotal) > 0u) {
-              const size_t credits = ledger.totalFinishedCredits();
-              rs.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
-              rs.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
-              rs.lastFinishedBookHash = bh;
-              homeBooksFinished = rs.booksFinished;
-              (void)x4c::saveBookLedger(ledger);
-              (void)x4c::saveReadingStats(rs);
+        x4c::OmnibusVolumeInfo ovi;
+        if (x4c::resolveOmnibusVolumeInfo(bh, recentBooks.front().path, continueReadingSpine, 0.0f,
+                                          static_cast<uint8_t>(prog), homeLastBookOmniDone,
+                                          homeLastBookOmniTotal, ovi)) {
+          actPart = ovi.activePart;
+          homeLastBookActivePart = actPart;
+          homeLastBookPartPct = ovi.partPct;
+          homeLastBookPartTitle = ovi.partTitle;
+          if (const auto* subRec = ledger.find(x4c::computeOmnibusPartHash(bh, actPart))) {
+            homeLastBookPartMins = subRec->totalMinutes();
+          } else if (actPart == 1u) {
+            homeLastBookPartMins = homeLastBookMinutes;
+          }
+          // Self-heal stale BKLD v2 omnibus completion on first boot once exact spine boundaries match.
+          if (ovi.resolvedDone > homeLastBookOmniDone) {
+            homeLastBookOmniDone = ovi.resolvedDone;
+            if (x4c::batteryAllowsWrite()) {
+              if (ledger.syncOmnibusDoneCount(bh, recentBooks.front().title.c_str(), today, ovi.resolvedDone,
+                                              homeLastBookOmniTotal) > 0u) {
+                const size_t credits = ledger.totalFinishedCredits();
+                rs.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
+                rs.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
+                rs.lastFinishedBookHash = bh;
+                homeBooksFinished = rs.booksFinished;
+                (void)x4c::saveBookLedger(ledger);
+                (void)x4c::saveReadingStats(rs);
+              }
             }
           }
         }
@@ -1271,21 +1283,35 @@ void HomeActivity::render(RenderLock&&) {
     const uint32_t matchedBookMins = (homeLastBookMatched || homeTitlesMatch(bk.title, homeLastBookTitle))
                                          ? homeLastBookMinutes
                                          : 0u;
-    const std::string bookDur = (matchedBookMins == 0u)
+    const int displayProg = hasOmni ? static_cast<int>(homeLastBookPartPct) : heroProg;
+    const uint32_t displayMins = hasOmni ? homeLastBookPartMins : matchedBookMins;
+    const uint32_t etaMins =
+        inkcards::estimateRemainingMinutes(displayMins, static_cast<uint8_t>(std::clamp(displayProg, 0, 100)));
+    const std::string bookDur = (displayMins == 0u)
                                     ? std::string("0m")
-                                    : inkcards::ReadingStats::formatDuration(matchedBookMins);
-    const std::string pctLbl = std::to_string(heroProg) + "%";
+                                    : inkcards::ReadingStats::formatDuration(displayMins);
+    const std::string pctLbl = std::to_string(displayProg) + "%";
     const int pctLblW = renderer.getTextWidth(SMALL_FONT_ID, pctLbl.c_str(), EpdFontFamily::BOLD);
-    const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, pctLbl + " · " + bookDur, teleW);
+    std::string teleStr = pctLbl + " · " + bookDur;
+    if (!hasOmni && etaMins > 0u) {
+      const std::string etaLbl = " · " + inkcards::ReadingStats::formatDuration(etaMins) + " left";
+      if (renderer.getTextWidth(SMALL_FONT_ID, (teleStr + etaLbl).c_str(), EpdFontFamily::BOLD) <= teleW) {
+        teleStr += etaLbl;
+      }
+    }
+    const std::string teleMain = truncateToWidth(renderer, SMALL_FONT_ID, teleStr, teleW);
     const int teleMainW = renderer.getTextWidth(SMALL_FONT_ID, teleMain.c_str(), EpdFontFamily::BOLD);
     std::string omniLbl;
     int omniLblW = 0;
     if (hasOmni) {
-      omniLbl = truncateToWidth(
-          renderer, SMALL_FONT_ID,
-          "Book " + std::to_string(heroOmniPart > 0u ? heroOmniPart : homeLastBookOmniDone) + "/" +
-              std::to_string(homeLastBookOmniTotal) + " (Omnibus)",
-          teleW);
+      std::string oText = "Book " + std::to_string(heroOmniPart > 0u ? heroOmniPart : homeLastBookOmniDone) + "/" +
+                          std::to_string(homeLastBookOmniTotal);
+      if (etaMins > 0u) {
+        oText += " · " + inkcards::ReadingStats::formatDuration(etaMins) + " left";
+      } else {
+        oText += " (Omnibus)";
+      }
+      omniLbl = truncateToWidth(renderer, SMALL_FONT_ID, oText, teleW);
       omniLblW = renderer.getTextWidth(SMALL_FONT_ID, omniLbl.c_str(), EpdFontFamily::REGULAR);
     }
     const int actualTeleW = std::max(teleMainW, omniLblW);
@@ -1321,7 +1347,7 @@ void HomeActivity::render(RenderLock&&) {
 
     // Crisp segmented tick progress bar + flush-right percentage.
     const int segBarW = std::max(40, infoW - pctLblW - 10);
-    drawHomeSegmentedProgress(renderer, infoX, barY, segBarW, barH, heroProg, p);
+    drawHomeSegmentedProgress(renderer, infoX, barY, segBarW, barH, displayProg, p);
     renderer.drawText(SMALL_FONT_ID, infoRight - pctLblW, barY + (barH - smallLh) / 2 + 1, pctLbl.c_str(), p.ink,
                       EpdFontFamily::BOLD);
   } else {

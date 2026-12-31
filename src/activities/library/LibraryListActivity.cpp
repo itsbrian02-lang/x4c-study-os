@@ -649,14 +649,16 @@ void LibraryListActivity::showShelfRowOptions(const int entry) {
     });
     requestUpdate();
   };
-  const char* READ_OPTS[] = {tr(STR_OPEN), "Rate Book (1-5*)", "Move to Library", tr(STR_LIBRARY_REBUILD)};
-  const char* LIB_OPTS_GRP[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", "Collapse Groups", tr(STR_DELETE),
-                                tr(STR_LIBRARY_REBUILD)};
-  const char* LIB_OPTS_DEL[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", tr(STR_DELETE),
+  const bool queued = x4c::isPathInUpNext(path);
+  const char* upNextLbl = queued ? "Remove from Up Next" : "Pin to Up Next";
+  const char* READ_OPTS[] = {tr(STR_OPEN), "Rate Book (1-5*)", upNextLbl, "Move to Library", tr(STR_LIBRARY_REBUILD)};
+  const char* LIB_OPTS_GRP[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", upNextLbl, "Collapse Groups",
+                                tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  const char* LIB_OPTS_DEL[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", upNextLbl, tr(STR_DELETE),
                                 tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
   const char* const* opts = inRead ? READ_OPTS : (canCollapse ? LIB_OPTS_GRP : LIB_OPTS_DEL);
-  const int optCount = inRead ? 4 : (canCollapse ? 6 : 5);
+  const int optCount = inRead ? 5 : (canCollapse ? 7 : 6);
   optionPopup.show(inRead ? "READ" : tr(STR_LIBRARY), title.c_str(), opts, optCount, 0,
                    [this, entry, path, title, inRead, canCollapse, promptRateBook](const int choice) {
                      swallowHeldReleases();
@@ -665,24 +667,32 @@ void LibraryListActivity::showShelfRowOptions(const int entry) {
                      } else if (inRead && choice == 1) {
                        promptRateBook();
                      } else if (inRead && choice == 2) {
-                       toggleBookFinished(path, title, false);
+                       bool nowQ = false;
+                       (void)x4c::toggleUpNextPath(path, nowQ);
+                       requestUpdate();
                      } else if (inRead && choice == 3) {
+                       toggleBookFinished(path, title, false);
+                     } else if (inRead && choice == 4) {
                        promptRebuildIndex();
                      } else if (!inRead && choice == 1) {
                        toggleBookFinished(path, title, true);
                      } else if (!inRead && choice == 2) {
                        promptRateBook();
                      } else if (!inRead && choice == 3) {
+                       bool nowQ = false;
+                       (void)x4c::toggleUpNextPath(path, nowQ);
+                       requestUpdate();
+                     } else if (!inRead && choice == 4) {
                        if (canCollapse)
                          collapseGroups(entry);
                        else
                          promptDeleteBookByPath(path, title);
-                     } else if (!inRead && choice == 4) {
+                     } else if (!inRead && choice == 5) {
                        if (canCollapse)
                          promptDeleteBookByPath(path, title);
                        else
                          promptRebuildIndex();
-                     } else if (!inRead && choice == 5 && canCollapse) {
+                     } else if (!inRead && choice == 6 && canCollapse) {
                        promptRebuildIndex();
                      }
                    });
@@ -732,12 +742,14 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
     });
     requestUpdate();
   };
-  const char* STORE_OPTIONS[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", tr(STR_REMOVE_FROM_RECENTS),
+  const bool queued = x4c::isPathInUpNext(path);
+  const char* upNextLbl = queued ? "Remove from Up Next" : "Pin to Up Next";
+  const char* STORE_OPTIONS[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", upNextLbl, tr(STR_REMOVE_FROM_RECENTS),
                                  tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
-  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", tr(STR_DELETE),
+  const char* INDEX_OPTIONS[] = {tr(STR_OPEN), "Mark as Read", "Rate Book (1-5*)", upNextLbl, tr(STR_DELETE),
                                  tr(STR_LIBRARY_REBUILD)};
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 6 : 5, 0,
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 7 : 6, 0,
                    [this, path, title, isStoreRow, promptRateRecent](const int choice) {
                      swallowHeldReleases();
                      switch (choice) {
@@ -750,20 +762,26 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
                        case 2:
                          promptRateRecent();
                          break;
-                       case 3:
+                       case 3: {
+                         bool nowQ = false;
+                         (void)x4c::toggleUpNextPath(path, nowQ);
+                         requestUpdate();
+                         break;
+                       }
+                       case 4:
                          if (isStoreRow) {
                            promptRemoveRecentBook(path, title);
                          } else {
                            promptDeleteBookByPath(path, title);
                          }
                          break;
-                       case 4:
+                       case 5:
                          if (isStoreRow)
                            promptDeleteBookByPath(path, title);
                          else
                            promptRebuildIndex();
                          break;
-                       case 5:
+                       case 6:
                          if (isStoreRow) promptRebuildIndex();
                          break;
                        default:

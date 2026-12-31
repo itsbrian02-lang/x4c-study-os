@@ -1,6 +1,14 @@
-# X4C Study OS v2.4.2 — Owner's Guide
+# X4C Study OS v2.5.0 — Owner's Guide
 
-Welcome to **X4C Study OS v2.4.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.5.0** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.5.0
+
+- **Per-Volume Omnibus Progress & ETA**: Home, the `01 BOOKS` 3D Shelf, and the Reader top-right HUD pill now track exact byte-level progress (`%`) and remaining reading time (`left`) for your *active omnibus volume* using cached spine boundaries instead of only whole-anthology percentage.
+- **Real Passage Highlights**: Hold `Left` (`0.65s`) while reading an EPUB to save up to ~150 characters of real page text plus chapter title (and active omnibus volume title) to `/sync/highlights.md` with atomic `.bak` rotation and 4s undo (`PASSAGE SAVED`).
+- **Up Next Queue & End-of-Book Integration**: Pin books from `01 BOOKS` Library row options (`Pin to Up Next` / `Remove from Up Next`, persisted at `/inkcards/state/up_next.txt`) or the Book Inspector; pinned books appear first on the End-of-Book screen and automatically unpin when opened.
+- **Book Inspector (`BOOKS // INSPECT`)**: Hold `Select` (`0.65s`) on the `01 BOOKS` 3D Shelf (or pick `Inspect Book` in **Ratings Log**) to view woodcut cover emblem, rating, Up Next pin, per-volume progress/ETA, omnibus volume breakdown (`[x]`/`[>]`/`[ ]`), and scrollable saved highlights for that book.
+- **`-46 KB` Font Flash Optimization**: Dropped kerning tables from built-in Bitter `8/10/12pt` UI fonts (`--no-kerning`) with identical glyphs and layout, keeping firmware comfortably below the `75.0%` CI Flash budget.
 
 ## What's New in v2.4.2
 

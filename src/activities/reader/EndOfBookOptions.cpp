@@ -15,6 +15,7 @@
 #include "fontIds.h"
 #include "util/ButtonNavigator.h"
 #include "util/NextBookFinder.h"
+#include "util/X4cStorage.h"
 
 namespace fui = freeink::ui;
 
@@ -35,7 +36,41 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
     return;
   }
   folder = FsHelpers::extractFolderPath(currentBookPath);
-  names = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS);
+  names.clear();
+  fullPaths.clear();
+  fromUpNext.clear();
+
+  // Prepend pinned Up Next books first (excluding current book and missing files).
+  std::vector<std::string> queued;
+  if (x4c::loadUpNextQueue(queued)) {
+    for (const auto& qp : queued) {
+      if (names.size() >= MAX_SUGGESTIONS) break;
+      if (qp.empty() || qp == currentBookPath || !Storage.exists(qp)) continue;
+      const size_t slash = qp.rfind('/');
+      const std::string base = (slash == std::string::npos) ? qp : qp.substr(slash + 1u);
+      if (base.empty()) continue;
+      names.push_back("Up Next: " + displayName(base));
+      fullPaths.push_back(qp);
+      fromUpNext.push_back(true);
+    }
+  }
+
+  const auto nextNames = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS);
+  for (const auto& nm : nextNames) {
+    if (names.size() >= MAX_SUGGESTIONS) break;
+    const std::string fp = folder == "/" ? "/" + nm : folder + "/" + nm;
+    bool dup = false;
+    for (const auto& existing : fullPaths) {
+      if (existing == fp) {
+        dup = true;
+        break;
+      }
+    }
+    if (dup) continue;
+    names.push_back(displayName(nm));
+    fullPaths.push_back(fp);
+    fromUpNext.push_back(false);
+  }
   selector.store(0, std::memory_order_relaxed);
   if (!names.empty()) {
     // One-time app setup on the render task, before the first render/route.
@@ -55,7 +90,7 @@ void EndOfBookOptions::buildRowItems() {
   rowCount = 0;
   for (const auto& name : names) {
     if (rowCount >= MAX_ROWS) break;
-    rowLabels[rowCount] = displayName(name);
+    rowLabels[rowCount] = name;
     fui::ListItem item;
     item.label = rowLabels[rowCount].c_str();
     item.actionValue = static_cast<int16_t>(rowCount);
@@ -75,10 +110,10 @@ void EndOfBookOptions::buildRowItems() {
 bool EndOfBookOptions::menuActive() const { return isLoaded.load(std::memory_order_acquire) && !names.empty(); }
 
 std::string EndOfBookOptions::fullPath(const size_t index) const {
-  if (index >= names.size()) {
+  if (index >= fullPaths.size()) {
     return {};
   }
-  return folder == "/" ? "/" + names[index] : folder + "/" + names[index];
+  return fullPaths[index];
 }
 
 void EndOfBookOptions::onRowEvent(const fui::ActionEvent& event, void* user) {
@@ -101,8 +136,10 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   // cppcheck-suppress knownConditionTrueFalse
   if (route && tappedRow >= 0) {
     if (tappedRow < static_cast<int>(names.size())) {
+      const size_t idx = static_cast<size_t>(tappedRow);
+      if (idx < fromUpNext.size() && fromUpNext[idx]) (void)x4c::removeUpNextPath(fullPaths[idx]);
       if (openPath) {
-        *openPath = fullPath(tappedRow);
+        *openPath = fullPath(idx);
       }
       return Action::OpenBook;
     }
@@ -115,8 +152,10 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   const int selectedIndex = selector.load(std::memory_order_relaxed);
   if (input.wasReleased(MappedInputManager::Button::Confirm)) {
     if (selectedIndex < static_cast<int>(names.size())) {
+      const size_t idx = static_cast<size_t>(selectedIndex);
+      if (idx < fromUpNext.size() && fromUpNext[idx]) (void)x4c::removeUpNextPath(fullPaths[idx]);
       if (openPath) {
-        *openPath = fullPath(selectedIndex);
+        *openPath = fullPath(idx);
       }
       return Action::OpenBook;
     }

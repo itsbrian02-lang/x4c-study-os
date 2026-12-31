@@ -34,6 +34,7 @@ class GamesActivity final : public Activity {
     SleepGallery,
     SleepManager,
     Diagnostics,
+    BookInspector,
   };
 
   LaunchMode launchMode = LaunchMode::ReadShelf;
@@ -101,16 +102,31 @@ class GamesActivity final : public Activity {
     std::string coverTitle;
     std::string author;
     int progress = 0;
+    int partProgress = -1;
     uint32_t minutes = 0u;
+    uint32_t partMinutes = 0u;
     uint32_t bookHash = 0u;
     uint8_t omniDone = 0u;
     uint8_t omniTotal = 0u;
     uint8_t activeOmniPart = 0u;
+    uint8_t rating = 0u;
+    bool upNext = false;
   };
   std::vector<ShelfItem> shelfItems;
   std::vector<ShelfItem> shelfVisible;
   int shelfSel = 0;
   uint8_t shelfFilterMode = 0u;  // 0=ALL, 1=READING (<99%), 2=READ (>=99%)
+  bool shelfSuppressSelectRelease = false;
+
+  // Book Inspector state (loaded once outside render)
+  ShelfItem inspectorItem;
+  Screen inspectorReturnScreen = Screen::ReadShelf;
+  std::vector<std::string> inspectorOmniTitles;
+  uint8_t inspectorOmniRatings[inkcards::kMaxOmnibusSubBooks] = {};
+  std::vector<std::string> inspectorQuotes;
+  size_t inspectorQuoteTop = 0u;
+  void openBookInspector(const ShelfItem& item, Screen returnTo);
+  void applyInspectorRating(uint8_t stars);
 
   // Morning Edition browser + cached EPUB headlines (heap-backed, refreshed outside render)
   struct MorningEditionItem {
