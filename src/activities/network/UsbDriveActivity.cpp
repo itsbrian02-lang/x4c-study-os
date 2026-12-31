@@ -68,6 +68,36 @@ void UsbDriveActivity::loop() {
     hostSuspendPending = false;
   }
 
+  // Exit promptly when hardware USB VBUS drops (guarded to boards with a dedicated usbDetect pin
+  // so charger-STAT-only boards never false-trigger at 100% battery).
+  if (state == State::Connected && BoardConfig::ACTIVE.usbDetect >= 0) {
+    if (mappedInput.isUsbConnected()) {
+      seenUsbPower = true;
+      usbPowerLostPending = false;
+    } else if (seenUsbPower) {
+      if (!usbPowerLostPending) {
+        usbPowerLostPending = true;
+        usbPowerLostAt = millis();
+      } else if (millis() - usbPowerLostAt >= USB_UNPLUG_DEBOUNCE_MS) {
+        LOG_INF("USB", "USB Drive VBUS lost; ending session");
+        (void)Storage.disconnectUsbDriveHost();
+        restartToHome();
+        return;
+      }
+    }
+  } else {
+    usbPowerLostPending = false;
+  }
+
+  // Safe manual disconnect escape hatch if a host ejects without firing a USB bus suspend.
+  if (state == State::Connected && mappedInput.wasLongPressed(MappedInputManager::Button::Back, 650)) {
+    LOG_INF("USB", "USB Drive manual disconnect requested");
+    (void)Storage.disconnectUsbDriveHost();
+    delay(50);
+    restartToHome();
+    return;
+  }
+
   if (state == State::WaitingForHost && millis() - hostWaitStartedAt >= HOST_WAIT_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive host wait timed out");
     restartToHome();
@@ -117,7 +147,10 @@ void UsbDriveActivity::render(RenderLock&&) {
 
   renderUi();
 
-  if (state == State::WaitingForHost || startFailed) {
+  if (state == State::Connected) {
+    const auto labels = mappedInput.mapLabels("Hold Back", "", "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  } else if (state == State::WaitingForHost || startFailed) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }

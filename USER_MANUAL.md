@@ -1,6 +1,10 @@
-# X4C Study OS v2.2.1 — Owner's Guide
+# X4C Study OS v2.2.2 — Owner's Guide
 
-Welcome to **X4C Study OS v2.2.1** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.2.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.2.2
+
+- **Reliable USB Drive Disconnect Exit**: `UsbDriveActivity` now detects hardware USB VBUS loss (`600ms` debounce on boards with a dedicated `usbDetect` pin), tightens host-suspend timeout to `1.2s`, adds a **Hold `Back`** (`650ms`) manual disconnect escape hatch while connected, and triggers a clean first Home refresh after exiting.
 
 ## What's New in v2.2.0
 
@@ -136,14 +140,14 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 
 ## 05 SYSTEM — Device, Files & Logs
 
-1. **File Transfer** — USB Drive, Wi-Fi upload/sync, Calibre, and OPDS.
+1. **File Transfer** — USB Drive (auto-exits on VBUS unplug or Hold `Back` to safely disconnect), Wi-Fi upload/sync, Calibre, and OPDS.
 2. **File Browser** — Direct microSD card browsing (single-pass scan with `[MIXED]` folder badges).
 3. **Display & Theme** — Toggle **Paper Classic** vs **Night Ink** (`FULL_REFRESH` on polarity flip).
 4. **Reader** — Font, margin, spacing, and reading behavior.
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Unified Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time` with hold-to-repeat `420ms`/`120ms`, and `Sync Now (NTP)`).
-8. **Diagnostics** — Firmware version (`V2.2.1`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V2.2.2`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Highlights** — Excerpts from `/sync/highlights.md`.
 11. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.

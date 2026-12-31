@@ -982,8 +982,9 @@ void setup() {
   } else if (resume == BootResume::Silent) {
     // target == home (or reader with no open book): land on home — don't fall
     // through to the sleep-wake "resume reader" logic, which fires on stale
-    // openEpubPath + lastSleepFromReader from a prior session.
-    activityManager.goHome();
+    // openEpubPath + lastSleepFromReader from a prior session. Clean refresh
+    // clears any retained "USB Drive" / "Loading..." frame.
+    activityManager.goHome(HomeMenuItem::NONE, true);
   } else if (APP_STATE.openEpubPath.empty() || !APP_STATE.lastSleepFromReader ||
              (!isSharedBackPower && mappedInputManager.isPressed(MappedInputManager::Button::Back)) ||
              APP_STATE.readerActivityLoadCount > 0) {
