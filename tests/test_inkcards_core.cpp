@@ -1876,6 +1876,220 @@ void testV20StudyFeatures() {
   }
 }
 
+void testMidnightAndRolloverHardening() {
+  // 1. New Year's Eve midnight crossing (Thu 2026-12-31 23:30 -> Fri 2027-01-01 00:20, 50m total).
+  //    With 35m read earlier on Dec 31, the 30m pre-midnight slice hits 65m >= 60m goal and keeps streak!
+  {
+    const uint32_t dec31 = inkcards::epochDayFromCivil(2026, 12, 31);
+    const uint32_t jan01 = inkcards::epochDayFromCivil(2027, 1, 1);
+    TEST_CHECK(dec31 == 20818u && jan01 == 20819u);
+
+    inkcards::ReadingStats rs;
+    rs.recordSession(dec31, 15u, 35u, "Dune", 20u, false);
+    TEST_CHECK(rs.streakDays == 0u && rs.todayMinutes == 35u && rs.yearlyMinutes[11] == 35u);
+
+    inkcards::SessionDaySegment segs[inkcards::kMaxSessionSegments] = {};
+    const size_t n = inkcards::ReadingStats::splitSessionByLocalMidnight(dec31, 23u * 3600u + 30u * 60u,
+                                                                         50u * 60u, 0u, segs);
+    TEST_CHECK(n == 2u);
+    TEST_CHECK(segs[0].epochDay == dec31 && segs[0].seconds == 1800u);
+    TEST_CHECK(segs[1].epochDay == jan01 && segs[1].seconds == 1200u);
+
+    // Exact per-day page attribution: 10 pages before midnight, 6 pages after midnight.
+    const inkcards::SessionDaySegment turns[2] = {{dec31, 0u, 10u}, {jan01, 0u, 6u}};
+    inkcards::ReadingStats::assignPagesByDay(segs, n, turns, 2u, 16u);
+    TEST_CHECK(segs[0].pages == 10u && segs[1].pages == 6u);
+
+    const auto sum = rs.recordSessionSegments(segs, n, "Dune", 55u, false);
+    TEST_CHECK(sum.crossedMidnight && sum.dayCount == 2u);
+    TEST_CHECK(sum.totalSeconds == 3000u && sum.totalPages == 16u && sum.totalCreditedMinutes == 50u);
+    TEST_CHECK(sum.priorDaysSeconds == 1800u && sum.lastDaySeconds == 1200u);
+    TEST_CHECK(inkcards::ReadingStats::formatSessionSplit(sum, 50u) == "12/31 30m \xC2\xB7 01/01 20m");
+    TEST_CHECK(rs.streakDays == 1u && rs.bestStreakDays == 1u);
+    TEST_CHECK(rs.todayMinutes == 20u && rs.todayPages == 6u);
+    TEST_CHECK(rs.totalMinutes == 85u && rs.totalPages == 31u);
+    TEST_CHECK(rs.rollingMonthlyMinutes() == 85u && rs.monthlyPages() == 31u);
+    TEST_CHECK(rs.weeklyMinutes() == 85u && rs.weeklyPages() == 31u);
+    TEST_CHECK(rs.minsForDaysAgo(1u) == 65u && rs.minsForDaysAgo(0u) == 20u);
+    TEST_CHECK(rs.yearlyMinutes[11] == 0u && rs.yearlyMinutes[0] == 20u && rs.yearlyMinutesSum() == 20u);
+    TEST_CHECK(rs.yearlyPages[11] == 0u && rs.yearlyPages[0] == 6u && rs.yearlyPagesSum() == 6u);
+
+    // Save/reload round-trip + sanitizeYearlyBuckets() preserves 2027-only year bucket & 30d window.
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(rs.save(mw));
+    inkcards::MemoryReader mr(mw.bytes());
+    inkcards::ReadingStats back;
+    TEST_CHECK(back.load(mr));
+    TEST_CHECK(back.streakDays == 1u && back.yearlyMinutes[0] == 20u && back.yearlyMinutes[11] == 0u);
+    TEST_CHECK(back.rollingMonthlyMinutes() == 85u && back.totalMinutes == 85u && back.lastBookPercent == 55u);
+  }
+
+  // 2. Missed-goal midnight crossing: 30m Dec 31 + 20m Jan 1 with 0m prior must NOT fake a streak or pool into Jan 1.
+  {
+    const uint32_t dec31 = inkcards::epochDayFromCivil(2026, 12, 31);
+    const uint32_t jan01 = inkcards::epochDayFromCivil(2027, 1, 1);
+    inkcards::ReadingStats rs;
+    rs.recordSession(dec31 - 1u, 30u, 60u, "Dune", 10u, false);
+    TEST_CHECK(rs.streakDays == 1u);
+    inkcards::SessionDaySegment segs[inkcards::kMaxSessionSegments] = {};
+    const size_t n = inkcards::ReadingStats::splitSessionByLocalMidnight(dec31, 23u * 3600u + 30u * 60u,
+                                                                         50u * 60u, 20u, segs);
+    TEST_CHECK(n == 2u);
+    const auto sum = rs.recordSessionSegments(segs, n, "Dune", 25u, false);
+    TEST_CHECK(sum.crossedMidnight);
+    TEST_CHECK(rs.streakDays == 0u && rs.bestStreakDays == 1u);
+    TEST_CHECK(rs.todayMinutes == 20u && rs.minsForDaysAgo(1u) == 30u && rs.yearlyMinutes[0] == 20u);
+    TEST_CHECK(segs[0].epochDay == dec31 && segs[0].pages == 12u && segs[1].epochDay == jan01 && segs[1].pages == 8u);
+  }
+
+  // 3. Marathon midnight session crossing 60m goal on BOTH days earns +2 streak days.
+  {
+    const uint32_t dec31 = inkcards::epochDayFromCivil(2026, 12, 31);
+    inkcards::ReadingStats rs;
+    inkcards::SessionDaySegment segs[inkcards::kMaxSessionSegments] = {};
+    const size_t n = inkcards::ReadingStats::splitSessionByLocalMidnight(dec31, 22u * 3600u + 30u * 60u,
+                                                                         165u * 60u, 55u, segs);
+    TEST_CHECK(n == 2u);
+    const auto sum = rs.recordSessionSegments(segs, n, "Epic", 100u, true);
+    TEST_CHECK(rs.streakDays == 2u && rs.bestStreakDays == 2u && rs.booksFinished == 1u);
+    TEST_CHECK(rs.lastBookPercent == 100u && rs.todayMinutes == 75u && rs.minsForDaysAgo(1u) == 90u);
+    TEST_CHECK(inkcards::ReadingStats::formatSessionSplit(sum, 165u) == "12/31 1h 30m \xC2\xB7 01/01 1h 15m");
+  }
+
+  // 4. Exact midnight finish (23:30 -> 00:00), month-end (Jan 31 -> Feb 1), leap year (2028-02-28 -> 29 -> Mar 1),
+  //    and week-end (Sat -> Sun) rollovers.
+  {
+    const uint32_t dec31 = inkcards::epochDayFromCivil(2026, 12, 31);
+    const uint32_t jan01 = inkcards::epochDayFromCivil(2027, 1, 1);
+    inkcards::ReadingStats exact;
+    const inkcards::SessionDaySegment segs[2] = {{dec31, 1800u, 10u}, {jan01, 0u, 0u}};
+    const auto sum = exact.recordSessionSegments(segs, 2u, "Book", 30u, false);
+    TEST_CHECK(!sum.crossedMidnight && inkcards::ReadingStats::formatSessionSplit(sum, 30u).empty());
+    TEST_CHECK(exact.lastReadDay == jan01 && exact.todayMinutes == 0u && exact.minsForDaysAgo(1u) == 30u);
+
+    const uint32_t jan31 = inkcards::epochDayFromCivil(2027, 1, 31);
+    const uint32_t feb01 = inkcards::epochDayFromCivil(2027, 2, 1);
+    inkcards::ReadingStats mo;
+    const inkcards::SessionDaySegment mSegs[2] = {{jan31, 3600u, 30u}, {feb01, 1200u, 10u}};
+    (void)mo.recordSessionSegments(mSegs, 2u, "Book", 50u, false);
+    TEST_CHECK(mo.yearlyMinutes[0] == 60u && mo.yearlyMinutes[1] == 20u && mo.yearlyMinutesSum() == 80u);
+    TEST_CHECK(mo.streakDays == 1u);
+
+    const uint32_t leap28 = inkcards::epochDayFromCivil(2028, 2, 28);
+    const uint32_t leap29 = inkcards::epochDayFromCivil(2028, 2, 29);
+    const uint32_t mar01 = inkcards::epochDayFromCivil(2028, 3, 1);
+    TEST_CHECK(leap29 == leap28 + 1u && mar01 == leap29 + 1u);
+    inkcards::ReadingStats lp;
+    inkcards::SessionDaySegment lSegs[inkcards::kMaxSessionSegments] = {};
+    // 2028-02-28 23:00 -> 2028-03-01 01:00 (26h)
+    const size_t ln = inkcards::ReadingStats::splitSessionByLocalMidnight(leap28, 23u * 3600u, 26u * 3600u, 0u, lSegs);
+    TEST_CHECK(ln == 3u && lSegs[0].epochDay == leap28 && lSegs[1].epochDay == leap29 && lSegs[2].epochDay == mar01);
+    const auto lSum = lp.recordSessionSegments(lSegs, ln, "Leap", 80u, false);
+    TEST_CHECK(lSum.dayCount == 3u && lSum.crossedMidnight);
+    TEST_CHECK(lp.streakDays == 3u && lp.yearlyMinutes[1] == 25u * 60u && lp.yearlyMinutes[2] == 60u);
+    TEST_CHECK(inkcards::ReadingStats::formatSessionSplit(lSum, 26u * 60u) == "02/28+ 25h \xC2\xB7 03/01 1h");
+
+    // Sat 2027-01-02 -> Sun 2027-01-03 clears prior week's Sun..Sat slots while preserving streak & 30d.
+    const uint32_t sat = inkcards::epochDayFromCivil(2027, 1, 2);
+    const uint32_t sun = inkcards::epochDayFromCivil(2027, 1, 3);
+    inkcards::ReadingStats wk;
+    wk.recordSession(sat - 1u, 10u, 60u, "Book", 10u, false);
+    const inkcards::SessionDaySegment wSegs[2] = {{sat, 3600u, 20u}, {sun, 1800u, 10u}};
+    (void)wk.recordSessionSegments(wSegs, 2u, "Book", 20u, false);
+    TEST_CHECK(wk.streakDays == 2u && wk.weeklyMinutes() == 30u && wk.minsPerDay[0] == 30u && wk.minsPerDay[6] == 0u);
+    TEST_CHECK(wk.rollingMonthlyMinutes() == 150u);
+  }
+
+  // 5. >kMaxSessionSegments folding preserves startDay, endDay, and exact totalSeconds.
+  {
+    const uint32_t start = inkcards::epochDayFromCivil(2026, 12, 20);
+    const uint32_t totalSec = 10u * 86400u + 3600u;
+    inkcards::SessionDaySegment segs[inkcards::kMaxSessionSegments] = {};
+    const size_t n = inkcards::ReadingStats::splitSessionByLocalMidnight(start, 23u * 3600u, totalSec, 100u, segs);
+    TEST_CHECK(n == inkcards::kMaxSessionSegments);
+    TEST_CHECK(segs[0].epochDay == start && segs[n - 1u].epochDay == start + 10u);
+    uint32_t secSum = 0u, pageSum = 0u;
+    for (size_t i = 0u; i < n; ++i) {
+      secSum += segs[i].seconds;
+      pageSum += segs[i].pages;
+    }
+    TEST_CHECK(secSum == totalSec && pageSum == 100u);
+  }
+
+  // 6. Sub-minute rounding in formatSessionSplit, 20s cross-midnight session, backward-clock segment 0,
+  //    and UINT32_MAX overflow safety.
+  {
+    inkcards::SessionRecordSummary s;
+    s.crossedMidnight = true;
+    s.dayCount = 2u;
+    s.firstDay = inkcards::epochDayFromCivil(2026, 12, 31);
+    s.lastDay = inkcards::epochDayFromCivil(2027, 1, 1);
+    s.priorDaysSeconds = 50u;
+    s.lastDaySeconds = 100u;
+    TEST_CHECK(inkcards::ReadingStats::formatSessionSplit(s, 2u) == "12/31 1m \xC2\xB7 01/01 1m");
+
+    inkcards::ReadingStats rs;
+    const inkcards::SessionDaySegment shortSegs[2] = {{s.firstDay, 10u, 0u}, {s.lastDay, 10u, 1u}};
+    const auto ss = rs.recordSessionSegments(shortSegs, 2u, "Short", 5u, false);
+    TEST_CHECK(ss.crossedMidnight && rs.lastBookSeconds == 20u && rs.todayPages == 1u);
+
+    // Backward clock on segment 0 (lastReadDay already jan01) keeps lifetime totals accurate without corrupting jan01.
+    const inkcards::SessionDaySegment backSegs[2] = {{s.firstDay, 600u, 5u}, {s.lastDay, 1200u, 8u}};
+    (void)rs.recordSessionSegments(backSegs, 2u, "Short", 15u, false);
+    TEST_CHECK(rs.totalMinutes == 30u && rs.todayMinutes == 20u && rs.totalPages == 14u && rs.todayPages == 9u);
+
+    // UINT32_MAX boundary safety (no wrap in weekBucket, minsPerDay30 clear, or advanceManualDay).
+    inkcards::ReadingStats hi;
+    hi.recordSession(0xFFFFFFFDu, 5u, 60u, "Edge", 10u, false);
+    hi.rolloverToDay(0xFFFFFFFFu);
+    TEST_CHECK(hi.lastReadDay == 0xFFFFFFFFu && hi.advanceManualDay() == 0xFFFFFFFFu);
+  }
+
+  // 7. StudyLog & Session preserve streak on unset-RTC (<10000) -> valid-RTC (>=10000) jump,
+  //    and StudyLog::load() clamps bestStreakDays >= streakDays.
+  {
+    inkcards::StudyLog sl;
+    sl.recordReview(1u, inkcards::GRADE_GOOD, 30u);
+    sl.recordReview(2u, inkcards::GRADE_GOOD, 30u);
+    TEST_CHECK(sl.streakDays == 2u && sl.bestStreakDays == 2u);
+    sl.rolloverToDay(20818u);
+    TEST_CHECK(sl.streakDays == 2u && sl.lastStudyDay == 20818u && sl.todayStudySeconds == 0u);
+    sl.recordReview(20818u, inkcards::GRADE_EASY, 20u);
+    TEST_CHECK(sl.streakDays == 2u);
+    sl.recordReview(20819u, inkcards::GRADE_GOOD, 20u);
+    TEST_CHECK(sl.streakDays == 3u && sl.bestStreakDays == 3u);
+
+    // Craft STLG with bestStreakDays < streakDays and verify load clamps it.
+    inkcards::MemoryWriter mw;
+    TEST_CHECK(sl.save(mw));
+    auto bytes = mw.bytes();
+    inkcards::writeU32Le(&bytes[24u], 1u);  // bestStreakDays = 1 < streakDays = 3
+    const uint32_t crc = inkcards::crc32Bytes(bytes.data(), inkcards::kStudyLogPayloadSize);
+    inkcards::writeU32Le(&bytes[inkcards::kStudyLogPayloadSize], crc);
+    inkcards::MemoryReader mr(bytes);
+    inkcards::StudyLog loaded;
+    TEST_CHECK(loaded.load(mr));
+    TEST_CHECK(loaded.streakDays == 3u && loaded.bestStreakDays == 3u);
+
+    auto deckBytes = makeDeckBytes("RtcJump", 2u, {{"Q1", "A1"}, {"Q2", "A2"}});
+    inkcards::MemoryReader drMem(deckBytes);
+    inkcards::DeckReader dr(drMem);
+    TEST_CHECK(dr.open());
+    inkcards::ReviewStore st;
+    inkcards::SessionConfig cfg;
+    inkcards::Session sess(dr, st, cfg);
+    TEST_CHECK(sess.build(1u));
+    sess.grade(inkcards::GRADE_GOOD, 1u);
+    TEST_CHECK(st.streakDays == 1u);
+    TEST_CHECK(sess.build(2u));
+    sess.grade(inkcards::GRADE_GOOD, 2u);
+    TEST_CHECK(st.streakDays == 2u);
+    TEST_CHECK(sess.build(20818u));
+    sess.grade(inkcards::GRADE_GOOD, 20818u);
+    TEST_CHECK(st.streakDays == 2u && st.lastReviewDay == 20818u);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1902,6 +2116,7 @@ int main(int argc, char** argv) {
   testV13CoreRegressions();
   testStudyLog();
   testV20StudyFeatures();
+  testMidnightAndRolloverHardening();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

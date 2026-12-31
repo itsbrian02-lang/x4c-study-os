@@ -141,7 +141,9 @@ void Session::recordReviewDay(uint32_t todayDay) {
   }
   if (todayDay <= store_.lastReviewDay) return;
 
-  if (store_.lastReviewDay < 0xFFFFFFFFu && store_.lastReviewDay + 1u == todayDay) {
+  if (store_.lastReviewDay < 10000u && todayDay >= 10000u) {
+    if (store_.streakDays == 0u) store_.streakDays = 1u;
+  } else if (store_.lastReviewDay < 0xFFFFFFFFu && store_.lastReviewDay + 1u == todayDay) {
     if (store_.streakDays < 0xFFFFFFFFu) store_.streakDays += 1u;
   } else {
     store_.streakDays = 1u;

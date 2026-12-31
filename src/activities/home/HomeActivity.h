@@ -64,6 +64,7 @@ class HomeActivity final : public Activity {
   int coverRectW = 0;
   int coverRectH = 0;
   int lastRenderedClockMinute = -1;
+  uint32_t lastLoadedEpochDay = 0u;
   std::vector<RecentBook> recentBooks;
   const HomeMenuItem initialMenuItem;
   const bool cleanInitialRefresh;

@@ -51,7 +51,7 @@ inline uint32_t epochDayFromCivil(int year, int month, int day) {
   y -= (m <= 2u) ? 1 : 0;
   const int64_t era = (y >= 0 ? y : y - 399) / 400;
   const unsigned yoe = static_cast<unsigned>(y - era * 400);
-  const unsigned doy = (153u * (m + (m > 2u ? static_cast<unsigned>(-3) : 9u)) + 2u) / 5u + d - 1u;
+  const unsigned doy = (153u * (m + (m > 2u ? 0u : 12u) - 3u) + 2u) / 5u + d - 1u;
   const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
   const int64_t days = era * 146097 + static_cast<int64_t>(doe) - 719468;
   return days > 0 ? static_cast<uint32_t>(days) : 0u;

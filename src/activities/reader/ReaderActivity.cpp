@@ -19,6 +19,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
@@ -85,7 +86,11 @@ bool isSystemDocPath(const std::string& path) {
 
 bool s_readSessionActive = false;
 uint32_t s_readStartMs = 0u;
+time_t s_readStartUtc = 0;
 uint32_t s_readSessionPages = 0u;
+constexpr size_t kMaxSessionDayPages = 4u;
+inkcards::SessionDaySegment s_readDayPages[kMaxSessionDayPages] = {};
+size_t s_readDayPagesCount = 0u;
 int32_t s_etaStartBp = -1;
 uint32_t s_etaStartMs = 0u;
 uint32_t s_etaStartPages = 0u;
@@ -97,6 +102,130 @@ const char* s_hlPillText = "SAVED";
 std::string s_lastHlEntry;
 uint8_t s_readerThemeId = 1u;
 uint8_t s_readerLastThemeId = 0xFFu;
+
+constexpr time_t kMinValidUtcEpoch = 1577836800;  // 2020-01-01T00:00:00Z
+constexpr int64_t kMaxClockDriftSec = 300;        // Guard against mid-session NTP/manual clock jumps
+
+bool getValidUtc(time_t& outUtc) {
+  time_t now = 0;
+  if (halClock.utcNow(now) && now >= kMinValidUtcEpoch) {
+    struct tm local = {};
+    if (localtime_r(&now, &local) != nullptr && local.tm_year >= 120) {
+      outUtc = now;
+      return true;
+    }
+  }
+  const time_t sysNow = time(nullptr);
+  if (sysNow >= kMinValidUtcEpoch) {
+    struct tm local = {};
+    if (localtime_r(&sysNow, &local) != nullptr && local.tm_year >= 120) {
+      outUtc = sysNow;
+      return true;
+    }
+  }
+  outUtc = 0;
+  return false;
+}
+
+void clearReadSessionTimer() {
+  s_readSessionActive = false;
+  s_readSessionPages = 0u;
+  s_readStartMs = 0u;
+  s_readStartUtc = 0;
+  s_readDayPagesCount = 0u;
+  for (size_t i = 0u; i < kMaxSessionDayPages; ++i) s_readDayPages[i] = inkcards::SessionDaySegment{};
+  s_etaStartBp = -1;
+  s_etaStartMs = 0u;
+  s_etaStartPages = 0u;
+}
+
+void armReadSessionTimer() {
+  s_readStartMs = static_cast<uint32_t>(millis());
+  s_readStartUtc = 0;
+  (void)getValidUtc(s_readStartUtc);
+  s_readSessionActive = true;
+  s_readSessionPages = 0u;
+  s_readDayPagesCount = 0u;
+  for (size_t i = 0u; i < kMaxSessionDayPages; ++i) s_readDayPages[i] = inkcards::SessionDaySegment{};
+  s_etaStartBp = -1;
+  s_etaStartMs = s_readStartMs;
+  s_etaStartPages = 0u;
+}
+
+void recordPageTurnDay() {
+  const uint32_t day = x4c::rtcTodayEpochDay();
+  if (day < 10000u) return;
+  if (s_readDayPagesCount > 0u && s_readDayPages[s_readDayPagesCount - 1u].epochDay == day) {
+    ++s_readDayPages[s_readDayPagesCount - 1u].pages;
+    return;
+  }
+  for (size_t i = 0u; i < s_readDayPagesCount; ++i) {
+    if (s_readDayPages[i].epochDay == day) {
+      ++s_readDayPages[i].pages;
+      return;
+    }
+  }
+  if (s_readDayPagesCount < kMaxSessionDayPages) {
+    s_readDayPages[s_readDayPagesCount] = inkcards::SessionDaySegment{day, 0u, 1u};
+    ++s_readDayPagesCount;
+  } else {
+    ++s_readDayPages[kMaxSessionDayPages - 1u].pages;
+  }
+}
+
+size_t buildUtcMidnightSegments(time_t startUtc, time_t endUtc, uint32_t totalSeconds, uint32_t totalPages,
+                                const inkcards::SessionDaySegment* dayPages, size_t dayPageCount,
+                                inkcards::SessionDaySegment out[inkcards::kMaxSessionSegments]) {
+  for (size_t i = 0u; i < inkcards::kMaxSessionSegments; ++i) out[i] = inkcards::SessionDaySegment{};
+  if (startUtc < kMinValidUtcEpoch || endUtc < startUtc || totalSeconds == 0u) return 0u;
+  const int64_t wallSec = static_cast<int64_t>(endUtc - startUtc);
+  const int64_t drift = wallSec - static_cast<int64_t>(totalSeconds);
+  if (drift < -kMaxClockDriftSec || drift > kMaxClockDriftSec) return 0u;
+
+  size_t count = 0u;
+  time_t cursorUtc = startUtc;
+  uint32_t rem = totalSeconds;
+  while (rem > 0u) {
+    struct tm curTm = {};
+    if (localtime_r(&cursorUtc, &curTm) == nullptr || curTm.tm_year < 120) return 0u;
+    const uint32_t curDay = inkcards::epochDayFromCivil(curTm.tm_year + 1900, curTm.tm_mon + 1, curTm.tm_mday);
+    if (curDay == 0u) return 0u;
+    const uint32_t rawSec = static_cast<uint32_t>(std::max(0, curTm.tm_hour * 3600 + curTm.tm_min * 60 + curTm.tm_sec));
+    const uint32_t curSecOfDay = rawSec >= inkcards::kSecondsPerDay ? (inkcards::kSecondsPerDay - 1u) : rawSec;
+
+    // Resolve exact next local midnight via mktime so DST transitions & non-hour timezones stay exact.
+    struct tm nextTm = curTm;
+    nextTm.tm_hour = 0;
+    nextTm.tm_min = 0;
+    nextTm.tm_sec = 0;
+    nextTm.tm_mday += 1;
+    nextTm.tm_isdst = -1;
+    const time_t nextMid = mktime(&nextTm);
+    uint32_t secsToMid = inkcards::kSecondsPerDay - curSecOfDay;
+    if (nextMid > cursorUtc) {
+      const int64_t span = static_cast<int64_t>(nextMid - cursorUtc);
+      if (span > 0 && span <= 172800) {
+        secsToMid = static_cast<uint32_t>(span);
+      }
+    }
+    if (secsToMid == 0u) secsToMid = 1u;
+
+    const uint32_t take = std::min(rem, secsToMid);
+    if (count < inkcards::kMaxSessionSegments) {
+      out[count] = inkcards::SessionDaySegment{curDay, take, 0u};
+      ++count;
+    } else {
+      out[inkcards::kMaxSessionSegments - 2u].seconds += out[inkcards::kMaxSessionSegments - 1u].seconds;
+      out[inkcards::kMaxSessionSegments - 1u] = inkcards::SessionDaySegment{curDay, take, 0u};
+    }
+    rem -= take;
+    if (rem > 0u) {
+      cursorUtc += static_cast<time_t>(secsToMid);
+    }
+  }
+  inkcards::ReadingStats::assignPagesByDay(out, count, dayPages, dayPageCount, totalPages);
+  return count;
+}
 
 uint32_t nextNonZeroDeadlineMs(uint32_t durationMs) {
   const uint32_t until = static_cast<uint32_t>(millis()) + durationMs;
@@ -301,12 +430,15 @@ bool appendQuickHighlight(const char* title, int pct, uint32_t sessionMins) {
   return true;
 }
 
-void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingStats& st, uint32_t sessionMins) {
+void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingStats& st, uint32_t sessionMins,
+                         const std::string& splitSummary = "") {
   const auto p = x4c::makePalette(s_readerThemeId);
   const int w = renderer.getScreenWidth();
   const int h = renderer.getScreenHeight();
   const int cw = std::min(360, w - 40);
-  const int ch = 224;
+  const bool hasSplit = !splitSummary.empty();
+  const int ch = hasSplit ? 244 : 224;
+  const int yOff = hasSplit ? 20 : 0;
   const int cx = (w - cw) / 2;
   const int cy = (h - ch) / 2;
   display.setInverted(false);
@@ -319,36 +451,43 @@ void drawSessionSnapshot(const GfxRenderer& renderer, const inkcards::ReadingSta
   const std::string stLbl = std::to_string(st.streakDays) + "D STREAK";
   const int sw = renderer.getTextWidth(SMALL_FONT_ID, stLbl.c_str(), EpdFontFamily::BOLD);
   renderer.drawText(SMALL_FONT_ID, cx + cw - sw - 16, cy + 58, stLbl.c_str(), p.ink, EpdFontFamily::BOLD);
+  if (hasSplit) {
+    renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 84, splitSummary.c_str(), p.ink);
+  }
   const std::string wmy = "W " + std::to_string(st.weeklyMinutes()) + "m   M " +
                           std::to_string(st.monthlyMinutes) + "m   Y " +
                           std::to_string(st.yearlyMinutesSum()) + "m";
-  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 98, wmy.c_str(), p.ink, EpdFontFamily::BOLD);
+  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 98 + yOff, wmy.c_str(), p.ink, EpdFontFamily::BOLD);
   const uint32_t effGoal = st.dailyGoalMinutes >= inkcards::kMinDailyGoalMinutes ? st.dailyGoalMinutes
                                                                                   : inkcards::kDefaultDailyGoalMinutes;
   const std::string gLbl = "GOAL " + std::to_string(st.todayMinutes) + "/" + std::to_string(effGoal) + "m (" +
                            std::to_string(st.goalProgressPercent()) + "%)";
-  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 132, gLbl.c_str(), p.ink);
-  x4c::drawSegmentedBar(renderer, cx + 16, cy + 158, cw - 32, 14, st.todayMinutes, effGoal, 14, p.ink);
+  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 132 + yOff, gLbl.c_str(), p.ink);
+  x4c::drawSegmentedBar(renderer, cx + 16, cy + 158 + yOff, cw - 32, 14, st.todayMinutes, effGoal, 14, p.ink);
   const std::string foot = "TODAY " + std::to_string(st.todayPages) + "P  |  ALL " + std::to_string(st.totalPages) + "P";
-  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 186, foot.c_str(), p.ink);
+  renderer.drawText(SMALL_FONT_ID, cx + 16, cy + 186 + yOff, foot.c_str(), p.ink);
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
 uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
-                           inkcards::ReadingStats* outStats = nullptr, bool* outValid = nullptr) {
+                           inkcards::ReadingStats* outStats = nullptr, bool* outValid = nullptr,
+                           inkcards::SessionRecordSummary* outSummary = nullptr) {
   if (outValid != nullptr) *outValid = false;
+  if (outSummary != nullptr) *outSummary = inkcards::SessionRecordSummary{};
   // Check battery BEFORE zeroing session counters so low-battery deferral never discards pages/time.
   if (!x4c::batteryAllowsWrite()) return 0u;
   const uint32_t pages = s_readSessionPages;
   const uint32_t elapsedMs = s_readSessionActive ? (static_cast<uint32_t>(millis()) - s_readStartMs) : 0u;
   const uint32_t seconds = elapsedMs / 1000u;
-  s_readSessionActive = false;
-  s_readSessionPages = 0u;
-  s_readStartMs = 0u;
-  s_etaStartBp = -1;
-  s_etaStartMs = 0u;
-  s_etaStartPages = 0u;
+  const time_t startUtc = s_readStartUtc;
+  inkcards::SessionDaySegment dayPages[kMaxSessionDayPages] = {};
+  const size_t dayPageCount = s_readDayPagesCount;
+  for (size_t i = 0u; i < dayPageCount; ++i) dayPages[i] = s_readDayPages[i];
+  clearReadSessionTimer();
   if (pages == 0u && seconds < 15u) return 0u;
+
+  time_t endUtc = 0;
+  (void)getValidUtc(endUtc);
 
   inkcards::ReadingStats st;
   (void)x4c::loadReadingStats(st);
@@ -424,7 +563,18 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct,
       (bookHash != 0u && omniSubCount < 2u) &&
       ledger.recordSession(bookHash, title, pages, seconds, effDay, pct, finished);
 
-  st.recordSessionSeconds(effDay, pages, seconds, title, pct, bookHash == 0u ? finished : false);
+  inkcards::SessionDaySegment segs[inkcards::kMaxSessionSegments] = {};
+  size_t segCount = buildUtcMidnightSegments(startUtc, endUtc, seconds, pages, dayPages, dayPageCount, segs);
+  if (segCount == 0u) {
+    segs[0] = inkcards::SessionDaySegment{effDay, seconds, pages};
+    segCount = 1u;
+  }
+  const inkcards::SessionRecordSummary summary =
+      st.recordSessionSegments(segs, segCount, title, pct, bookHash == 0u ? finished : false);
+  if (effDay > st.lastReadDay) {
+    st.rolloverToDay(effDay);
+  }
+  if (outSummary != nullptr) *outSummary = summary;
   if (bookHash != 0u) {
     const size_t credits = ledger.totalFinishedCredits();
     st.booksFinished = static_cast<uint16_t>(credits > 0xFFFFu ? 0xFFFFu : credits);
@@ -509,7 +659,10 @@ void x4cDrawReaderHudPill(const GfxRenderer& renderer, int curBpRaw) {
 
 void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
   RenderLock lock(*this);
-  if (forward && succeeded) ++s_readSessionPages;
+  if (forward && succeeded) {
+    ++s_readSessionPages;
+    if (s_readSessionActive) recordPageTurnDay();
+  }
   readerSession.noteTurn(forward, succeeded);
 }
 
@@ -542,12 +695,7 @@ void ReaderActivity::onEnter() {
     if (!handleLoadFailure()) finish();
     return;
   }
-  s_readStartMs = static_cast<uint32_t>(millis());
-  s_readSessionActive = true;
-  s_readSessionPages = 0u;
-  s_etaStartBp = -1;
-  s_etaStartMs = s_readStartMs;
-  s_etaStartPages = 0u;
+  armReadSessionTimer();
   s_focusMode = false;
   s_hlBannerUntilMs = 0u;
   s_focusBannerUntilMs = 0u;
@@ -589,12 +737,7 @@ void ReaderActivity::onExit() {
 
   if (isSystemDocPath(bookPath)) {
     readerSession.reset();
-    s_readSessionActive = false;
-    s_readSessionPages = 0u;
-    s_readStartMs = 0u;
-    s_etaStartBp = -1;
-    s_etaStartMs = 0u;
-    s_etaStartPages = 0u;
+    clearReadSessionTimer();
   } else {
     // Flush BEFORE the ReaderExit event: the session's final progress must be
     // durable before a subscriber can act on the exit notification.
@@ -603,16 +746,19 @@ void ReaderActivity::onExit() {
     const uint32_t rsPages = s_readSessionPages;
     const uint32_t rsMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
     inkcards::ReadingStats rsSnap;
+    inkcards::SessionRecordSummary rsSummary;
     bool rsOk = false;
-    const uint32_t rsStreak = flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
-                                                static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
+    const uint32_t rsStreak =
+        flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
+                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk, &rsSummary);
+    const std::string splitLbl = inkcards::ReadingStats::formatSessionSplit(rsSummary, rsMins);
     if (rsMins >= 2u && rsOk) {
-      drawSessionSnapshot(renderer, rsSnap, rsMins);
+      drawSessionSnapshot(renderer, rsSnap, rsMins, splitLbl);
       delay(2000u);
     }
     if (rsPages > 0u) {
-      LOG_INF("RDST", "Session +%up %um pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
-              rsInfo.progressPercent, (unsigned)rsStreak);
+      LOG_INF("RDST", "Session +%up %um%s pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
+              splitLbl.empty() ? "" : (" [" + splitLbl + "]").c_str(), rsInfo.progressPercent, (unsigned)rsStreak);
     }
   }
 
@@ -643,31 +789,25 @@ void ReaderActivity::onExit() {
 void ReaderActivity::prepareForSleep(const bool preserveFrame) {
   if (isSystemDocPath(bookPath)) {
     readerSession.reset();
-    s_readSessionActive = false;
-    s_readSessionPages = 0u;
-    s_readStartMs = 0u;
-    s_etaStartBp = -1;
-    s_etaStartMs = 0u;
-    s_etaStartPages = 0u;
+    clearReadSessionTimer();
     return;
   }
   flushReaderSession();
   const ScreenshotInfo rsInfo = getScreenshotInfo();
   const uint32_t rsMins = s_readSessionActive ? ((static_cast<uint32_t>(millis()) - s_readStartMs) / 60000u) : 0u;
   inkcards::ReadingStats rsSnap;
+  inkcards::SessionRecordSummary rsSummary;
   bool rsOk = false;
   (void)flushReadingStats(bookPath.c_str(), getBookTitle().c_str(),
-                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk);
+                          static_cast<uint8_t>(std::max(0, rsInfo.progressPercent)), &rsSnap, &rsOk, &rsSummary);
   if (!preserveFrame && rsMins >= 2u && rsOk) {
-    drawSessionSnapshot(renderer, rsSnap, rsMins);
+    drawSessionSnapshot(renderer, rsSnap, rsMins, inkcards::ReadingStats::formatSessionSplit(rsSummary, rsMins));
     delay(1700u);
   }
-  // Re-arm reading session clock so time spent reading after wake is tracked.
-  s_readStartMs = static_cast<uint32_t>(millis());
-  s_readSessionActive = true;
-  s_etaStartBp = -1;
-  s_etaStartMs = s_readStartMs;
-  s_etaStartPages = 0u;
+  // Re-arm only if flushReadingStats consumed the previous session (preserves counters on low-batt deferral).
+  if (!s_readSessionActive) {
+    armReadSessionTimer();
+  }
 }
 
 void ReaderActivity::flushReaderSession() {

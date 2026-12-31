@@ -1,6 +1,12 @@
-# X4C Study OS v2.3.5 — Owner's Guide
+# X4C Study OS v2.3.6 — Owner's Guide
 
-Welcome to **X4C Study OS v2.3.5** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.3.6** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.3.6
+
+- **Midnight Session Partitioning & Rollover Hardening**: Reading sessions that cross midnight (including New Year's Eve `12/31 -> 01/01`, month-ends, leap years, and Saturday -> Sunday week boundaries) now display your full session total on the `SESSION COMPLETE` card (e.g., `+50m`) with a compact per-day split line (`12/31 30m · 01/01 20m`), while partitioning time and page turns accurately into each local calendar day so daily goals, streaks, and `YEAR` / `WEEK` / `30D` buckets stay exact.
+- **Immediate `04 STATS` Loading**: Opening `04 STATS` from Home now loads `reading_stats.rev`, `books_stats.rev`, and `study_log.rev` immediately instead of showing zeroed `WEEK`/`30D`/`YEAR` tabs until you cycle through `CARDS`. Also highlights today's weekday on fresh devices and filters out expired per-deck streaks.
+- **Live Home Midnight Rollover & Unset-RTC Continuity**: Leaving Home open across midnight refreshes the daily goal ring and streak flame immediately, `StudyLog` and per-deck `Session` preserve streaks across unset-RTC -> valid-RTC jumps, and low-battery sleep deferral preserves in-progress reading timers.
 
 ## What's New in v2.3.5
 

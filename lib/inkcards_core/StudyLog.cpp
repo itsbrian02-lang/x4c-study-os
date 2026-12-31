@@ -60,11 +60,12 @@ void StudyLog::reset() {
 
 void StudyLog::rolloverToDay(uint32_t todayDay) {
   if (todayDay == 0u || lastStudyDay == 0u || todayDay <= lastStudyDay) return;
+  const bool jumpedFromUnsetRtc = (lastStudyDay < 10000u && todayDay >= 10000u);
   const uint32_t delta = todayDay - lastStudyDay;
   shiftWindowLeft(reviewsPerDay30, delta);
   shiftWindowLeft(studyMinsPerDay30, delta);
   todayStudySeconds = 0u;
-  if (delta > 1u) {
+  if (!jumpedFromUnsetRtc && delta > 1u) {
     streakDays = 0u;
   }
   lastStudyDay = todayDay;
@@ -79,11 +80,14 @@ void StudyLog::recordReview(uint32_t todayDay, Grade grade, uint32_t elapsedSeco
       streakDays = 1u;
       if (bestStreakDays < 1u) bestStreakDays = 1u;
     } else if (todayDay > lastStudyDay) {
+      const bool jumpedFromUnsetRtc = (lastStudyDay < 10000u && todayDay >= 10000u);
       const uint32_t delta = todayDay - lastStudyDay;
       shiftWindowLeft(reviewsPerDay30, delta);
       shiftWindowLeft(studyMinsPerDay30, delta);
       todayStudySeconds = 0u;
-      if (delta == 1u) {
+      if (jumpedFromUnsetRtc) {
+        if (streakDays == 0u) streakDays = 1u;
+      } else if (delta == 1u) {
         streakDays = satAddU32(streakDays, 1u);
       } else {
         streakDays = 1u;
@@ -160,6 +164,7 @@ bool StudyLog::load(ByteReader& r) {
     studyMinsPerDay30[i] = readU16Le(&buf[104u + i * 2u]);
   }
   todayStudySeconds = readU32Le(&buf[164]);
+  if (bestStreakDays < streakDays) bestStreakDays = streakDays;
   return true;
 }
 

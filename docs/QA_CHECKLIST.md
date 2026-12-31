@@ -1,8 +1,8 @@
-# X4C Study OS v2.3.5 — QA Checklist
+# X4C Study OS v2.3.6 — QA Checklist
 
 ## Automated Pre-Release Gates (CI + Local)
 
-- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.3.5` matching committed `HEAD`.
+- [ ] `release_manifest.json` updated via `python tools/release.py --version v2.3.6` matching committed `HEAD`.
 - [ ] `python -m py_compile scripts/*.py tools/*.py tools/sim/*.py` exits `0`.
 - [ ] `python scripts/test_prune_x4c_deps.py` exits `0`.
 - [ ] `python scripts/use_ccache.py --self-test` exits `0`.
@@ -12,12 +12,12 @@
 - [ ] `python tools/test_deck_tools.py` exits `0` (`import_decks.py` SQLite `.apkg`/TSV/HTML + `watch_decks.py` MD/TXT/`--once` exit codes).
 - [ ] `python tools/sync_x4.py --verify` exits `0` (`MANIFEST OK`, `0` raw `.close()`, `0` large buffers, `0` dead hooks).
 - [ ] `user_manual.epub` double-build (>2s apart) produces identical SHA-256 and passes strict XML validation.
-- [ ] `cppcheck`, strict `-Werror` + ASan/UBSan host suites (including `StudyLog`, multi-cloze, leech/suspend, `StudyLog` fault injection), `480×800` portrait BMP gate (4 snapshots), and `pio run -e x4c` (Flash `< 75.0%`, RAM `<= 85.0%`).
+- [ ] `cppcheck`, strict `-Werror` + ASan/UBSan host suites (including `StudyLog`, multi-cloze, leech/suspend, `StudyLog` fault injection, midnight session partitioning, and New Year/month/leap/week rollover), `480×800` portrait BMP gate (4 snapshots), and `pio run -e x4c` (Flash `< 75.0%`, RAM `<= 85.0%`).
 
 ## On-Device Hardware Verification (Xteink X4 Classic)
 
 ### Boot, Polarity & `01..05` Home Front Page
-- [ ] Boot splash renders `v2.3.5 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
+- [ ] Boot splash renders `v2.3.6 // FIRMWARE BOOT` in both `Paper Classic` and `Night Ink`.
 - [ ] Home & OS top bars are optically vertically centered (cap-height aligned to bar midline for title, streak flame, clock, pill badges, and battery glyph).
 - [ ] `Activity::PolarityMode` cleanly switches between `HardwareInvert`, `NativePalette`, and `FramebufferInvert` with zero double-inversion across all screens and popups.
 - [ ] Header shows `X4C // OS` left, NO floating center `3D` token, live `HH:MM` + crisp 3-segment battery meter + percentage right.
@@ -29,11 +29,12 @@
 ### `01 BOOKS`, Reader, `02 NEWS`, `03 STUDY`, `04 STATS`, `05 SYSTEM`
 - [ ] `01 BOOKS` 3D Shelf <-> 5-Tab Index switches in 1 tap; `Back` from either returns straight to Home.
 - [ ] Classic boxed Reader timer pill (`0m` / `12m | ~1h 18m`) sits cleanly at `y=4` with a tight 4px gap; Focus Mode hides pill and reclaims full book margin; `0` page-turn SD writes.
+- [ ] Reading past midnight (e.g., `23:30 -> 00:20` on `12/31 -> 01/01`) shows total session time (`+50m`) with per-day split (`12/31 30m · 01/01 20m`), credits each day's time/pages and daily goal accurately, clears old year buckets on `01/01`, and refreshes Home live if open across midnight.
 - [ ] Hold `Left` (`0.65s`) captures Quick Highlight with `HL UNDONE` undo.
 - [ ] `03 STUDY` shows live SM-2 v1.5 interval previews (`Ag/Hd/Gd/Es`), masks multiple `{{c1::...}}`/`{{c2::...}}` clozes cleanly, displays `LEECH` badge at `>= 8` lapses, supports optional **Auto-Suspend Leeches** (Hold `Page Forward` in `Deck Settings`), displays live `flag`/`weak`/`susp` counts on `DECK // MODE` & `DECK // OPTIONS`, suspends on Hold `Page Forward` (`650ms`) without toggling flag on release, and restores via `DECK // OPTIONS -> 6. Unsuspend Cards`.
 - [ ] Grading cards writes real telemetry to `/inkcards/state/study_log.rev` (`STLG v1`, `176 B`), and `Page Back` undo restores both `.rev`, auto-suspend flag, and `study_log.rev`.
-- [ ] `04 STATS` cycles `WEEK`, `30D`, `YEAR`, `BOOKS`, `CARDS` and returns to caller (`Home` or `STUDY`); `BOOKS` cycles `TIME`/`RATE`/`RECENT` sort on Hold `Next`; `CARDS` reflects real `STLG v1` streak, retention, reviews, study time, `A/H/G/E` bar, and 7-day study activity.
-- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.3.5`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
+- [ ] `04 STATS` opens immediately with real `WEEK`/`30D`/`YEAR`/`BOOKS`/`CARDS` data (never zeroed until `CARDS`), cycles all 5 tabs and returns to caller (`Home` or `STUDY`); `BOOKS` cycles `TIME`/`RATE`/`RECENT` sort on Hold `Next`; `CARDS` reflects real `STLG v1` streak, retention, reviews, study time, `A/H/G/E` bar, and 7-day study activity.
+- [ ] `05 SYSTEM` lists all 13 items (`File Transfer` .. `User Manual`, `Highlights`, `Field Notes`, `Ratings Log`, `Device & Network`); `07 Clock` opens the unified Clock Hub; `Clock`, `About`, and `Status Bar` use the `44px` `SYS // ...` header; `Diagnostics` shows `V2.3.6`, real `P`/`F` refresh counters, and recursive `/Fonts` count.
 - [ ] **USB Drive**: unplugging the USB cable exits automatically within ~1 s (VBUS debounce), Hold `Back` (`650ms`) safely disconnects while connected, and returning to Home performs a clean refresh with no leftover `"USB Drive"` ghosting.
 - [ ] `05 SYSTEM -> Device & Network` opens `General`, `Library`, and `Network` popups cleanly in both Paper Classic and Night Ink.
 - [ ] Home Quick Command `Sleep Now` enters real deep sleep and preserves `QUICK_RESUME` / `TRANSPARENT_*` sleep frames.

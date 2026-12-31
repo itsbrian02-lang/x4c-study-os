@@ -703,6 +703,7 @@ void HomeActivity::onEnter() {
                                  ? rs.dailyGoalMinutes
                                  : inkcards::kDefaultDailyGoalMinutes;
     }
+    lastLoadedEpochDay = today;
     homeMorningEdReady = scanMorningEditionReady();
 
     // Per-book reading time lookup from books_stats.rev (BKLD v2) + omnibus sub-book title.
@@ -794,8 +795,33 @@ void HomeActivity::loop() {
     struct tm clk = {};
     if (halClock.localTime(clk) && clk.tm_year >= 120) {
       const int curMin = clk.tm_hour * 60 + clk.tm_min;
+      const uint32_t curDay = inkcards::epochDayFromCivil(clk.tm_year + 1900, clk.tm_mon + 1, clk.tm_mday);
       if (lastRenderedClockMinute >= 0 && curMin != lastRenderedClockMinute) {
         lastRenderedClockMinute = curMin;
+        if (curDay >= 10000u && lastLoadedEpochDay != 0u && curDay > lastLoadedEpochDay) {
+          inkcards::ReadingStats rs;
+          if (x4c::loadReadingStats(rs)) {
+            const uint32_t effDay = rs.resolveEffectiveDay(curDay);
+            if (effDay != 0u && rs.lastReadDay != 0u && effDay > rs.lastReadDay) {
+              rs.rolloverToDay(effDay);
+            }
+            homeStreakDays = rs.streakDays;
+            homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
+            homeBooksFinished = rs.booksFinished;
+            homeTotalMinutes = rs.totalMinutes;
+            homeTodayPages = rs.todayPages;
+            homeTotalPages = rs.totalPages;
+            homeTodayMinutes = rs.todayMinutes;
+            homeDailyGoalMinutes = rs.dailyGoalMinutes >= inkcards::kMinDailyGoalMinutes
+                                       ? rs.dailyGoalMinutes
+                                       : inkcards::kDefaultDailyGoalMinutes;
+            lastLoadedEpochDay = effDay;
+          } else {
+            lastLoadedEpochDay = curDay;
+          }
+        } else if (lastLoadedEpochDay == 0u && curDay >= 10000u) {
+          lastLoadedEpochDay = curDay;
+        }
         requestUpdate();
       }
     }
@@ -878,12 +904,13 @@ void HomeActivity::loop() {
         if (x4c::batteryAllowsWrite()) {
           inkcards::ReadingStats rs;
           (void)x4c::loadReadingStats(rs);
-          (void)rs.advanceManualDay();
+          const uint32_t nextDay = rs.advanceManualDay();
           if (x4c::saveReadingStats(rs)) {
             homeStreakDays = rs.streakDays;
             homeBestStreakDays = rs.bestStreakDays > rs.streakDays ? rs.bestStreakDays : rs.streakDays;
             homeTodayMinutes = rs.todayMinutes;
             homeTodayPages = rs.todayPages;
+            lastLoadedEpochDay = nextDay;
           }
         }
         quickCmdOpen = false;

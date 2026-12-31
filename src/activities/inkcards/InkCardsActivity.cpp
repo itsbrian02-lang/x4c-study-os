@@ -239,6 +239,7 @@ void InkCardsActivity::onEnter() {
   suppressStatsConfirmRelease = false;
   statsBookSort = 0u;
   statsFromHome = false;
+  globalStatsLoaded = false;
   (void)x4c::loadStudyLog(studyLog);
   uiThemeId = 1u;
   {
@@ -265,7 +266,8 @@ void InkCardsActivity::onEnter() {
     s_openReadingStatsFromHome = false;
     statsTab = 0u;  // default to WEEK on unified 5-tab STATS
     statsBookSel = 0;
-    globalStatsLoaded = false;
+    computeGlobalStats();
+    globalStatsLoaded = true;
     show(Screen::Stats);
   } else {
     show(Screen::Decks);
@@ -603,7 +605,10 @@ void InkCardsActivity::computeGlobalStats() {
     if (reader.open() && reader.cardCount() > 0u) {
       inkcards::ReviewStore st;
       (void)loadReviewStoreWithBak(statePath(d.filename), st);
-      if (st.streakDays > globalStats.maxStreak) globalStats.maxStreak = st.streakDays;
+      if (st.streakDays > globalStats.maxStreak &&
+          (st.lastReviewDay == 0u || day <= st.lastReviewDay || (day - st.lastReviewDay) <= 1u)) {
+        globalStats.maxStreak = st.streakDays;
+      }
       if (st.lastReviewDay != 0u && day >= st.lastReviewDay) {
         const uint32_t age = day - st.lastReviewDay;
         const uint32_t activeDays = st.streakDays > 0u ? st.streakDays : 1u;
@@ -858,7 +863,8 @@ void InkCardsActivity::advanceDay() {
   const uint32_t r = rtcToday();
   if (r == 0) {
     const uint32_t previousDay = config.clocklessDay;
-    config.clocklessDay = std::max(config.clocklessDay, store.lastReviewDay) + 1;
+    const uint32_t base = std::max(config.clocklessDay, store.lastReviewDay);
+    if (base < 0xFFFFFFFFu) config.clocklessDay = base + 1u;
     if (!saveConfig()) {
       config.clocklessDay = previousDay;
       return fail("Day not saved. Check battery and SD card.");
@@ -866,7 +872,7 @@ void InkCardsActivity::advanceDay() {
     dayOverride = 0;
   } else {
     const uint32_t base = std::max(effectiveDay(), store.lastReviewDay);
-    dayOverride = base + 1;
+    dayOverride = (base < 0xFFFFFFFFu) ? (base + 1u) : base;
   }
   hasUndo = false;
   refreshModeStats();
@@ -956,15 +962,13 @@ void InkCardsActivity::loop() {
       statsFromHome = false;
       statsTab = 4u;  // CARDS tab when opened from 03 STUDY
       statsBookSel = 0;
-      if (!globalStatsLoaded) {
-        computeGlobalStats();
-        globalStatsLoaded = true;
-      }
+      computeGlobalStats();
+      globalStatsLoaded = true;
       return show(Screen::Stats);
     }
     if (screen == Screen::Stats) {
       statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
-      if (statsTab == 4u && !globalStatsLoaded) {
+      if (!globalStatsLoaded) {
         computeGlobalStats();
         globalStatsLoaded = true;
       }
@@ -1101,7 +1105,7 @@ void InkCardsActivity::loop() {
       } else {
         statsTab = (statsTab == 4u) ? 0u : 4u;
       }
-      if (statsTab == 4u && !globalStatsLoaded) {
+      if (!globalStatsLoaded) {
         computeGlobalStats();
         globalStatsLoaded = true;
       }
@@ -1333,7 +1337,7 @@ void InkCardsActivity::render(RenderLock&&) {
     const int colW = innerW / 7;
     static const char* const kDowNames[7] = {"S", "M", "T", "W", "T", "F", "S"};
     const uint32_t effToday = effectiveDay();
-    const int todayDowIdx = (effToday >= 10000u) ? static_cast<int>((effToday + 4u) % 7u) : 6;
+    const int todayDowIdx = (effToday >= 10000u) ? static_cast<int>(((effToday % 7u) + 4u) % 7u) : 6;
     for (int d = 0; d < 7; ++d) {
       const int dow = (todayDowIdx - (6 - d) + 7) % 7;
       const char* dLbl = kDowNames[dow];
@@ -1492,16 +1496,21 @@ void InkCardsActivity::render(RenderLock&&) {
         uint32_t wkMins = 0u;
         uint32_t wkPages = 0u;
         int todayDow = -1;
-        if (readingStats.lastReadDay > 0u) {
-          todayDow = static_cast<int>((readingStats.lastReadDay + 4u) % 7u);
-          for (int wSlot = 0; wSlot <= todayDow; ++wSlot) {
-            const int daysAgo = todayDow - wSlot;
-            const int histIdx = 29 - daysAgo;
-            const uint32_t wm = readingStats.minsForDaysAgo(static_cast<uint32_t>(daysAgo));
-            weekMins[wSlot] = wm;
-            wkMins += wm;
-            if (histIdx >= 0 && histIdx < 30) {
-              wkPages += static_cast<uint32_t>(readingStats.pagesPerDay30[static_cast<size_t>(histIdx)]);
+        const uint32_t anchorDay = readingStats.lastReadDay > 0u
+                                       ? readingStats.lastReadDay
+                                       : readingStats.resolveEffectiveDay(effectiveDay());
+        if (anchorDay > 0u && (readingStats.lastReadDay > 0u || anchorDay >= 10000u)) {
+          todayDow = static_cast<int>(((anchorDay % 7u) + 4u) % 7u);
+          if (readingStats.lastReadDay > 0u) {
+            for (int wSlot = 0; wSlot <= todayDow; ++wSlot) {
+              const int daysAgo = todayDow - wSlot;
+              const int histIdx = 29 - daysAgo;
+              const uint32_t wm = readingStats.minsForDaysAgo(static_cast<uint32_t>(daysAgo));
+              weekMins[wSlot] = wm;
+              wkMins += wm;
+              if (histIdx >= 0 && histIdx < 30) {
+                wkPages += static_cast<uint32_t>(readingStats.pagesPerDay30[static_cast<size_t>(histIdx)]);
+              }
             }
           }
         }

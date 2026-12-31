@@ -24,7 +24,7 @@ uint32_t satAddU32(uint32_t cur, uint32_t add) {
 
 // Day-of-week index for a Unix epoch day (1970-01-01 = Thursday = 4):
 // 0 = Sunday, 1 = Monday, ..., 6 = Saturday.
-size_t weekBucket(uint32_t epochDay) { return static_cast<size_t>((epochDay + 4u) % 7u); }
+size_t weekBucket(uint32_t epochDay) { return static_cast<size_t>(((epochDay % 7u) + 4u) % 7u); }
 
 // Distinct Gregorian calendar month bucket: Jan=0, Feb=1, ..., Dec=11.
 size_t yearBucket(uint32_t day) {
@@ -297,7 +297,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
       pagesPerDay30[i] = 0u;
     }
     for (uint32_t k = 1u; k <= delta; ++k) {
-      minsPerDay30[(lastReadDay + k) % 30u] = 0u;
+      minsPerDay30[((lastReadDay % 30u) + (k % 30u)) % 30u] = 0u;
     }
   }
   monthlyMinutes = rollingMonthlyMinutes();
@@ -331,6 +331,7 @@ void ReadingStats::rolloverToDay(uint32_t todayDay) {
 
 uint32_t ReadingStats::advanceManualDay() {
   const uint32_t base = std::max(lastKnownEpochDay, lastReadDay);
+  if (base == 0xFFFFFFFFu) return base;
   const uint32_t nextDay = base + 1u;
   const bool metGoalOnCurrentDay = goalMetToday();
   rolloverToDay(nextDay);
@@ -432,6 +433,180 @@ void ReadingStats::recordSession(uint32_t todayDay, uint32_t pagesRead, uint32_t
                                  bool bookFinished) {
   const uint32_t cappedMins = minutesRead > (0xFFFFFFFFu / 60u) ? (0xFFFFFFFFu / 60u) : minutesRead;
   recordSessionSeconds(todayDay, pagesRead, cappedMins * 60u, bookTitle, progressPercent, bookFinished);
+}
+
+size_t ReadingStats::splitSessionByLocalMidnight(uint32_t startDay, uint32_t startSecOfDay,
+                                                 uint32_t totalSeconds, uint32_t totalPages,
+                                                 SessionDaySegment out[kMaxSessionSegments]) {
+  if (out == nullptr) return 0u;
+  for (size_t i = 0u; i < kMaxSessionSegments; ++i) out[i] = SessionDaySegment{};
+  if (totalSeconds == 0u && totalPages == 0u) return 0u;
+  if (startDay == 0u || startSecOfDay >= kSecondsPerDay || totalSeconds == 0u) {
+    out[0] = SessionDaySegment{startDay, totalSeconds, totalPages};
+    return 1u;
+  }
+
+  size_t count = 0u;
+  uint32_t curDay = startDay;
+  uint32_t secOfDay = startSecOfDay;
+  uint32_t rem = totalSeconds;
+  while (rem > 0u) {
+    const uint32_t avail = kSecondsPerDay - secOfDay;
+    const uint32_t take = rem < avail ? rem : avail;
+    if (count < kMaxSessionSegments) {
+      out[count] = SessionDaySegment{curDay, take, 0u};
+      ++count;
+    } else {
+      // Fold overflow middle days into slot [kMaxSessionSegments - 2] so startDay & final day stay intact.
+      out[kMaxSessionSegments - 2u].seconds = satAddU32(out[kMaxSessionSegments - 2u].seconds,
+                                                        out[kMaxSessionSegments - 1u].seconds);
+      out[kMaxSessionSegments - 1u] = SessionDaySegment{curDay, take, 0u};
+    }
+    rem -= take;
+    if (rem > 0u) {
+      if (curDay == 0xFFFFFFFFu) {
+        out[count - 1u].seconds = satAddU32(out[count - 1u].seconds, rem);
+        break;
+      }
+      ++curDay;
+      secOfDay = 0u;
+    }
+  }
+
+  assignPagesByDay(out, count, nullptr, 0u, totalPages);
+  return count;
+}
+
+void ReadingStats::assignPagesByDay(SessionDaySegment* segs, size_t segCount,
+                                    const SessionDaySegment* dayPages, size_t dayPageCount,
+                                    uint32_t totalPages) {
+  if (segs == nullptr || segCount == 0u) return;
+  for (size_t i = 0u; i < segCount; ++i) segs[i].pages = 0u;
+  if (totalPages == 0u) return;
+  if (segCount == 1u) {
+    segs[0].pages = totalPages;
+    return;
+  }
+
+  if (dayPages != nullptr && dayPageCount > 0u) {
+    uint32_t assigned = 0u;
+    for (size_t p = 0u; p < dayPageCount; ++p) {
+      const uint32_t dp = dayPages[p].epochDay;
+      const uint32_t cnt = dayPages[p].pages;
+      if (cnt == 0u) continue;
+      size_t target = segCount - 1u;
+      if (dp <= segs[0].epochDay) {
+        target = 0u;
+      } else if (dp >= segs[segCount - 1u].epochDay) {
+        target = segCount - 1u;
+      } else {
+        target = 0u;
+        for (size_t s = 0u; s < segCount; ++s) {
+          if (segs[s].epochDay <= dp) target = s;
+          else break;
+        }
+      }
+      segs[target].pages = satAddU32(segs[target].pages, cnt);
+      assigned = satAddU32(assigned, cnt);
+    }
+    if (assigned < totalPages) {
+      segs[segCount - 1u].pages = satAddU32(segs[segCount - 1u].pages, totalPages - assigned);
+    } else if (assigned > totalPages) {
+      uint32_t excess = assigned - totalPages;
+      for (size_t s = segCount; s > 0u && excess > 0u; --s) {
+        const uint32_t drop = std::min(segs[s - 1u].pages, excess);
+        segs[s - 1u].pages -= drop;
+        excess -= drop;
+      }
+    }
+    return;
+  }
+
+  uint64_t totalSecs = 0u;
+  for (size_t i = 0u; i < segCount; ++i) totalSecs += segs[i].seconds;
+  if (totalSecs == 0u) {
+    segs[segCount - 1u].pages = totalPages;
+    return;
+  }
+  uint32_t assigned = 0u;
+  for (size_t i = 0u; i < segCount; ++i) {
+    if (i + 1u == segCount) {
+      segs[i].pages = totalPages - assigned;
+    } else {
+      const uint32_t share = static_cast<uint32_t>((static_cast<uint64_t>(totalPages) * segs[i].seconds) / totalSecs);
+      segs[i].pages = share;
+      assigned += share;
+    }
+  }
+}
+
+SessionRecordSummary ReadingStats::recordSessionSegments(const SessionDaySegment* segs, size_t segCount,
+                                                         const char* bookTitle, uint8_t progressPercent,
+                                                         bool bookFinished) {
+  SessionRecordSummary sum;
+  if (segs == nullptr || segCount == 0u) return sum;
+
+  const size_t lastIdx = segCount - 1u;
+  const uint32_t finalDay = segs[lastIdx].epochDay;
+  for (size_t i = 0u; i < segCount; ++i) {
+    const SessionDaySegment& seg = segs[i];
+    const bool isLast = (i == lastIdx);
+    const uint8_t segPct = isLast ? progressPercent : lastBookPercent;
+    const bool segFin = isLast ? bookFinished : false;
+    const uint32_t minsBefore = totalMinutes;
+    recordSessionSeconds(seg.epochDay, seg.pages, seg.seconds, bookTitle, segPct, segFin);
+    const uint32_t credited = totalMinutes >= minsBefore ? (totalMinutes - minsBefore) : 0u;
+
+    sum.totalSeconds = satAddU32(sum.totalSeconds, seg.seconds);
+    sum.totalPages = satAddU32(sum.totalPages, seg.pages);
+    sum.totalCreditedMinutes = satAddU32(sum.totalCreditedMinutes, credited);
+    if (seg.seconds > 0u || seg.pages > 0u) {
+      if (sum.dayCount == 0u) sum.firstDay = seg.epochDay;
+      if (sum.dayCount < 0xFFu && (sum.dayCount == 0u || seg.epochDay != sum.lastDay)) {
+        ++sum.dayCount;
+      }
+      sum.lastDay = seg.epochDay;
+    }
+    if (isLast || seg.epochDay == finalDay) {
+      sum.lastDaySeconds = satAddU32(sum.lastDaySeconds, seg.seconds);
+      sum.lastDayCreditedMinutes = satAddU32(sum.lastDayCreditedMinutes, credited);
+    } else {
+      sum.priorDaysSeconds = satAddU32(sum.priorDaysSeconds, seg.seconds);
+      sum.priorDaysCreditedMinutes = satAddU32(sum.priorDaysCreditedMinutes, credited);
+    }
+  }
+  sum.crossedMidnight = (sum.dayCount >= 2u && sum.priorDaysSeconds > 0u && sum.lastDaySeconds > 0u);
+  return sum;
+}
+
+std::string ReadingStats::formatSessionSplit(const SessionRecordSummary& summary, uint32_t totalSessionMinutes) {
+  if (!summary.crossedMidnight) return "";
+  auto fmtMmDd = [](uint32_t epochDay) -> std::string {
+    int y = 0, m = 0, d = 0;
+    civilFromEpochDay(epochDay, y, m, d);
+    char buf[6] = {
+        static_cast<char>('0' + ((m / 10) % 10)),
+        static_cast<char>('0' + (m % 10)),
+        '/',
+        static_cast<char>('0' + ((d / 10) % 10)),
+        static_cast<char>('0' + (d % 10)),
+        '\0',
+    };
+    return std::string(buf);
+  };
+
+  uint32_t priorMins = summary.priorDaysSeconds / 60u;
+  uint32_t lastMins = summary.lastDaySeconds / 60u;
+  if (priorMins + lastMins < totalSessionMinutes) {
+    const uint32_t priorRem = summary.priorDaysSeconds % 60u;
+    const uint32_t lastRem = summary.lastDaySeconds % 60u;
+    if (priorRem >= lastRem) ++priorMins;
+    else ++lastMins;
+  }
+  const std::string priorDur = priorMins == 0u ? std::string("<1m") : formatDuration(priorMins);
+  const std::string lastDur = lastMins == 0u ? std::string("<1m") : formatDuration(lastMins);
+  const std::string leftDate = fmtMmDd(summary.firstDay) + (summary.dayCount > 2u ? "+" : "");
+  return leftDate + " " + priorDur + " \xC2\xB7 " + fmtMmDd(summary.lastDay) + " " + lastDur;
 }
 
 namespace {

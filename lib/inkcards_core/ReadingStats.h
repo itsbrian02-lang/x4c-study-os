@@ -54,6 +54,27 @@ constexpr size_t kReadingStatsPayloadSize = 316u;
 constexpr size_t kReadingStatsTotalSize = 320u;
 constexpr uint16_t kDefaultDailyGoalMinutes = 60u;
 constexpr uint16_t kMinDailyGoalMinutes = 15u;
+constexpr size_t kMaxSessionSegments = 8u;
+
+struct SessionDaySegment {
+  uint32_t epochDay = 0u;
+  uint32_t seconds = 0u;
+  uint32_t pages = 0u;
+};
+
+struct SessionRecordSummary {
+  uint32_t totalSeconds = 0u;
+  uint32_t totalPages = 0u;
+  uint32_t totalCreditedMinutes = 0u;
+  uint32_t firstDay = 0u;
+  uint32_t lastDay = 0u;
+  uint32_t priorDaysSeconds = 0u;
+  uint32_t lastDaySeconds = 0u;
+  uint32_t priorDaysCreditedMinutes = 0u;
+  uint32_t lastDayCreditedMinutes = 0u;
+  uint8_t dayCount = 0u;
+  bool crossedMidnight = false;
+};
 
 struct ReadingStats {
   uint16_t booksStarted = 0u;
@@ -91,6 +112,17 @@ struct ReadingStats {
   void recordSessionSeconds(uint32_t todayDay, uint32_t pagesRead, uint32_t secondsRead,
                             const char* bookTitle, uint8_t progressPercent,
                             bool bookFinished);
+  SessionRecordSummary recordSessionSegments(const SessionDaySegment* segs, size_t segCount,
+                                             const char* bookTitle, uint8_t progressPercent,
+                                             bool bookFinished);
+
+  static size_t splitSessionByLocalMidnight(uint32_t startDay, uint32_t startSecOfDay,
+                                            uint32_t totalSeconds, uint32_t totalPages,
+                                            SessionDaySegment out[kMaxSessionSegments]);
+  static void assignPagesByDay(SessionDaySegment* segs, size_t segCount,
+                               const SessionDaySegment* dayPages, size_t dayPageCount,
+                               uint32_t totalPages);
+  static std::string formatSessionSplit(const SessionRecordSummary& summary, uint32_t totalSessionMinutes);
 
   uint32_t weeklyPages() const;
   uint32_t weeklyMinutes() const;
