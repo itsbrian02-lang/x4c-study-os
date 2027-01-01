@@ -1,6 +1,10 @@
-# X4C Study OS v2.6.4 — Owner's Guide
+# X4C Study OS v2.6.5 — Owner's Guide
 
-Welcome to **X4C Study OS v2.6.4** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.6.5** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.6.5
+
+- **Clean Shelf Recents & 0% Auto-Removal**: Opening a book and backing out without turning a page—or returning an active book back to `spine 0, 0%`—automatically removes it from your Home/Shelf recent books list (`RECENT_BOOKS`) and updates `openEpubPath`.
 
 ## What's New in v2.6.4
 
@@ -273,7 +277,7 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Unified Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time` with hold-to-repeat `420ms`/`120ms`, and `Sync Now (NTP)`).
-8. **Diagnostics** — Firmware version (`V2.6.4`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V2.6.5`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
 11. **Ratings Log** — Rated and finished books (including individual completed omnibus parts) cached from `BookLedger` with inline 1–5★ rating, clear, per-volume time tracking (`~` marks a proportional legacy estimate), and quick `Open` / `Inspect Book`.
