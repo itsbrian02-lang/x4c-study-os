@@ -47,8 +47,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.6.6";
-const char kVersionUpper[] = "v2.6.6";
+const char kVersionStr[] = "v2.6.7";
+const char kVersionUpper[] = "v2.6.7";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
