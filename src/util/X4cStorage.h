@@ -9,6 +9,7 @@
 #include <ReadingStats.h>
 #include <StudyLog.h>
 #include <SystemPrefs.h>
+#include <YearCache.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,7 @@ constexpr char kNewsSeenPath[] = "/inkcards/state/news_seen.txt";
 constexpr char kNewsSeenBak[] = "/inkcards/state/news_seen.txt.bak";
 constexpr char kUpNextPath[] = "/inkcards/state/up_next.txt";
 constexpr char kUpNextBak[] = "/inkcards/state/up_next.txt.bak";
+constexpr char kDemoModeFlagPath[] = "/inkcards/state/demo_mode.flag";
 
 // Reset HalFile without calling HalFile::close() (avoids impl==nullptr assert & double-close).
 inline void safeClose(HalFile& f) {
@@ -64,6 +66,10 @@ class HalByteWriter final : public inkcards::ByteWriter {
 };
 
 bool batteryAllowsWrite();
+bool isDemoMode();
+bool setDemoMode(bool enabled);
+void refreshDemoModeFromSd();
+
 bool readFileAll(const char* tag, const char* path, std::vector<uint8_t>& out, size_t maxBytes);
 bool writeAtomicVerified(const char* tag, const char* path, const char* bakPath, const uint8_t* data, size_t len,
                          bool (*verifyFn)(inkcards::ByteReader&) = nullptr, bool checkBattery = true);
@@ -82,6 +88,12 @@ bool saveBookLedger(const inkcards::BookLedger& ledger);
 
 bool loadStudyLog(inkcards::StudyLog& out, bool* outUsedBackup = nullptr);
 bool saveStudyLog(const inkcards::StudyLog& log);
+
+std::string yearCachePath(uint16_t year);
+std::string yearCacheBakPath(uint16_t year);
+bool loadYearCache(uint16_t year, inkcards::YearCache& out, bool* outUsedBackup = nullptr);
+bool saveYearCache(const inkcards::YearCache& yc);
+bool listCachedYears(std::vector<uint16_t>& outYears);
 
 bool loadUpNextQueue(std::vector<std::string>& outPaths);
 bool saveUpNextQueue(const std::vector<std::string>& paths);

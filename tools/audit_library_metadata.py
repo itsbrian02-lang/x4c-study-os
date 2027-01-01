@@ -40,6 +40,11 @@ FIXES: dict[str, dict[str, str]] = {
     "Economics/The Black Swan - Nassim Nicholas Taleb.epub": {
         "subject": "Economics",
     },
+    "Economics/The Wealth of Nations - Adam Smith.epub": {
+        "title": "The Wealth of Nations",
+        "creator": "Adam Smith",
+        "subject": "Economics",
+    },
     "Economics/Why Nations Fail - Daron Acemoglu.epub": {
         "subject": "Economics",
     },

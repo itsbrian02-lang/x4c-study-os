@@ -50,6 +50,7 @@ class HomeActivity final : public Activity {
   uint32_t homeTodayMinutes = 0u;
   uint16_t homeDailyGoalMinutes = 60u;
   uint8_t homeSleepPolarityMode = 0u;  // 0=CYCLE, 1=PIN
+  bool homeDemoMode = false;
   bool quickCmdOpen = false;
   int quickCmdSel = 0;
   bool quickCmdSuppressRelease = false;

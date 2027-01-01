@@ -161,6 +161,7 @@ bool verifyRawProbeCrc(inkcards::ByteReader& r) {
 }
 
 void markMorningEditionSeen(const std::string& iso) {
+  if (x4c::isDemoMode()) return;
   if (!x4c::isValidIsoDate(iso)) return;
   std::vector<uint8_t> raw;
   std::string curSeen;

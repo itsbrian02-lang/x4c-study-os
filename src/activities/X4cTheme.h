@@ -140,6 +140,10 @@ void drawTitleOnBookPlate(const GfxRenderer& r, const char* title, int centerX, 
 constexpr uint32_t kBookEditionCount = 6u;
 const char* bookPlatePath(bool isNight, bool isShelf, uint32_t bookHash);
 const char* spinePlatePath(bool isNight, uint32_t bookHash);
+// Home grow room progression helpers (5 stages 0..4 mapped to active book reading progress %).
+int growStageForProgress(int progressPct);
+const char* growPlatePath(bool isNight, int stage);
+void warmGrowPlate(bool isNight, int stage);
 bool bookPlateUsesBlackTitle(uint32_t bookHash);
 struct BookPlateTitleBed {
   int cx;

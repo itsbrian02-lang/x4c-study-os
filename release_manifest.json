@@ -1,7 +1,7 @@
 {
-  "version": "v2.6.2",
-  "generatedAt": "2026-12-31T19:44:04.302934+00:00",
-  "baseCommit": "054cbf8",
+  "version": "v2.6.3",
+  "generatedAt": "2027-01-01T05:46:56.256377+00:00",
+  "baseCommit": "b82b388",
   "sleepSlots": 12,
   "rollbackFirmware": {
     "tag": "v9.5",
@@ -12,12 +12,12 @@
     "runUrl": "https://github.com/itsbrian02-lang/x4c-study-os/actions/runs/51969184278"
   },
   "sourceAudit": {
-    "filesScanned": 55,
-    "safeCloseCalls": 120,
+    "filesScanned": 57,
+    "safeCloseCalls": 123,
     "rawCloseCalls": 0,
     "largeBuffers": 0,
     "deadHooks": 0,
-    "treeSha256": "5e9d1e3303070cf2ad43b6f9d5dd77c88616fb1652ddc1df4fe4bef6b26b976c"
+    "treeSha256": "89aea5c70046a7ff15faed9a78956a4065a4f10ae84d515eb0a98d2e778c4433"
   },
   "sdScreensaversDark": {
     "slot1.bin": {
@@ -72,6 +72,26 @@
       "bytes": 5248,
       "sha256": "1adc1e0df89e9da205ffdcc04ac45bf2f7354379f1b6545c41def91aea785148"
     },
+    "grow_0.bin": {
+      "bytes": 7952,
+      "sha256": "f1edaedc62f7dfbf43a06278d089f6e719fe96f63170e717b3916432a1d1e612"
+    },
+    "grow_1.bin": {
+      "bytes": 7952,
+      "sha256": "e8d6eef7b58025d2cadf6654a64c410b1a9ea74e72c6d4a35cc3a682fb020917"
+    },
+    "grow_2.bin": {
+      "bytes": 7952,
+      "sha256": "3ccb8142f8963f6741949897cb8b12123669718490c4623c8f22670958deb2d0"
+    },
+    "grow_3.bin": {
+      "bytes": 7952,
+      "sha256": "ce6b7b78c0127cbda2ebf57948a087a186cee6683d1cd82a76d7cea15d5770f4"
+    },
+    "grow_4.bin": {
+      "bytes": 7952,
+      "sha256": "e1aa2bd6cd4b5e633b16b27e6b52c1de76cec44ef2faa208c02225d2fc1e1bbc"
+    },
     "home_book.bin": {
       "bytes": 4256,
       "sha256": "e1222405cf18ee2c6d25ea8c7389ecb031bdba10c6816ae0b49c2fec8b6069d9"
@@ -98,7 +118,7 @@
     },
     "home_leaf.bin": {
       "bytes": 7952,
-      "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
+      "sha256": "e1aa2bd6cd4b5e633b16b27e6b52c1de76cec44ef2faa208c02225d2fc1e1bbc"
     },
     "morning_paper.bin": {
       "bytes": 34048,
@@ -168,11 +188,11 @@
   "sdHomeLeaf": {
     "dark": {
       "bytes": 7952,
-      "sha256": "82f9cea1df25c81951ec94cf07fc514b56a9932482de475132f10a5ce69f7d41"
+      "sha256": "e1aa2bd6cd4b5e633b16b27e6b52c1de76cec44ef2faa208c02225d2fc1e1bbc"
     },
     "light": {
       "bytes": 7952,
-      "sha256": "43382dfe5fab9b34477c38b13eda06aa4e707f681e1c1f3383e6b13ef49f47bd"
+      "sha256": "99cf3df9d43fc19e2df115f5abf8007d4a38f634bdffabe93f8640fd252fd1e7"
     }
   },
   "refsheets": {
@@ -195,8 +215,8 @@
   },
   "docs": {
     "inkcards/docs/user_manual.epub": {
-      "bytes": 36697,
-      "sha256": "117ae8f87624f33fd5e038a77fd05e053eb2b505b8d60dce24381c1b752c7e5b"
+      "bytes": 38371,
+      "sha256": "e6b80769d3dee3a6e613b83dff7472fb59643bbbe593ab833eb52bf1cb27d7ab"
     }
   },
   "fontsManifest": "dist/sd_assets/fonts/manifest.json",

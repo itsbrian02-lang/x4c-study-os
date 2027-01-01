@@ -47,8 +47,8 @@ std::string truncateToWidthUtf8(const GfxRenderer& r, int fontId, const char* sr
 
 }  // namespace
 
-const char kVersionStr[] = "v2.6.2";
-const char kVersionUpper[] = "v2.6.2";
+const char kVersionStr[] = "v2.6.3";
+const char kVersionUpper[] = "v2.6.3";
 
 void noteDisplayRefresh(bool full) {
   if (full) {
@@ -1159,7 +1159,7 @@ struct CachedPlate {
   uint32_t size = 0u;
 };
 
-constexpr size_t kMaxCachedPlates = 36u;
+constexpr size_t kMaxCachedPlates = 42u;
 std::vector<CachedPlate>& plateCache() {
   static std::vector<CachedPlate> cache;
   return cache;
@@ -1924,6 +1924,43 @@ const char* spinePlatePath(bool isNight, uint32_t bookHash) {
 bool bookPlateUsesBlackTitle(uint32_t bookHash) {
   const uint32_t v = bookHash % kBookEditionCount;
   return v == 1u || v == 5u;
+}
+
+int growStageForProgress(int progressPct) {
+  if (progressPct <= 0) return 0;
+  if (progressPct < 25) return 1;
+  if (progressPct < 50) return 2;
+  if (progressPct < 75) return 3;
+  return 4;
+}
+
+const char* growPlatePath(bool isNight, int stage) {
+  const int s = std::max(0, std::min(4, stage));
+  if (isNight) {
+    switch (s) {
+      case 0: return "/screensavers/grow_0.bin";
+      case 1: return "/screensavers/grow_1.bin";
+      case 2: return "/screensavers/grow_2.bin";
+      case 3: return "/screensavers/grow_3.bin";
+      default: return "/screensavers/grow_4.bin";
+    }
+  }
+  switch (s) {
+    case 0: return "/screensavers/light/grow_0.bin";
+    case 1: return "/screensavers/light/grow_1.bin";
+    case 2: return "/screensavers/light/grow_2.bin";
+    case 3: return "/screensavers/light/grow_3.bin";
+    default: return "/screensavers/light/grow_4.bin";
+  }
+}
+
+void warmGrowPlate(bool isNight, int stage) {
+#if defined(ESP_PLATFORM) && defined(BOARD_HAS_PSRAM)
+  (void)fetchCachedPlate(growPlatePath(isNight, stage), 28u * 284u);
+#else
+  (void)isNight;
+  (void)stage;
+#endif
 }
 
 BookPlateTitleBed homeBookTitleBed(uint32_t coverHash) {

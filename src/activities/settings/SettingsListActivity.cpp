@@ -25,23 +25,24 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr int kSystemRowH = 52;
-// X4C OS SYS // SYSTEM (12 items; device, files, notes/ratings, more sections):
+// X4C OS SYS // SYSTEM (13 items; device, files, notes/ratings, more sections, demo mode):
 // 01 File Transfer, 02 File Browser, 03 Display & Theme, 04 Reader, 05 Controls,
 // 06 Sleep Art (12 Slots), 07 Clock, 08 Diagnostics, 09 User Manual,
-// 10 Field Notes, 11 Ratings Log, 12 Device & Network
+// 10 Field Notes, 11 Ratings Log, 12 Device & Network, 13 Demo Mode
 constexpr const char* kSysLabels[SettingsListActivity::kSystemMenuCount] = {
-    "File Transfer",        "File Browser", "Display & Theme", "Reader",      "Controls",
-    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual", "Field Notes",
-    "Ratings Log",          "Device & Network",
+    "File Transfer",        "File Browser", "Display & Theme", "Reader",           "Controls",
+    "Sleep Art (12 Slots)", "Clock",        "Diagnostics",     "User Manual",      "Field Notes",
+    "Ratings Log",          "Device & Network", "Demo Mode",
 };
 constexpr const char* kSysBadges[SettingsListActivity::kSystemMenuCount] = {
     "USB/WIFI", "SD CARD", nullptr, nullptr, nullptr, "12 SLOTS", nullptr, x4c::kVersionUpper,
-    "EPUB",     "/NOTES",  "LEDGER", "MORE",
+    "EPUB",     "/NOTES",  "LEDGER", "MORE", "OFF",
 };
 constexpr SettingsSection kSysSections[SettingsListActivity::kSystemMenuCount] = {
     SettingsSection::End,     SettingsSection::End, SettingsSection::Display, SettingsSection::Reader,
     SettingsSection::Controls, SettingsSection::End, SettingsSection::End,    SettingsSection::End,
     SettingsSection::End,     SettingsSection::End, SettingsSection::End,     SettingsSection::End,
+    SettingsSection::End,
 };
 }  // namespace
 
@@ -75,7 +76,7 @@ void SettingsListActivity::rebuildRows() {
   for (int i = 0; i < kSystemMenuCount; ++i) {
     auto& item = rowItems_[static_cast<size_t>(i)];
     item.label = kSysLabels[i];
-    item.value = kSysBadges[i];
+    item.value = (i == 12) ? (x4c::isDemoMode() ? "ON" : "OFF") : kSysBadges[i];
     item.actionValue = static_cast<int16_t>(i);
   }
 }
@@ -149,6 +150,12 @@ void SettingsListActivity::activateIndex(const int index) {
       openSection(target);
     });
     requestUpdate();
+    return;
+  }
+  if (index == 12) {
+    (void)x4c::setDemoMode(!x4c::isDemoMode());
+    rebuildRows();
+    requestUpdate();
   }
 }
 
@@ -206,7 +213,8 @@ void SettingsListActivity::render(RenderLock&&) {
   int y = topY;
   for (int i = startIdx; i < kSystemMenuCount && i < startIdx + visRows; ++i) {
     char idxBuf[4] = {static_cast<char>('0' + ((i + 1) / 10)), static_cast<char>('0' + ((i + 1) % 10)), '\0', '\0'};
-    x4c::chrome::drawMenuRow(renderer, 0, y, screenW, rowH, idxBuf, kSysLabels[i], nullptr, kSysBadges[i],
+    const char* badge = (i == 12) ? (x4c::isDemoMode() ? "ON" : "OFF") : kSysBadges[i];
+    x4c::chrome::drawMenuRow(renderer, 0, y, screenW, rowH, idxBuf, kSysLabels[i], nullptr, badge,
                              nav.selected == i, p, UI_10_FONT_ID, SMALL_FONT_ID);
     y += rowH;
   }

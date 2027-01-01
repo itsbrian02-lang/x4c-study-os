@@ -1,6 +1,13 @@
-# X4C Study OS v2.6.2 — Owner's Guide
+# X4C Study OS v2.6.3 — Owner's Guide
 
-Welcome to **X4C Study OS v2.6.2** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+Welcome to **X4C Study OS v2.6.3** for the **Xteink X4 Classic** (`480×800` portrait, buttons-only 1-bit e-ink). This guide is also compiled deterministically onto your microSD card at `/inkcards/docs/user_manual.epub` and opens right from **05 SYSTEM -> User Manual**.
+
+## What's New in v2.6.3
+
+- **Demo Mode (Zero-Risk Testing)**: Toggle **Demo Mode** from the Home Quick Command Overlay (hold `Confirm` -> `DEMO MODE` / `EXIT DEMO MODE`) or **05 SYSTEM -> Demo Mode**. While active, the Home header displays a `[ DEMO ]` pill and all progress writes (`reading_stats.rev`, `books_stats.rev`, `study_log.rev`, deck `.rev` files, `year_*.rev`, `progress.bin`, `recent.json`, `up_next.txt`, `news_seen.txt`, and `system_prefs.rev`) are sandboxed in memory so testers can freely read, flip pages, study decks, and explore — exiting Demo Mode leaves your real progress 100% intact. Persists across sleep/reboot via `/inkcards/state/demo_mode.flag`.
+- **Annual Reading Cache & Year in Review (`YREV v1`)**: Every calendar year's reading totals, monthly pages/minutes, best streak, books finished, and top book are now archived atomically to `/inkcards/state/year_<YYYY>.rev` (+ `.bak`, 128 B, IEEE CRC32) before New Year rollovers wipe live `RDST` yearly buckets. Open **04 STATS -> YEAR** and **hold `Confirm` (`650ms`)** to view the **Year in Review** summary card (with a `DEC REVIEW` prompt badge every December, peak month highlight, active months, average/month, and top book spotlight; cycle multiple archived years with `PrevYr` / `NextYr`).
+- **Home Grow Room Progression**: Replaced the static pot-leaf plate on the Home screen with a 5-stage woodcut indoor **grow room** (`/screensavers/[light/]grow_0..4.bin`, 224×284, 7,952 B each; `home_leaf.bin` updated to Stage 4 full bloom for boot and fallback). Your plant automatically progresses from seed (`0%`) -> seedling (`1–24%`) -> early veg (`25–49%`) -> mid veg (`50–74%`) -> full bloom (`75–100%`) based on your active book's reading progress.
+- **Wealth of Nations Metadata Repair**: Added canonical title (`"The Wealth of Nations"`), author (`"Adam Smith"`), and subject (`"Economics"`) fix to `tools/audit_library_metadata.py` (run with `--books-dir D:\Books --apply` when SD is mounted).
 
 ## What's New in v2.6.2
 
@@ -262,11 +269,12 @@ Pressing `Back` returns straight to **Home** when launched from `04 STATS`, or t
 5. **Controls** — Front/side button layout preferences.
 6. **Sleep Art (12 Slots)** — View all 12 plates on one screen, navigate with Side `Up`/`Down`, toggle plates in the 12-bit mask, `PIN` or `CYCLE`, and press `Preview` for full-screen gallery inspection.
 7. **Clock** — Unified Clock Hub (Timezone, DST, 12/24h Format, Header Clock toggle, Manual `Set Date & Time` with hold-to-repeat `420ms`/`120ms`, and `Sync Now (NTP)`).
-8. **Diagnostics** — Firmware version (`V2.6.2`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
+8. **Diagnostics** — Firmware version (`V2.6.3`), real process-wide panel refresh counts (`P`/`F`), recursive `/Fonts` count, refresh cadence row (`10` / `20` / `30` / `OFF`), and CRC32 SD self-test.
 9. **User Manual** — Opens this guide right from `/inkcards/docs/user_manual.epub`.
 10. **Field Notes** — Browse and read `.md`/`.txt` notes in `/notes/`.
 11. **Ratings Log** — Rated and finished books (including individual completed omnibus parts) cached from `BookLedger` with inline 1–5★ rating, clear, per-volume time tracking (`~` marks a proportional legacy estimate), and quick `Open` / `Inspect Book`.
 12. **Device & Network** — Submenu opening `General` (language, keyboard, OTA/SD update, About), `Library` (rebuild index, metadata, recents), and `Network` (Wi-Fi, Bluetooth page turner, KOReader sync, OPDS).
+13. **Demo Mode** — Toggle sandboxed testing mode (`ON`/`OFF`) so others can test the device without modifying your reading progress, stats, or deck reviews.
 
 ## Night Ink & Paper Classic Polarity
 

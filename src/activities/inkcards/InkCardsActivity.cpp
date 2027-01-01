@@ -237,6 +237,10 @@ void InkCardsActivity::onEnter() {
   lastGradeAutoSuspended = false;
   suppressPageFwdRelease = false;
   suppressStatsConfirmRelease = false;
+  statsReviewOpen = false;
+  statsReviewYears.clear();
+  statsReviewYearIdx = 0;
+  statsReviewCache.reset();
   statsBookSort = 0u;
   statsFromHome = false;
   globalStatsLoaded = false;
@@ -589,11 +593,19 @@ void InkCardsActivity::computeGlobalStats() {
   (void)x4c::loadReadingStats(readingStats);
   (void)x4c::loadBookLedger(bookLedger);
   (void)x4c::loadStudyLog(studyLog);
+  (void)x4c::listCachedYears(statsReviewYears);
   const uint32_t day = effectiveDay();
   const uint32_t effDay = readingStats.resolveEffectiveDay(day);
   if (effDay != 0u && readingStats.lastReadDay != 0u && effDay > readingStats.lastReadDay) {
     readingStats.rolloverToDay(effDay);
   }
+  const uint16_t curYr = inkcards::YearCache::yearFromEpochDay(effDay != 0u ? effDay : readingStats.lastReadDay);
+  if (curYr != 0u &&
+      std::find(statsReviewYears.begin(), statsReviewYears.end(), curYr) == statsReviewYears.end()) {
+    statsReviewYears.insert(statsReviewYears.begin(), curYr);
+  }
+  if (statsReviewYearIdx >= static_cast<int>(statsReviewYears.size())) statsReviewYearIdx = 0;
+  loadYearReviewForCurrent();
   for (const auto& d : decks) {
     globalStats.totalCards += d.cardCount;
     FileReader dr;
@@ -697,6 +709,7 @@ void InkCardsActivity::refreshModeStats() {
 }
 
 bool InkCardsActivity::saveState() {
+  if (x4c::isDemoMode()) return true;
   if (!x4c::batteryAllowsWrite()) return false;
   const std::string path = statePath(deckKey);
   const std::string bak = backupPath(deckKey);
@@ -859,6 +872,39 @@ void InkCardsActivity::loadQuestion() {
   show(mode == Mode::Exam ? Screen::Exam : Screen::Question);
 }
 
+void InkCardsActivity::loadYearReviewForCurrent() {
+  statsReviewCache.reset();
+  if (statsReviewYears.empty()) {
+    const uint16_t yr = inkcards::YearCache::yearFromEpochDay(
+        readingStats.lastReadDay != 0u ? readingStats.lastReadDay : readingStats.resolveEffectiveDay(effectiveDay()));
+    statsReviewCache.updateFromStats(yr != 0u ? yr : 2026u, readingStats, readingStats.lastReadDay);
+    return;
+  }
+  if (statsReviewYearIdx < 0) statsReviewYearIdx = 0;
+  if (statsReviewYearIdx >= static_cast<int>(statsReviewYears.size())) {
+    statsReviewYearIdx = static_cast<int>(statsReviewYears.size()) - 1;
+  }
+  const uint16_t targetYr = statsReviewYears[static_cast<size_t>(statsReviewYearIdx)];
+  const bool loaded = x4c::loadYearCache(targetYr, statsReviewCache);
+  const uint16_t liveYr = inkcards::YearCache::yearFromEpochDay(readingStats.lastReadDay);
+  if (!loaded || liveYr == targetYr) {
+    std::string topT;
+    uint32_t topM = 0u;
+    uint32_t topH = 0u;
+    const auto top = bookLedger.topBooks(1u);
+    if (!top.empty()) {
+      topT = top[0].title;
+      topM = top[0].totalMinutes();
+      topH = top[0].bookHash;
+    }
+    if (!loaded && liveYr != targetYr) {
+      statsReviewCache.year = targetYr;
+    } else {
+      statsReviewCache.updateFromStats(targetYr, readingStats, readingStats.lastReadDay, topT.c_str(), topM, topH);
+    }
+  }
+}
+
 void InkCardsActivity::advanceDay() {
   const uint32_t r = rtcToday();
   if (r == 0) {
@@ -1000,6 +1046,13 @@ void InkCardsActivity::loop() {
       return show(Screen::Stats);
     }
     if (screen == Screen::Stats) {
+      if (statsReviewOpen) {
+        if (statsReviewYears.size() > 1u) {
+          statsReviewYearIdx = (statsReviewYearIdx + 1) % static_cast<int>(statsReviewYears.size());
+          loadYearReviewForCurrent();
+        }
+        return requestUpdate();
+      }
       statsTab = static_cast<uint8_t>((statsTab + 1u) % 5u);
       if (!globalStatsLoaded) {
         computeGlobalStats();
@@ -1074,6 +1127,10 @@ void InkCardsActivity::loop() {
     }
     if (screen == Screen::Decks) return onGoHome();
     if (screen == Screen::Stats) {
+      if (statsReviewOpen) {
+        statsReviewOpen = false;
+        return requestUpdate();
+      }
       if (statsFromHome) {
         activityManager.goHome(HomeMenuItem::STATS);
         return;
@@ -1087,11 +1144,16 @@ void InkCardsActivity::loop() {
     refreshModeStats();
     return show(Screen::Modes);
   }
-  if (screen == Screen::Stats && statsTab == 3u &&
+  if (screen == Screen::Stats && (statsTab == 2u || statsTab == 3u) && !statsReviewOpen &&
       mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, 650)) {
     suppressStatsConfirmRelease = true;
-    statsBookSort = static_cast<uint8_t>((statsBookSort + 1u) % 3u);
-    statsBookSel = 0;
+    if (statsTab == 2u) {
+      statsReviewOpen = true;
+      loadYearReviewForCurrent();
+    } else {
+      statsBookSort = static_cast<uint8_t>((statsBookSort + 1u) % 3u);
+      statsBookSel = 0;
+    }
     return requestUpdate();
   }
   if (suppressStatsConfirmRelease && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -1118,6 +1180,24 @@ void InkCardsActivity::loop() {
       return requestUpdate();
     }
     case Screen::Stats:
+      if (statsReviewOpen) {
+        if (slot == 0) {
+          statsReviewOpen = false;
+          return requestUpdate();
+        }
+        if (statsReviewYears.size() > 1u) {
+          const int yn = static_cast<int>(statsReviewYears.size());
+          if (slot == 1 || slot == 3) {
+            statsReviewYearIdx = (statsReviewYearIdx + 1) % yn;
+          } else if (slot == 2) {
+            statsReviewYearIdx = (statsReviewYearIdx + yn - 1) % yn;
+          }
+          loadYearReviewForCurrent();
+        } else if (slot == 1) {
+          statsReviewOpen = false;
+        }
+        return requestUpdate();
+      }
       if (slot == 0) {
         if (statsFromHome) {
           activityManager.goHome(HomeMenuItem::STATS);
@@ -1521,6 +1601,98 @@ void InkCardsActivity::render(RenderLock&&) {
       break;
     }
     case Screen::Stats: {
+      if (statsReviewOpen) {
+        const inkcards::YearCache& yc = statsReviewCache;
+        const std::string yrStr = std::to_string(yc.year > 0u ? yc.year : 2026u);
+        const uint32_t effDay = readingStats.resolveEffectiveDay(effectiveDay());
+        const bool isDec = inkcards::YearCache::isDecember(effDay);
+        x4c::drawStatusBar(renderer, screenW, "STATS", "// REVIEW", isDec ? "DEC WRAP" : nullptr, yrStr.c_str(),
+                           false, 0u, p, UI_10_FONT_ID, SMALL_FONT_ID);
+
+        // Hero year banner
+        x4c::drawCardFrame(renderer, pad, y, innerW, 92, p, true);
+        const std::string heroTitle = yrStr + " IN REVIEW";
+        renderer.drawText(UI_12_FONT_ID, pad + 16, y + 16, heroTitle.c_str(), p.ink, EpdFontFamily::BOLD);
+        const std::string heroSub = isDec ? "DECEMBER ARCHIVE  ·  CACHED ON SD" : "ANNUAL READING ARCHIVE  ·  CACHED";
+        renderer.drawText(SMALL_FONT_ID, pad + 16, y + 54, heroSub.c_str(), p.ink);
+        y += 106;
+
+        // 2x2 KPI tiles
+        const int halfW = (innerW - 12) / 2;
+        const int kpiH = 74;
+        const std::string timeDur = yc.totalMinutes == 0u ? std::string("0m")
+                                                          : inkcards::ReadingStats::formatDuration(yc.totalMinutes);
+        const std::string pagesStr = std::to_string(yc.totalPages);
+        const std::string booksStr = std::to_string(yc.booksFinished);
+        const std::string streakStr = std::to_string(yc.bestStreakDays) + "d";
+        const char* kLabels[4] = {"TOTAL TIME", "PAGES READ", "BOOKS DONE", "BEST STREAK"};
+        const char* kVals[4] = {timeDur.c_str(), pagesStr.c_str(), booksStr.c_str(), streakStr.c_str()};
+        for (int ki = 0; ki < 4; ++ki) {
+          const int col = ki & 1;
+          const int row = ki >> 1;
+          const int bx = pad + col * (halfW + 12);
+          const int by = y + row * (kpiH + 10);
+          x4c::drawCardFrame(renderer, bx, by, halfW, kpiH, p, false);
+          renderer.drawText(SMALL_FONT_ID, bx + 12, by + 10, kLabels[ki], p.ink);
+          renderer.drawText(UI_12_FONT_ID, bx + 12, by + 34, kVals[ki], p.ink, EpdFontFamily::BOLD);
+        }
+        y += 2 * (kpiH + 10) + 6;
+
+        // 12-month bar chart card
+        x4c::drawCardFrame(renderer, pad, y, innerW, 188, p, false);
+        const int peakIdx = yc.peakMonthIndex();
+        std::string peakTag = "JAN-DEC (MIN)";
+        if (peakIdx >= 0) {
+          const std::string pdur = inkcards::ReadingStats::formatDuration(yc.monthlyMinutes[static_cast<size_t>(peakIdx)]);
+          peakTag = std::string("PEAK: ") + inkcards::YearCache::monthShortName(peakIdx) +
+                    (pdur.empty() ? "" : (" · " + pdur));
+        }
+        x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, peakTag.c_str(), p.ink, p.bg, 6, 2);
+        const int cX = pad + 14;
+        const int cW = innerW - 28;
+        const int cY = y + 42;
+        const int cH = 92;
+        uint32_t peakM = 60u;
+        for (int i = 0; i < 12; ++i) {
+          if (yc.monthlyMinutes[i] > peakM) peakM = yc.monthlyMinutes[i];
+        }
+        static const char* const kMon[12] = {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"};
+        const int slotW = cW / 12;
+        const int barW = std::max(8, slotW - 6);
+        for (int i = 0; i < 12; ++i) {
+          const uint32_t mv = yc.monthlyMinutes[i];
+          const int bx = cX + i * slotW + (slotW - barW) / 2;
+          const int bh = mv > 0u ? std::max(3, static_cast<int>((static_cast<uint64_t>(cH) * mv) / peakM)) : 0;
+          if (bh > 0) renderer.fillRect(bx, cY + cH - bh, barW, bh, p.ink);
+          else renderer.fillRect(bx, cY + cH - 1, barW, 1, p.ink);
+          const int lw = renderer.getTextWidth(SMALL_FONT_ID, kMon[i]);
+          renderer.drawText(SMALL_FONT_ID, bx + (barW - lw) / 2, cY + cH + 6, kMon[i], p.ink,
+                            (i == peakIdx) ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR);
+        }
+        const uint32_t avgMo = yc.averageMinutesPerActiveMonth();
+        const std::string avgDur = avgMo == 0u ? std::string("0m") : inkcards::ReadingStats::formatDuration(avgMo);
+        const std::string footSum = "ACTIVE: " + std::to_string(yc.activeMonths) + "/12 MO   ·   AVG: " + avgDur + "/MO";
+        renderer.drawText(SMALL_FONT_ID, pad + 14, y + 160, footSum.c_str(), p.ink, EpdFontFamily::BOLD);
+        y += 202;
+
+        // Top book spotlight
+        if (y + 84 <= maxBottomY) {
+          x4c::drawCardFrame(renderer, pad, y, innerW, 82, p, false);
+          x4c::drawPillTag(renderer, SMALL_FONT_ID, pad + 14, y + 10, "TOP BOOK", p.ink, p.bg, 6, 2);
+          const std::string topTitle =
+              yc.topBookTitle[0] != '\0' ? std::string(yc.topBookTitle) : std::string("Read more to spotlight!");
+          const std::string topShown = renderer.truncatedText(UI_10_FONT_ID, topTitle.c_str(), innerW - 28);
+          renderer.drawText(UI_10_FONT_ID, pad + 14, y + 42, topShown.c_str(), p.ink, EpdFontFamily::BOLD);
+          if (yc.topBookMinutes > 0u) {
+            const std::string tDur = inkcards::ReadingStats::formatDuration(yc.topBookMinutes);
+            const int tw = renderer.getTextWidth(SMALL_FONT_ID, tDur.c_str(), EpdFontFamily::BOLD);
+            renderer.drawText(SMALL_FONT_ID, pad + innerW - 14 - tw, y + 12, tDur.c_str(), p.ink, EpdFontFamily::BOLD);
+          }
+        }
+        const bool multiYr = statsReviewYears.size() > 1u;
+        set("Back", multiYr ? "NextYr" : "Close", multiYr ? "PrevYr" : "", "");
+        break;
+      }
       uint32_t readPulse[7];
       // Rolling 7-day read pulse aligned with STUDY pulse ([6] = today).
       for (int d = 0; d < 7; ++d) readPulse[d] = readingStats.pagesPerDay30[static_cast<size_t>(23 + d)];
@@ -1669,7 +1841,9 @@ void InkCardsActivity::render(RenderLock&&) {
         const char* modeHdr = (statsWindowMode == 0u) ? "// WEEK" : (statsWindowMode == 2u ? "// YEAR" : "// 30-DAY");
         const char* tabLbl = (statsWindowMode == 0u) ? "1/5" : (statsWindowMode == 2u ? "3/5" : "2/5");
         const char* nextBtn = (statsWindowMode == 0u) ? "30D" : (statsWindowMode == 1u ? "Year" : "Books");
-        x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, nullptr, tabLbl, false, 0u, p,
+        const char* decBadge =
+            (statsWindowMode == 2u && inkcards::YearCache::isDecember(anchorDay)) ? "DEC REVIEW" : nullptr;
+        x4c::drawStatusBar(renderer, screenW, "STATS", modeHdr, decBadge, tabLbl, false, 0u, p,
                            UI_10_FONT_ID, SMALL_FONT_ID);
 
         x4c::drawCardFrame(renderer, pad, y, innerW, 112, p, false);
@@ -1804,7 +1978,9 @@ void InkCardsActivity::render(RenderLock&&) {
         y += 106;
 
         // Top / recently finished books from books_stats.rev (BKLD v2) with star rating
-        renderer.drawText(SMALL_FONT_ID, pad, y, "BOOK LEDGER", p.ink, EpdFontFamily::BOLD);
+        renderer.drawText(SMALL_FONT_ID, pad, y,
+                          statsWindowMode == 2u ? "BOOK LEDGER (Hold Next: Year in Review)" : "BOOK LEDGER", p.ink,
+                          EpdFontFamily::BOLD);
         y += renderer.getLineHeight(SMALL_FONT_ID) + 6;
         renderer.fillRect(pad, y, innerW, 1, p.ink);
         y += 6;

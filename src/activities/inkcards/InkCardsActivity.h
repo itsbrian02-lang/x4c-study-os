@@ -7,6 +7,7 @@
 #include <Session.h>
 #include <StudyEngine.h>
 #include <StudyLog.h>
+#include <YearCache.h>
 
 #include <cstdint>
 #include <memory>
@@ -101,6 +102,11 @@ class InkCardsActivity final : public Activity {
   uint8_t statsBookSort = 0u;  // 0=TIME, 1=RATE, 2=RECENT
   int statsBookSel = 0;
   bool suppressStatsConfirmRelease = false;
+  bool statsReviewOpen = false;
+  std::vector<uint16_t> statsReviewYears;
+  int statsReviewYearIdx = 0;
+  inkcards::YearCache statsReviewCache;
+  void loadYearReviewForCurrent();
   uint8_t deckSortMode = 0u;  // 0=A-Z, 1=LAST
   bool deckShuffle = false;
   bool savedDeckShuffle = false;

@@ -16,6 +16,7 @@
 #include <SystemPrefs.h>
 #include <TimeUtil.h>
 #include <Utf8Util.h>
+#include <YearCache.h>
 #include <I18n.h>
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
@@ -178,7 +179,7 @@ void drawHomeFlameGlyph(const GfxRenderer& r, int x, int y, bool ink) {
 }
 
 void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePad, uint32_t streakDays, bool goalMet,
-                      const char* clockStr, const char* battPctStr, bool showBattPct, uint16_t battPct,
+                      bool demoMode, const char* clockStr, const char* battPctStr, bool showBattPct, uint16_t battPct,
                       const x4c::Palette& p) {
   const int barMidY = (barBottom + 2) / 2;
   const int smallAsc = r.getFontAscenderSize(SMALL_FONT_ID);
@@ -209,8 +210,20 @@ void drawHomeHeaderV2(const GfxRenderer& r, int width, int barBottom, int sidePa
     rx -= 10;
   }
 
-  // Center goal-gated flame + day count (hidden until daily goal is met, never crowds right/left clusters).
-  if (goalMet && streakDays > 0u) {
+  // Center pill: [ DEMO ] when Demo Mode is active, else goal-gated flame + day count.
+  if (demoMode) {
+    const char* dTxt = "DEMO";
+    const int tw = r.getTextWidth(SMALL_FONT_ID, dTxt, EpdFontFamily::BOLD);
+    const int pillW = tw + 14;
+    const int pillH = r.getLineHeight(SMALL_FONT_ID) + 4;
+    const int pillY = std::max(2, barMidY - pillH / 2);
+    int cx = (width - pillW) / 2;
+    if (cx < minCenterX) cx = minCenterX;
+    if (cx + pillW > rx) cx = rx - pillW;
+    if (cx >= minCenterX && cx + pillW <= rx) {
+      x4c::drawPillTag(r, SMALL_FONT_ID, cx, pillY, dTxt, p.ink, p.bg, 7, 2);
+    }
+  } else if (goalMet && streakDays > 0u) {
     const std::string stTxt = std::to_string(streakDays) + "D";
     const int sw = r.getTextWidth(SMALL_FONT_ID, stTxt.c_str(), EpdFontFamily::BOLD);
     const int totalCw = 14 + sw;
@@ -708,6 +721,8 @@ void HomeActivity::onEnter() {
   homeSleepPolarityMode = 0u;
   homeMorningEdReady = false;
   {
+    x4c::refreshDemoModeFromSd();
+    homeDemoMode = x4c::isDemoMode();
     inkcards::SystemPrefs prefs;
     (void)x4c::loadSystemPrefs(prefs);
     homeThemeId = prefs.themeId;
@@ -719,6 +734,31 @@ void HomeActivity::onEnter() {
     uint32_t today = x4c::rtcTodayEpochDay();
     inkcards::ReadingStats rs;
     if (x4c::loadReadingStats(rs)) {
+      const uint16_t rsYear = inkcards::YearCache::yearFromEpochDay(rs.lastReadDay);
+      const uint16_t rtcYear = inkcards::YearCache::yearFromEpochDay(today);
+      if (!homeDemoMode && x4c::batteryAllowsWrite() && rsYear != 0u &&
+          (rs.yearlyPagesSum() > 0u || rs.yearlyMinutesSum() > 0u)) {
+        const bool crossingYear = (rtcYear > rsYear);
+        const bool missingArchive = !Storage.exists(x4c::yearCachePath(rsYear).c_str());
+        if (crossingYear || missingArchive) {
+          inkcards::YearCache yc;
+          (void)x4c::loadYearCache(rsYear, yc);
+          inkcards::BookLedger snapLedger;
+          std::string topT;
+          uint32_t topM = 0u;
+          uint32_t topH = 0u;
+          if (x4c::loadBookLedger(snapLedger)) {
+            const auto top = snapLedger.topBooks(1u);
+            if (!top.empty()) {
+              topT = top[0].title;
+              topM = top[0].totalMinutes();
+              topH = top[0].bookHash;
+            }
+          }
+          yc.updateFromStats(rsYear, rs, rs.lastReadDay, topT.c_str(), topM, topH);
+          (void)x4c::saveYearCache(yc);
+        }
+      }
       today = rs.resolveEffectiveDay(today);
       if (today != 0u && rs.lastReadDay != 0u && today > rs.lastReadDay) {
         rs.rolloverToDay(today);
@@ -803,6 +843,14 @@ void HomeActivity::onEnter() {
   selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
   lastRenderedClockMinute = -1;
   x4c::warmUiPlates(homeThemeId == 1u);
+  {
+    const int initProg = recentBooks.empty()
+                             ? -1
+                             : ((homeLastBookOmniTotal >= 2u)
+                                    ? static_cast<int>(homeLastBookPartPct)
+                                    : (continueReadingProgress >= 0 ? std::min(100, continueReadingProgress) : 0));
+    x4c::warmGrowPlate(homeThemeId == 1u, x4c::growStageForProgress(initProg));
+  }
 
   // Trigger first update
   requestUpdate();
@@ -946,11 +994,11 @@ void HomeActivity::loop() {
       return;
     }
     buttonNavigator.onNext([this] {
-      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 5);
+      quickCmdSel = ButtonNavigator::nextIndex(quickCmdSel, 6);
       requestUpdate();
     });
     buttonNavigator.onPrevious([this] {
-      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 5);
+      quickCmdSel = ButtonNavigator::previousIndex(quickCmdSel, 6);
       requestUpdate();
     });
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -964,8 +1012,27 @@ void HomeActivity::loop() {
         return;
       }
       if (pick == 1) {
-        // NEW DAY: offline-proof +1 logical day rollover.
-        if (x4c::batteryAllowsWrite()) {
+        // DEMO MODE: sandbox all progress/stats writes while testing on device.
+        const bool nextDemo = !homeDemoMode;
+        if (x4c::setDemoMode(nextDemo)) {
+          homeDemoMode = x4c::isDemoMode();
+          if (!homeDemoMode) {
+            inkcards::SystemPrefs prefs;
+            if (x4c::loadSystemPrefs(prefs)) {
+              homeThemeId = prefs.themeId;
+              homeSleepPolarityMode = prefs.sleepPolarityMode;
+            }
+            x4c::warmUiPlates(homeThemeId == 1u);
+          }
+          forceFullRefreshOnce = true;
+        }
+        quickCmdOpen = false;
+        requestUpdate();
+        return;
+      }
+      if (pick == 2) {
+        // NEW DAY: offline-proof +1 logical day rollover (blocked in Demo Mode).
+        if (!homeDemoMode && x4c::batteryAllowsWrite()) {
           inkcards::ReadingStats rs;
           (void)x4c::loadReadingStats(rs);
           const uint32_t nextDay = rs.advanceManualDay();
@@ -981,18 +1048,18 @@ void HomeActivity::loop() {
         requestUpdate();
         return;
       }
-      if (pick == 2) {
+      if (pick == 3) {
         quickCmdOpen = false;
         activityManager.goToFileTransfer();
         return;
       }
-      if (pick == 3) {
+      if (pick == 4) {
         quickCmdOpen = false;
         forceFullRefreshOnce = true;
         requestUpdate();
         return;
       }
-      if (pick == 4) {
+      if (pick == 5) {
         quickCmdOpen = false;
         if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
             SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM ||
@@ -1214,7 +1281,7 @@ void HomeActivity::render(RenderLock&&) {
       lastRenderedClockMinute = clk.tm_hour * 60 + clk.tm_min;
     }
   }
-  drawHomeHeaderV2(renderer, pageWidth, headerBottom, sidePad, homeStreakDays, goalMet,
+  drawHomeHeaderV2(renderer, pageWidth, headerBottom, sidePad, homeStreakDays, goalMet, homeDemoMode,
                    hasHomeClock ? homeClockBuf : nullptr, pctStr.c_str(), showBattPct, battPct, p);
 
   // 2. Hero Spread (y=44..292): 3D angled book left, monograph copy + upper goal ring + segmented bar right
@@ -1450,16 +1517,26 @@ void HomeActivity::render(RenderLock&&) {
     renderer.fillRect(divX, hdrY + 4, 1, ledgerTotalH - 4, p.ink);
 
     const bool isNight = (homeThemeId == 1u);
+    const int activeGrowPct = recentBooks.empty()
+                                  ? -1
+                                  : ((homeLastBookOmniTotal >= 2u)
+                                         ? static_cast<int>(homeLastBookPartPct)
+                                         : (continueReadingProgress >= 0 ? std::min(100, continueReadingProgress) : 0));
+    const int growStage = x4c::growStageForProgress(activeGrowPct);
+    const char* growPath = x4c::growPlatePath(isNight, growStage);
     const char* leafPath = isNight ? "/screensavers/home_leaf.bin" : "/screensavers/light/home_leaf.bin";
-    (void)x4c::streamPlateScaledBin(renderer, leafPath, 224, 284, 6, 272, leafBoxX, leafBoxW, bandY, bandH, p.ink,
-                                    isNight);
+    if (!x4c::streamPlateScaledBin(renderer, growPath, 224, 284, 6, 272, leafBoxX, leafBoxW, bandY, bandH, p.ink,
+                                   isNight)) {
+      (void)x4c::streamPlateScaledBin(renderer, leafPath, 224, 284, 6, 272, leafBoxX, leafBoxW, bandY, bandH, p.ink,
+                                      isNight);
+    }
   }
 
-  // Quick-Command Overlay (hold Select) — 5 instant actions only.
+  // Quick-Command Overlay (hold Select) — 6 instant actions (incl. Demo Mode toggle).
   if (quickCmdOpen) {
     const int ow = std::min(376, innerW - 8);
     const int rowH = 44;
-    const int oh = 44 + 5 * rowH + 14;
+    const int oh = 44 + 6 * rowH + 14;
     const int ox = (pageWidth - ow) / 2;
     const int oy = (pageHeight - hintH - oh) / 2;
     renderer.fillRect(ox - 4, oy - 4, ow + 8, oh + 8, p.bg);
@@ -1468,10 +1545,12 @@ void HomeActivity::render(RenderLock&&) {
     const std::string tTag = homeThemeName(homeThemeId);
     const int tw = renderer.getTextWidth(SMALL_FONT_ID, tTag.c_str(), EpdFontFamily::BOLD);
     renderer.drawText(SMALL_FONT_ID, ox + ow - tw - 14, oy + 14, tTag.c_str(), p.ink, EpdFontFamily::BOLD);
-    static const char* kCmds[5] = {"TOGGLE NIGHT INK", "NEW DAY (+1)", "QUICK TRANSFER", "FULL REFRESH", "SLEEP NOW"};
-    const char* kTags[5] = {tTag.c_str(), "DAY+", "XFER", "REFR", "SLP"};
+    const char* demoLabel = homeDemoMode ? "EXIT DEMO MODE" : "DEMO MODE";
+    const char* demoTag = homeDemoMode ? "ON" : "OFF";
+    const char* kCmds[6] = {"TOGGLE NIGHT INK", demoLabel, "NEW DAY (+1)", "QUICK TRANSFER", "FULL REFRESH", "SLEEP NOW"};
+    const char* kTags[6] = {tTag.c_str(), demoTag, "DAY+", "XFER", "REFR", "SLP"};
     const int rowY0 = oy + 44;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 6; ++i) {
       x4c::drawIndexRow(renderer, ox + 12, rowY0 + i * rowH, ow - 24, rowH, i + 1, kCmds[i], kTags[i],
                         i == quickCmdSel, p, UI_10_FONT_ID, SMALL_FONT_ID);
     }

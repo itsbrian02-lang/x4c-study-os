@@ -380,6 +380,33 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct, int
     segs[0] = inkcards::SessionDaySegment{effDay, seconds, pages};
     segCount = 1u;
   }
+
+  // Archive outgoing calendar year to /inkcards/state/year_<prevY>.rev BEFORE rollover clears yearly buckets.
+  const uint16_t prevYear = inkcards::YearCache::yearFromEpochDay(st.lastReadDay);
+  const uint16_t endYear = inkcards::YearCache::yearFromEpochDay(segs[segCount - 1u].epochDay);
+  auto topBookFromLedger = [&](std::string& outTitle, uint32_t& outMins, uint32_t& outHash) {
+    outTitle.clear();
+    outMins = 0u;
+    outHash = 0u;
+    const auto top = ledger.topBooks(1u);
+    if (!top.empty()) {
+      outTitle = top[0].title;
+      outMins = top[0].totalMinutes();
+      outHash = top[0].bookHash;
+    }
+  };
+  if (prevYear != 0u && endYear > prevYear && (st.yearlyPagesSum() > 0u || st.yearlyMinutesSum() > 0u) &&
+      !x4c::isDemoMode()) {
+    inkcards::YearCache ycPrev;
+    (void)x4c::loadYearCache(prevYear, ycPrev);
+    std::string topT;
+    uint32_t topM = 0u;
+    uint32_t topH = 0u;
+    topBookFromLedger(topT, topM, topH);
+    ycPrev.updateFromStats(prevYear, st, st.lastReadDay, topT.c_str(), topM, topH);
+    (void)x4c::saveYearCache(ycPrev);
+  }
+
   const inkcards::SessionRecordSummary summary =
       st.recordSessionSegments(segs, segCount, title, pct, bookHash == 0u ? finished : false);
   if (effDay > st.lastReadDay) {
@@ -393,6 +420,18 @@ uint32_t flushReadingStats(const char* path, const char* title, uint8_t pct, int
     st.booksStarted = static_cast<uint16_t>(std::min<size_t>(ledger.recordCount(), 0xFFFFu));
     if (newlySubFinished > 0u || newlyFinished) st.lastFinishedBookHash = bookHash;
     (void)x4c::saveBookLedger(ledger);
+  }
+  // Keep current calendar year's archive cache fresh after every reading session.
+  const uint16_t curYear = inkcards::YearCache::yearFromEpochDay(st.lastReadDay != 0u ? st.lastReadDay : effDay);
+  if (curYear != 0u && !x4c::isDemoMode()) {
+    inkcards::YearCache ycCur;
+    (void)x4c::loadYearCache(curYear, ycCur);
+    std::string topT;
+    uint32_t topM = 0u;
+    uint32_t topH = 0u;
+    topBookFromLedger(topT, topM, topH);
+    ycCur.updateFromStats(curYear, st, st.lastReadDay != 0u ? st.lastReadDay : effDay, topT.c_str(), topM, topH);
+    (void)x4c::saveYearCache(ycCur);
   }
   if (outStats != nullptr) *outStats = st;
   if (outValid != nullptr) *outValid = true;
@@ -520,6 +559,7 @@ void ReaderActivity::rememberBookOnceRendered() {
   if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
   bookRemembered = true;
   if (isSystemDocPath(bookPath)) return;
+  if (x4c::isDemoMode()) return;
   APP_STATE.openEpubPath = bookPath;
   APP_STATE.saveToFile();
   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());

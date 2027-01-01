@@ -27,6 +27,7 @@
 #include "SystemPrefs.h"
 #include "TimeUtil.h"
 #include "Utf8Util.h"
+#include "YearCache.h"
 
 #define TEST_CHECK(expr)                                                           \
   do {                                                                             \
@@ -2241,6 +2242,74 @@ void testReadingUxUtil() {
   TEST_CHECK(inkcards::serializeUpNextText(q) == "/Books/A.epub\n");
 }
 
+void testYearCacheRoundTripAndRollover() {
+  // Dec 31, 2026 = 20818, Jan 1, 2027 = 20819
+  const uint32_t dec31_2026 = inkcards::epochDayFromCivil(2026, 12, 31);
+  const uint32_t jan01_2027 = inkcards::epochDayFromCivil(2027, 1, 1);
+  TEST_CHECK(inkcards::YearCache::yearFromEpochDay(dec31_2026) == 2026u);
+  TEST_CHECK(inkcards::YearCache::yearFromEpochDay(jan01_2027) == 2027u);
+  TEST_CHECK(inkcards::YearCache::isDecember(dec31_2026));
+  TEST_CHECK(!inkcards::YearCache::isDecember(jan01_2027));
+  TEST_CHECK(std::string(inkcards::YearCache::monthShortName(0)) == "JAN");
+  TEST_CHECK(std::string(inkcards::YearCache::monthShortName(11)) == "DEC");
+  TEST_CHECK(std::string(inkcards::YearCache::monthShortName(-1)) == "---");
+
+  inkcards::ReadingStats rs;
+  rs.recordSession(inkcards::epochDayFromCivil(2026, 1, 10), 40u, 80u, "Dune", 25u, false);
+  rs.recordSession(inkcards::epochDayFromCivil(2026, 10, 15), 120u, 240u, "Dune", 75u, false);
+  rs.recordSession(dec31_2026, 60u, 110u, "Dune", 100u, true);
+
+  inkcards::YearCache yc2026;
+  yc2026.updateFromStats(2026u, rs, dec31_2026, "Dune", 430u, 0x12345678u);
+  TEST_CHECK(yc2026.year == 2026u);
+  TEST_CHECK(yc2026.activeMonths == 3u);
+  TEST_CHECK(yc2026.totalPages == 220u);
+  TEST_CHECK(yc2026.totalMinutes == 430u);
+  TEST_CHECK(yc2026.booksFinished == 1u);
+  TEST_CHECK(yc2026.peakMonthIndex() == 9);  // October
+  TEST_CHECK(yc2026.averageMinutesPerActiveMonth() == 430u / 3u);
+
+  // Save/load round-trip + CRC rejection
+  inkcards::MemoryWriter mw;
+  TEST_CHECK(yc2026.save(mw));
+  TEST_CHECK(mw.bytes().size() == inkcards::kYearCacheTotalSize);
+
+  inkcards::MemoryReader mr(mw.bytes());
+  TEST_CHECK(inkcards::YearCache::verifyCrc(mr));
+  inkcards::YearCache loaded;
+  TEST_CHECK(loaded.load(mr));
+  TEST_CHECK(loaded.year == 2026u);
+  TEST_CHECK(loaded.activeMonths == 3u);
+  TEST_CHECK(loaded.totalPages == 220u);
+  TEST_CHECK(loaded.totalMinutes == 430u);
+  TEST_CHECK(loaded.monthlyMinutes[0] == 80u);
+  TEST_CHECK(loaded.monthlyMinutes[9] == 240u);
+  TEST_CHECK(loaded.monthlyMinutes[11] == 110u);
+  TEST_CHECK(loaded.topBookHash == 0x12345678u);
+  TEST_CHECK(std::string(loaded.topBookTitle) == "Dune");
+  TEST_CHECK(loaded.topBookMinutes == 430u);
+  TEST_CHECK(loaded.lastUpdatedDay == dec31_2026);
+
+  // Corrupt 1 byte -> primary fails, backup succeeds
+  std::vector<uint8_t> corrupt = mw.bytes();
+  corrupt[10] ^= 0x55u;
+  inkcards::MemoryReader badR(corrupt);
+  TEST_CHECK(!inkcards::YearCache::verifyCrc(badR));
+  inkcards::MemoryReader goodR(mw.bytes());
+  inkcards::YearCache recovered;
+  bool usedBak = false;
+  TEST_CHECK(inkcards::YearCache::loadWithBackup(badR, &goodR, recovered, usedBak));
+  TEST_CHECK(usedBak);
+  TEST_CHECK(recovered.totalMinutes == 430u);
+
+  // Rollover ReadingStats into Jan 1, 2027 clears live yearly buckets while archived yc2026 stays intact!
+  rs.rolloverToDay(jan01_2027);
+  TEST_CHECK(rs.yearlyMinutesSum() == 0u);
+  TEST_CHECK(rs.yearlyPagesSum() == 0u);
+  TEST_CHECK(loaded.totalMinutes == 430u);
+  TEST_CHECK(loaded.totalPages == 220u);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2270,6 +2339,7 @@ int main(int argc, char** argv) {
   testMidnightAndRolloverHardening();
   testOmnibusSpineMatchingAndSync();
   testReadingUxUtil();
+  testYearCacheRoundTripAndRollover();
   std::cout << "ALL INKCARDS CORE HOST TESTS, PROPERTIES, AND FUZZ PASSED\n";
   return 0;
 }

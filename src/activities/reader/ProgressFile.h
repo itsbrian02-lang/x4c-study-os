@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 
+#include "util/X4cStorage.h"
+
 namespace ProgressFile {
 
 // Writes `len` bytes of reader progress to `<cachePath>/progress.bin` without
@@ -30,6 +32,7 @@ namespace ProgressFile {
 //
 // Returns true only if the new progress.bin is fully in place.
 inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_t len) {
+  if (x4c::isDemoMode()) return true;
   const std::string finalPath = cachePath + "/progress.bin";
   const std::string tmpPath = cachePath + "/progress.bin.tmp";
 
