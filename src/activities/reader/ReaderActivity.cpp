@@ -509,6 +509,13 @@ void ReaderActivity::notePageTurn(const bool forward, const bool succeeded) {
   if (forward && succeeded) {
     ++s_readSessionPages;
     if (s_readSessionActive) recordPageTurnDay();
+    if (!shelfBookAdded && pageRendered.load(std::memory_order_acquire) && !isSystemDocPath(bookPath) &&
+        !x4c::isDemoMode()) {
+      shelfBookAdded = true;
+      APP_STATE.openEpubPath = bookPath;
+      APP_STATE.saveToFile();
+      RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
+    }
   }
   readerSession.noteTurn(forward, succeeded);
 }
@@ -556,15 +563,23 @@ void ReaderActivity::onEnter() {
 }
 
 void ReaderActivity::rememberBookOnceRendered() {
-  if (bookRemembered || !pageRendered.load(std::memory_order_acquire)) return;
-  bookRemembered = true;
-  if (isSystemDocPath(bookPath)) return;
-  if (x4c::isDemoMode()) return;
+  if (!pageRendered.load(std::memory_order_acquire)) return;
+  if (!bookRemembered) {
+    bookRemembered = true;
+    if (!isSystemDocPath(bookPath) && !x4c::isDemoMode()) {
+      const pluginevents::Var openVars[] = {{"book", bookPath.c_str()}};
+      pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
+    }
+  }
+  if (shelfBookAdded || isSystemDocPath(bookPath) || x4c::isDemoMode()) return;
+  const ScreenshotInfo info = getScreenshotInfo();
+  if (s_readSessionPages == 0u && info.spineIndex <= 0 && info.progressPercent <= 0) {
+    return;
+  }
+  shelfBookAdded = true;
   APP_STATE.openEpubPath = bookPath;
   APP_STATE.saveToFile();
   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
-  const pluginevents::Var openVars[] = {{"book", bookPath.c_str()}};
-  pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
 }
 
 void ReaderActivity::onExit() {
