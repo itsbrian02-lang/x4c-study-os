@@ -621,7 +621,7 @@ void ReaderActivity::onExit() {
       LOG_INF("RDST", "Session +%up %um%s pct=%d%% streak=%ud", (unsigned)rsPages, (unsigned)rsMins,
               splitLbl.empty() ? "" : (" [" + splitLbl + "]").c_str(), rsInfo.progressPercent, (unsigned)rsStreak);
     }
-    if (!x4c::isDemoMode() && rsInfo.spineIndex <= 0 && rsInfo.progressPercent <= 0) {
+    if (!x4c::isDemoMode() && rsInfo.progressPercent <= 0) {
       RECENT_BOOKS.removeByPath(bookPath);
       if (APP_STATE.openEpubPath == bookPath) {
         const auto& rem = RECENT_BOOKS.getBooks();
